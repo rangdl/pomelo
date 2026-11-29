@@ -10,6 +10,8 @@ import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../../plugins/presentation/library_providers.dart';
+import '../../plugins/presentation/plugin_providers.dart';
+import '../../plugins/presentation/track_more.dart';
 import '../application/player_actions.dart';
 import '../data/audio_player_service.dart';
 import '../data/lrc_parser.dart';
@@ -43,6 +45,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     final mode = ref.watch(playModeProvider);
     final queue = ref.watch(playQueueProvider);
     final queueIndex = ref.read(playQueueProvider.notifier).index;
+    // 提到顶层：顶部栏的「更多」与歌名行的控制都要用它判断忙碌态。
+    final stage = ref.watch(playbackStageProvider);
 
     if (item == null) {
       return Scaffold(
@@ -73,18 +77,30 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                 final lyricFlex = short ? 3 : 2;
                 return Column(
                   children: [
-                    // 顶部:下箭头收起(sheet 也可下滑关闭)。缩小顶部留白。
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: IconButton(
-                        tooltip: '收起',
-                        onPressed: () => Navigator.of(context).maybePop(),
-                        icon: const Icon(
-                          Icons.keyboard_arrow_down_rounded,
-                          color: Colors.white,
-                          size: 30,
+                    // 顶部栏：左侧收起，右侧更多（刷新链接 / 音量）。
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        IconButton(
+                          tooltip: '收起',
+                          onPressed: () => Navigator.of(context).maybePop(),
+                          icon: const Icon(
+                            Icons.keyboard_arrow_down_rounded,
+                            color: Colors.white,
+                            size: 30,
+                          ),
                         ),
-                      ),
+                        IconButton(
+                          tooltip: '更多',
+                          onPressed: () =>
+                              _showMoreSheet(player, stage, queue, queueIndex),
+                          icon: const Icon(
+                            Icons.more_horiz_rounded,
+                            color: Colors.white,
+                            size: 28,
+                          ),
+                        ),
+                      ],
                     ),
                     // 上部:封面主图(调大)。切歌时交叉淡入淡出过渡。
                     Expanded(
@@ -140,6 +156,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                         title,
                         artist,
                         quality,
+                        stage,
                       ),
                     ),
                   ],
@@ -162,9 +179,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     String title,
     String artist,
     String quality,
+    PlaybackStage stage,
   ) {
     final label = artist.isEmpty ? title : '$title - $artist';
-    final stage = ref.watch(playbackStageProvider);
     // 点击后立即按用户意图显示，等播放器真实状态追上再交还。
     final intent = ref.watch(playbackIntentProvider);
     // 信息区与进度/控制行统一用 12 间距，避免歌名行与进度条之间比
@@ -199,53 +216,20 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                 ),
               ),
             ),
-            _FavoriteButton(item: item),
-            // 更多操作：刷新播放链接等低频操作收进这里，
-            // 歌名行只保留收藏与队列两个高频入口。
-            PopupMenuButton<String>(
-              tooltip: '更多',
-              icon: const Icon(
-                Icons.more_vert_rounded,
-                color: Colors.white,
-                size: 26,
+            // 评论：只有来源插件实现了 getMusicComments 才出现，
+            // 避免点了才报「不支持」。
+            if (_canShowComments(ref, item))
+              IconButton(
+                tooltip: '评论',
+                onPressed: () =>
+                    showTrackCommentsSheet(context, ref, item),
+                icon: const Icon(
+                  Icons.chat_bubble_outline_rounded,
+                  color: Colors.white,
+                  size: 24,
+                ),
               ),
-              onSelected: (value) {
-                switch (value) {
-                  case 'refresh':
-                    ref.read(playerActionsProvider).refreshCurrent();
-                  case 'queue':
-                    _showQueue(queue, queueIndex);
-                }
-              },
-              itemBuilder: (ctx) => [
-                PopupMenuItem(
-                  value: 'refresh',
-                  // 取链进行中禁用，避免重复触发。
-                  enabled: !stage.isBusy,
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.refresh_rounded,
-                        size: 20,
-                        color: Theme.of(ctx).colorScheme.onSurfaceVariant,
-                      ),
-                      const SizedBox(width: AppSpacing.md),
-                      Text(stage.isBusy ? '正在获取播放链接…' : '刷新播放链接'),
-                    ],
-                  ),
-                ),
-                const PopupMenuItem(
-                  value: 'queue',
-                  child: Row(
-                    children: [
-                      Icon(Icons.queue_music_rounded, size: 20),
-                      SizedBox(width: AppSpacing.md),
-                      Text('播放队列'),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+            _FavoriteButton(item: item),
           ],
         ),
         // 状态行：永远占固定高度（有文案左对齐显示，无文案留空）。
@@ -332,13 +316,79 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
               onPressed: () => ref.read(playerActionsProvider).skip(next: true),
               icon: const Icon(Icons.skip_next_rounded),
             ),
+            // 播放队列：与左侧的播放模式按钮对称，音量已收进右上角菜单。
             IconButton(
               iconSize: 24,
               color: Colors.white70,
-              onPressed: () => _showVolume(player.volumeStream, player),
-              icon: const Icon(Icons.volume_up_rounded),
+              tooltip: '播放队列',
+              onPressed: () => _showQueue(queue, queueIndex),
+              icon: const Icon(Icons.queue_music_rounded),
             ),
           ],
+        ),
+      ],
+    );
+  }
+
+  /// 来源插件是否提供评论能力（决定播放页是否显示评论入口）。
+  bool _canShowComments(WidgetRef ref, Map<String, dynamic> item) {
+    final ownerId = item['_pluginId'] as String?;
+    if (ownerId == null) return false;
+    final repo = ref.watch(pluginRepositoryProvider).value;
+    final plugin = repo?.plugins.where((p) => p.id == ownerId).firstOrNull;
+    return plugin?.supportedMethods.contains('getMusicComments') ?? false;
+  }
+
+  /// 右上角「更多」：从底部弹出的操作面板。
+  ///
+  /// 低频操作（刷新链接、音量）集中在这里，歌名行与控制行只留高频入口。
+  void _showMoreSheet(
+    AudioPlayerService player,
+    PlaybackStage stage,
+    List<Map<String, dynamic>> queue,
+    int queueIndex,
+  ) {
+    showAppModal<void>(
+      context: context,
+      title: '更多',
+      body: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.refresh_rounded),
+            title: Text(stage.isBusy ? '正在获取播放链接…' : '刷新播放链接'),
+            subtitle: const Text('丢弃当前链接，重新向音源获取'),
+            // 取链进行中禁用，避免重复触发。
+            enabled: !stage.isBusy,
+            onTap: stage.isBusy
+                ? null
+                : () {
+                    Navigator.pop(ctx);
+                    ref.read(playerActionsProvider).refreshCurrent();
+                  },
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.volume_up_rounded),
+            title: const Text('音量'),
+            subtitle: StreamBuilder<double>(
+              stream: player.volumeStream,
+              initialData: player.volume,
+              builder: (_, snap) =>
+                  Text('${(snap.data ?? 100).round()}%'),
+            ),
+            onTap: () {
+              Navigator.pop(ctx);
+              _showVolume(player.volumeStream, player);
+            },
+          ),
+        ],
+      ),
+      actions: (ctx) => [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('关闭'),
         ),
       ],
     );
