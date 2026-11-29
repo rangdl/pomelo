@@ -132,11 +132,10 @@ class NowPlayingBar extends ConsumerWidget {
                               ),
                             ),
                             // 原歌手位置：取链/兜底进行中显示进度；
-                            // 播放中且有歌词时，单行向上滑动展示当前歌词。
+                            // 有歌词时单行展示当前歌词（不显示翻译）。
                             _MiniSubtitleLine(
                               stage: stage,
                               positionStream: player.positionStream,
-                              playingStream: player.playingStream,
                               color: scheme.onSurfaceVariant,
                             ),
                           ],
@@ -230,19 +229,20 @@ class _MiniProgressBar extends StatelessWidget {
   }
 }
 
-/// 迷你胶囊的副标题行：取链/兜底进行中显示进度文案；播放中且有歌词时，
-/// 单行展示当前歌词，切换行时像播放页那样向上滑动过渡。
+/// 迷你胶囊的副标题行：取链/兜底进行中显示进度文案；有歌词时单行展示
+/// 当前歌词，切换行时像播放页那样向上滑动过渡。
+///
+/// 迷你条空间紧张：**只显示主歌词，不显示翻译**，行高固定为
+/// [height]，避免加翻译后撑高胶囊、把下面的内容顶出去。
 class _MiniSubtitleLine extends ConsumerWidget {
   const _MiniSubtitleLine({
     required this.stage,
     required this.positionStream,
-    required this.playingStream,
     required this.color,
   });
 
   final PlaybackStage stage;
   final Stream<Duration> positionStream;
-  final Stream<bool> playingStream;
   final Color color;
 
   static const TextStyle _style = TextStyle(fontSize: AppText.rowSubtitle);
@@ -252,45 +252,40 @@ class _MiniSubtitleLine extends ConsumerWidget {
     final busy =
         stage == PlaybackStage.resolving || stage == PlaybackStage.fallback;
     // 取链/兜底进行中：优先显示进度文案。
-    if (busy) {
-      return Text(
-        stage.label,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: _style.copyWith(color: color),
-      );
-    }
+    if (busy) return _plain(stage.label);
     final lines = ref.watch(lyricLinesProvider).value ?? const <LyricLine>[];
-    if (lines.isEmpty) {
-      // 无歌词：非播放态时保持空行（与原占位一致）。
-      return Text(
-        stage.label,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: _style.copyWith(color: color),
-      );
-    }
-    return StreamBuilder<bool>(
-      stream: playingStream,
-      initialData: true,
-      builder: (context, playSnap) {
-        final playing = playSnap.data ?? false;
-        return StreamBuilder<Duration>(
-          stream: positionStream,
-          builder: (context, posSnap) {
-            final pos = posSnap.data ?? Duration.zero;
-            final active = LrcParser.activeIndex(lines, pos);
-            final line = playing && active >= 0 && active < lines.length
-                ? lines[active]
-                : null;
-            return _RollingLyricLine(
-              text: line?.text.trim() ?? '',
-              translation: line?.translation,
-              style: _style.copyWith(color: color),
-            );
-          },
+    if (lines.isEmpty) return _plain(stage.label);
+    return StreamBuilder<Duration>(
+      stream: positionStream,
+      builder: (context, posSnap) {
+        final pos = posSnap.data ?? Duration.zero;
+        final active = LrcParser.activeIndex(lines, pos);
+        // 暂停时保留当前这一句：进度已冻结，歌词跟着停在同一行更有连续感。
+        final line = active >= 0 && active < lines.length
+            ? lines[active]
+            : null;
+        return _RollingLyricLine(
+          text: line?.text.trim() ?? '',
+          style: _style.copyWith(color: color),
         );
       },
+    );
+  }
+
+  /// 非歌词态：固定行高，避免有无歌词时胶囊高度来回跳。
+  Widget _plain(String text) {
+    return SizedBox(
+      height: _RollingLyricLine.height,
+      width: double.infinity,
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Text(
+          text,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: _style.copyWith(color: color),
+        ),
+      ),
     );
   }
 }
@@ -298,17 +293,13 @@ class _MiniSubtitleLine extends ConsumerWidget {
 /// 单行歌词的「向上滚动」过渡：新行自下而上滑入，旧行继续向上滑出，
 /// 与播放页歌词区整首歌上移的方向一致。
 class _RollingLyricLine extends StatefulWidget {
-  const _RollingLyricLine({
-    required this.text,
-    required this.style,
-    this.translation,
-  });
+  const _RollingLyricLine({required this.text, required this.style});
 
   final String text;
   final TextStyle style;
 
-  /// 有翻译时与主行一起换行，保持两行同步滚动。
-  final String? translation;
+  /// 固定行高：胶囊高度不随歌词有无/长短变化。翻译不在这里显示。
+  static const double height = 18;
 
   @override
   State<_RollingLyricLine> createState() => _RollingLyricLineState();
@@ -316,7 +307,6 @@ class _RollingLyricLine extends StatefulWidget {
 
 class _RollingLyricLineState extends State<_RollingLyricLine>
     with SingleTickerProviderStateMixin {
-  static const double _height = 28;
   static const Duration _duration = Duration(milliseconds: 300);
 
   late final AnimationController _controller = AnimationController(
@@ -329,9 +319,7 @@ class _RollingLyricLineState extends State<_RollingLyricLine>
   );
 
   String _previous = '';
-  String? _previousTrans;
   late String _current = widget.text;
-  late String? _currentTrans = widget.translation;
 
   @override
   void initState() {
@@ -343,13 +331,9 @@ class _RollingLyricLineState extends State<_RollingLyricLine>
   @override
   void didUpdateWidget(_RollingLyricLine oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.text == _current && widget.translation == _currentTrans) return;
-    // 暂停/恢复对应空文本，此时只做淡出/淡入（旧行为），
-    // 真正换行时才是「旧行上滑出、新行下侧滑入」。
+    if (widget.text == _current) return;
     _previous = _current;
-    _previousTrans = _currentTrans;
     _current = widget.text;
-    _currentTrans = widget.translation;
     _controller.forward(from: 0);
   }
 
@@ -360,45 +344,20 @@ class _RollingLyricLineState extends State<_RollingLyricLine>
     super.dispose();
   }
 
-  Widget _line(String text, String? translation, Key key) {
-    if (translation == null || translation.isEmpty) {
-      return Text(
-        text,
-        key: key,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: widget.style,
-      );
-    }
-    // 迷你条高度有限：主行与翻译各占一行，字号缩小一档。
-    return Column(
+  Widget _line(String text, Key key) {
+    return Text(
+      text,
       key: key,
-      mainAxisSize: MainAxisSize.min,
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Text(
-          text,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: widget.style,
-        ),
-        Text(
-          translation,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: widget.style.copyWith(
-            fontSize: (widget.style.fontSize ?? 12) * 0.85,
-            color: widget.style.color?.withValues(alpha: 0.65),
-          ),
-        ),
-      ],
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: widget.style,
     );
   }
 
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: _height,
+      height: _RollingLyricLine.height,
       width: double.infinity,
       child: ClipRect(
         child: AnimatedBuilder(
@@ -420,11 +379,7 @@ class _RollingLyricLineState extends State<_RollingLyricLine>
                           begin: 1,
                           end: 0,
                         ).animate(_curve),
-                        child: _line(
-                          _previous,
-                          _previousTrans,
-                          const ValueKey('prev'),
-                        ),
+                        child: _line(_previous, const ValueKey('prev')),
                       ),
                     ),
                   ),
@@ -435,11 +390,7 @@ class _RollingLyricLineState extends State<_RollingLyricLine>
                       translation: Offset(0, 1 - t),
                       child: FadeTransition(
                         opacity: _curve,
-                        child: _line(
-                          _current,
-                          _currentTrans,
-                          const ValueKey('cur'),
-                        ),
+                        child: _line(_current, const ValueKey('cur')),
                       ),
                     ),
                   ),

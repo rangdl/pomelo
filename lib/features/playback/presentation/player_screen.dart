@@ -621,6 +621,12 @@ class _LyricScrollViewState extends ConsumerState<_LyricScrollView> {
   final ScrollController _controller = ScrollController();
   int _lastActive = -1;
 
+  /// 是否已完成首次定位。
+  ///
+  /// 进入播放页时可能已经播到中途（如暂停后再进来）：首次定位必须直接
+  /// 跳到位，不能停在开头，也不该看到一长段滚动动画。
+  bool _positioned = false;
+
   /// 用户手动拖动歌词后暂停自动滚动的时间点(4 秒后恢复)。
   DateTime? _autoPauseUntil;
 
@@ -644,16 +650,30 @@ class _LyricScrollViewState extends ConsumerState<_LyricScrollView> {
 
   /// 让第 [active] 行停在视口中间（列表上下留白 = 半个视口）。
   void _scrollToActive(int active) {
-    if (active == _lastActive) return;
+    if (active < 0) return;
+    final first = !_positioned;
+    if (!first && active == _lastActive) return;
+    // 首次定位无条件执行：之前在 hasClients 之前调用时被丢弃的定位要补上。
+    if (!first && _autoPaused) return;
     _lastActive = active;
-    if (_autoPaused) return;
     // 等本次布局完成后再滚动，否则拿不到正确的滚动范围。
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_controller.hasClients) return;
+      if (!mounted) return;
+      if (!_controller.hasClients) {
+        // 首帧还没挂上 controller：保持未定位，等下一个位置事件重试。
+        if (first) _lastActive = -1;
+        return;
+      }
+      _positioned = true;
       final target = (active * _rowHeight).clamp(
         0.0,
         _controller.position.maxScrollExtent,
       );
+      if (first) {
+        // 进入页面直接落位到当前行，不要从头滚一遍。
+        _controller.jumpTo(target);
+        return;
+      }
       _controller.animateTo(
         target,
         duration: const Duration(milliseconds: 360),

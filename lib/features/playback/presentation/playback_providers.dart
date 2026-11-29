@@ -31,7 +31,23 @@ class NowPlaying extends Notifier<Map<String, dynamic>?> {
     // 恢复上次播放的当前曲目（仅用于展示，不自动开声）。
     final snap = ref.watch(playbackSnapshotInitializerProvider);
     if (snap != null && snap.queue.isNotEmpty) {
-      return snap.queue[snap.index];
+      final item = snap.queue[snap.index];
+      // 重启后引擎里没有媒体：把上次的进度连同曲目 id 交给播放器兜底，
+      // 进度条与歌词才不会停在开头；首次播放时再 seek 回去。
+      if (snap.position > Duration.zero) {
+        final raw = item['duration'];
+        final secs = raw is int ? raw : int.tryParse('${raw ?? ''}');
+        ref
+            .read(audioPlayerProvider)
+            .setResumeState(
+              '${item['id'] ?? ''}',
+              snap.position,
+              duration: (secs != null && secs > 0)
+                  ? Duration(seconds: secs)
+                  : null,
+            );
+      }
+      return item;
     }
     return null;
   }
@@ -218,37 +234,51 @@ final sleepTimerProvider = NotifierProvider<SleepTimerNotifier, DateTime?>(
 /// 退到后台时立即 flush，保证最后一次变更不丢。
 final playbackPersistenceProvider = Provider<void>((ref) {
   Timer? timer;
-  PlaybackSnapshot? pending;
 
-  PlaybackSnapshot? currentSnapshot() {
+  /// 最后一次已知的播放位置（来自位置流）。
+  Duration? lastPosition;
+
+  PlaybackSnapshot? buildSnapshot(Duration? position) {
     final queue = ref.read(playQueueProvider);
     if (queue.isEmpty) return null;
     return PlaybackSnapshot(
       queue: queue,
       index: ref.read(playQueueProvider.notifier).index,
       mode: ref.read(playModeProvider),
+      // 优先用位置流给出的值：暂停瞬间引擎的 state.position 可能滞后为 0。
+      position: position ?? ref.read(audioPlayerProvider).displayPosition,
     );
   }
 
   void flush() {
     timer?.cancel();
     timer = null;
-    final snapshot = pending;
-    pending = null;
+    final snapshot = buildSnapshot(lastPosition);
     if (snapshot != null) unawaited(savePlaybackSnapshot(snapshot));
   }
 
   void schedule() {
-    final snapshot = currentSnapshot();
-    if (snapshot == null) return;
-    pending = snapshot;
     timer?.cancel();
     timer = Timer(const Duration(milliseconds: 500), flush);
   }
 
   ref.listen(playQueueProvider, (previous, next) => schedule());
   ref.listen(playModeProvider, (previous, next) => schedule());
-  ref.listen(nowPlayingProvider, (previous, next) => schedule());
+  ref.listen(nowPlayingProvider, (previous, next) {
+    // 切歌后旧位置不再适用，先清掉，等新曲的位置事件补上。
+    lastPosition = null;
+    schedule();
+  });
+
+  // 播放位置变化不会改任何 provider，必须单独监听：否则暂停在 01:09 时
+  // 磁盘上仍是上一次队列变化时的 0，重启后就从 0 开始。
+  final player = ref.read(audioPlayerProvider);
+  final posSub = player.positionStream.listen((pos) {
+    if (pos < Duration.zero || pos == lastPosition) return;
+    lastPosition = pos;
+    schedule();
+  });
+  ref.onDispose(posSub.cancel);
 
   final observer = _PlaybackLifecycleObserver(onFlush: flush);
   WidgetsBinding.instance.addObserver(observer);

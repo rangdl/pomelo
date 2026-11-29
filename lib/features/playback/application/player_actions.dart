@@ -671,7 +671,13 @@ class PlayerActions {
       return;
     }
     // 尚未加载（如重启后恢复的快照、或点的是队列里另一首）：重新解析并播放。
+    // 若是恢复的当前曲，从上次退出的位置继续，而不是从头开始。
+    final resumeAt = player.resumePositionFor(currentId);
     await safePlay(target);
+    if (resumeAt != null) {
+      await player.seek(resumeAt);
+      player.clearResumeState();
+    }
   }
 
   /// 上一首 / 下一首。[auto] 表示由「播放完成」触发，需遵守播放模式。

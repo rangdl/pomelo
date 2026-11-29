@@ -5,25 +5,33 @@ import 'package:path_provider/path_provider.dart';
 import '../../../shared/storage/json_file_store.dart';
 import '../domain/play_mode.dart';
 
-/// 播放状态的本地快照：上次的播放队列、当前曲目、播放模式。
+/// 播放状态的本地快照：上次的播放队列、当前曲目、播放模式与播放位置。
 ///
 /// 只做「恢复上下文」，不做「自动开声」：重启 App 后恢复队列与高亮的当前曲，
 /// 但需要用户点一下才播放，避免一打开就外放。
+///
+/// [position] 是上次退出时的播放进度。重启后引擎里并没有加载媒体，
+/// 进度条若只看引擎会显示 0；带上它，界面与歌词才能停在正确位置。
 class PlaybackSnapshot {
   const PlaybackSnapshot({
     required this.queue,
     required this.index,
     required this.mode,
+    this.position = Duration.zero,
   });
 
   final List<Map<String, dynamic>> queue;
   final int index;
   final PlayMode mode;
 
+  /// 上次退出时的播放位置。
+  final Duration position;
+
   Map<String, dynamic> toJson() => {
     'queue': queue,
     'index': index,
     'mode': mode.name,
+    'positionMs': position.inMilliseconds,
   };
 
   static PlaybackSnapshot? fromJson(Map<String, dynamic> json) {
@@ -42,10 +50,13 @@ class PlaybackSnapshot {
       (m) => m.name == modeName,
       orElse: () => PlayMode.listLoop,
     );
+    final rawPos = json['positionMs'];
+    final posMs = rawPos is int ? rawPos : int.tryParse('${rawPos ?? 0}') ?? 0;
     return PlaybackSnapshot(
       queue: queue,
       index: index.clamp(0, queue.length - 1),
       mode: mode,
+      position: Duration(milliseconds: posMs < 0 ? 0 : posMs),
     );
   }
 }

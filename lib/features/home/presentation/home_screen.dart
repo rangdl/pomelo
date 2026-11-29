@@ -2,15 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../shared/layout/window_class.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/widgets.dart';
+import '../../plugins/presentation/discover_providers.dart';
 import '../../plugins/presentation/plugin_providers.dart';
 import '../../plugins/presentation/toplists_providers.dart';
+import 'home_sections.dart';
 
 /// 首页内容(外壳 [AdaptiveAppShell] 提供标题栏与自适应导航)。
 ///
-/// 搜索已拆分为独立页面,这里只保留发现区:歌单 / 榜单快捷入口 + 榜单封面网格。
+/// 只展示「推荐歌单」与「榜单」两个区块：标题在左、右侧「更多」进入完整
+/// 列表页；区块内最多两行封面，分类里只有一个条目时直接列出其中的歌曲。
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
 
@@ -50,112 +52,25 @@ class HomeScreen extends ConsumerWidget {
   }
 }
 
-/// 发现区:快捷入口 + 按分组展示榜单封面网格,点封面直达该榜单歌曲页。
+/// 发现区：推荐歌单 + 榜单两个区块。
 class _DiscoverView extends ConsumerWidget {
   const _DiscoverView();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final plugin = ref.watch(toplistPluginProvider);
-    final groups = plugin == null
-        ? null
-        : ref.watch(topListGroupsProvider(plugin.id));
-    return WindowClassBuilder(
-      builder: (context, windowClass) => ListView(
-        padding: AppSpacing.pagePadding,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(bottom: AppSpacing.xs),
-            child: Row(
-              children: [
-                TextButton.icon(
-                  onPressed: () => context.push('/sheets'),
-                  icon: const Icon(Icons.queue_music_rounded, size: 18),
-                  label: const Text('推荐歌单'),
-                ),
-                const SizedBox(width: AppSpacing.xs),
-                TextButton.icon(
-                  onPressed: () => context.push('/toplists'),
-                  icon: const Icon(Icons.leaderboard_rounded, size: 18),
-                  label: const Text('全部榜单'),
-                ),
-                const SizedBox(width: AppSpacing.xs),
-                TextButton.icon(
-                  onPressed: () => context.push('/search'),
-                  icon: const Icon(Icons.search_rounded, size: 18),
-                  label: const Text('搜索'),
-                ),
-              ],
-            ),
-          ),
-          // 没有榜单能力时不再整块留白：保留快捷入口并说明原因。
-          if (groups == null)
-            EmptyState(
-              icon: Icons.leaderboard_rounded,
-              title: '当前音源没有榜单',
-              message: '仍可通过「推荐歌单」或搜索发现音乐，也可以在标题栏切换音源。',
-              actions: [
-                FilledButton.tonalIcon(
-                  onPressed: () => context.push('/plugins'),
-                  icon: const Icon(Icons.extension_rounded),
-                  label: const Text('管理插件'),
-                ),
-              ],
-            )
-          else
-            groups.when(
-              loading: () => const Padding(
-                padding: EdgeInsets.symmetric(vertical: AppSpacing.xxl),
-                child: Center(child: CircularProgressIndicator()),
-              ),
-              error: (e, _) => EmptyState(
-                icon: Icons.error_outline_rounded,
-                title: '榜单加载失败',
-                message: '$e',
-                actions: [
-                  FilledButton.tonalIcon(
-                    onPressed: () =>
-                        ref.invalidate(topListGroupsProvider(plugin!.id)),
-                    icon: const Icon(Icons.refresh_rounded),
-                    label: const Text('重试'),
-                  ),
-                ],
-              ),
-              data: (list) {
-                if (list.isEmpty) {
-                  return const EmptyState(
-                    icon: Icons.leaderboard_outlined,
-                    title: '暂无榜单',
-                    message: '该插件暂时没有返回榜单数据。',
-                  );
-                }
-                return Column(
-                  children: [
-                    for (final group in list) ...[
-                      SectionHeader(group.title),
-                      GridView.builder(
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        gridDelegate: mediaGridDelegate(windowClass),
-                        itemCount: group.items.length,
-                        itemBuilder: (context, i) {
-                          final item = group.items[i];
-                          final desc = '${item['description'] ?? ''}';
-                          final cover = trackArtwork(item);
-                          return PosterCard(
-                            title: '${item['title'] ?? '榜单'}',
-                            subtitle: desc.isEmpty ? null : desc,
-                            coverUrl: cover.isEmpty ? null : cover,
-                            onTap: () => context.push('/toplists', extra: item),
-                          );
-                        },
-                      ),
-                      const SizedBox(height: AppSpacing.lg),
-                    ],
-                  ],
-                );
-              },
-            ),
+    return RefreshIndicator(
+      onRefresh: () async {
+        // 下拉刷新：重新拉两个区块的数据。
+        ref.invalidate(recommendSheetsPreviewProvider);
+        ref.invalidate(topListGroupsProvider);
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      },
+      child: ListView(
+        padding: const EdgeInsets.only(bottom: AppSpacing.floatingPlayerInset),
+        children: const [
+          HomeSheetSection(),
+          SizedBox(height: AppSpacing.sm),
+          HomeTopListSection(),
         ],
       ),
     );

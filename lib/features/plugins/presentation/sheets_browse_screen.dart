@@ -7,7 +7,7 @@ import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../../playback/application/player_actions.dart';
 import '../domain/plugin_record.dart';
-import 'plugin_providers.dart';
+import 'discover_providers.dart';
 
 /// 推荐歌单：按插件提供的标签分页浏览歌单。
 class SheetsBrowseScreen extends ConsumerStatefulWidget {
@@ -43,21 +43,20 @@ class _SheetsBrowseScreenState extends ConsumerState<SheetsBrowseScreen> {
       _bootError = null;
     });
     try {
-      final repo = await ref.read(pluginRepositoryProvider.future);
-      final plugin = repo.enabledPlugins
-          .where((p) => p.supportedMethods.contains('getRecommendSheetTags'))
-          .firstOrNull;
+      // 跟随首页选中的插件：以前固定取「第一个支持推荐歌单的插件」，
+      // 切换插件后内容完全不变，看起来像没生效。
+      final target = ref.read(sheetPluginProvider);
       if (!mounted) return;
-      if (plugin == null) {
+      if (target == null) {
         setState(() => _booting = false);
         return;
       }
       final tags = await ref
           .read(playerActionsProvider)
-          .fetchRecommendSheetTags(plugin);
+          .fetchRecommendSheetTags(target);
       if (!mounted) return;
       setState(() {
-        _plugin = plugin;
+        _plugin = target;
         _tags = tags;
         _tag = tags.isNotEmpty ? tags.first : null;
         _booting = false;
@@ -71,6 +70,22 @@ class _SheetsBrowseScreenState extends ConsumerState<SheetsBrowseScreen> {
         _bootError = e;
       });
     }
+  }
+
+  /// 首页切换插件后重新初始化（清空已加载的歌单，避免混着两个插件的内容）。
+  void _rebind(PluginRecord plugin) {
+    if (_plugin?.id == plugin.id) return;
+    setState(() {
+      _plugin = plugin;
+      _tags = const [];
+      _tag = null;
+      _sheets.clear();
+      _page = 0;
+      _end = false;
+      _error = null;
+      _booting = true;
+    });
+    _bootstrap();
   }
 
   Future<void> _load() async {
@@ -112,6 +127,14 @@ class _SheetsBrowseScreenState extends ConsumerState<SheetsBrowseScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // 首页切换插件后，本页内容要跟着换（否则会被当成「切换没生效」）。
+    ref.listen(sheetPluginProvider, (previous, next) {
+      if (next != null && next.id != _plugin?.id) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _rebind(next);
+        });
+      }
+    });
     return Scaffold(
       appBar: AppBar(title: const Text('推荐歌单')),
       body: _buildBody(),

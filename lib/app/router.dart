@@ -10,6 +10,7 @@ import '../features/plugins/presentation/plugin_detail_screen.dart';
 import '../features/plugins/presentation/plugin_manager_screen.dart';
 import '../features/plugins/presentation/sheets_browse_screen.dart';
 import '../features/plugins/presentation/toplists_screen.dart';
+import '../features/plugins/presentation/toplist_detail_screen.dart';
 import '../features/search/presentation/search_screen.dart';
 import '../features/settings/presentation/appearance_settings_screen.dart';
 import '../features/settings/presentation/logs_screen.dart';
@@ -120,6 +121,21 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             initialItem: state.extra as Map<String, dynamic>?,
           ),
         ),
+      ),
+      // 单个榜单的歌曲页：extra = {pluginId, item}。
+      // 独立路由（不再在页面内部切换目录/歌曲），从首页进来返回即回首页。
+      GoRoute(
+        path: '/toplist-detail',
+        builder: (context, state) {
+          final extra = state.extra as Map<String, dynamic>? ?? const {};
+          return ShellDetailScaffold(
+            child: TopListDetailScreen(
+              pluginId: '${extra['pluginId'] ?? ''}',
+              item:
+                  (extra['item'] as Map?)?.cast<String, dynamic>() ?? const {},
+            ),
+          );
+        },
       ),
       // 推荐歌单浏览(按标签分页)。
       GoRoute(

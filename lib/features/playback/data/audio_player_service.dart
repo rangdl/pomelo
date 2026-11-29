@@ -86,13 +86,91 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
   }
 
   // 供 UI 直接消费的细粒度流（与 audio_service 的 playbackState 并行存在）。
-  Stream<Duration> get positionStream => _player.stream.position;
-  Stream<Duration> get durationStream => _player.stream.duration;
+
+  /// 恢复的进度：应用重启后引擎里没有媒体，position 恒为 0。
+  ///
+  /// 记录上次退出时的位置与对应曲目，UI 与歌词在没有真实媒体前以此为起点，
+  /// 首次真正播放这首歌时由上层 seek 回这里。
+  Duration _resumePosition = Duration.zero;
+
+  /// 恢复进度只对这首歌有效，播别的歌不能用它兜底。
+  String? _resumeItemId;
+
+  /// 恢复曲目的总时长（来自曲目元信息）。重启后引擎无媒体，
+  /// 引擎自报时长为 0，用它兜底才能显示「当前位置 / 总时长」。
+  Duration? _resumeDuration;
+
+  /// 设置恢复状态（启动时由快照注入）。
+  void setResumeState(String id, Duration position, {Duration? duration}) {
+    _resumeItemId = id;
+    _resumePosition = position.isNegative ? Duration.zero : position;
+    _resumeDuration = duration;
+  }
+
+  /// 该曲目是否需要从恢复进度续播；不需要时返回 null。
+  Duration? resumePositionFor(String id) {
+    if (id.isEmpty || id != _resumeItemId) return null;
+    return _resumePosition > Duration.zero ? _resumePosition : null;
+  }
+
+  /// 清空恢复进度（已经真正 seek 过之后调用）。
+  void clearResumeState() {
+    _resumePosition = Duration.zero;
+    _resumeItemId = null;
+    _resumeDuration = null;
+  }
+
+  /// UI 看到的位置：引擎里没有加载媒体时用恢复进度兜底。
+  Duration get displayPosition {
+    final live = _player.state.position;
+    if (_loadedId != null) return live;
+    return _resumePosition > live ? _resumePosition : live;
+  }
+
+  /// 播放位置流。
+  ///
+  /// 订阅瞬间先补发一次「当前值」：mpv 的位置流只在播放推进时发射，
+  /// 暂停后进入播放页新订阅时拿不到任何值，进度条与歌词会一起停在 0。
+  ///
+  /// [_positionCtrl] / [_durationCtrl] 是 mpv 单订阅流的唯一转发出口：
+  /// 由 [_wireStreams] 负责喂数据，UI 与持久化监听都订阅这里的广播流。
+  final StreamController<Duration> _positionCtrl =
+      StreamController<Duration>.broadcast();
+  final StreamController<Duration> _durationCtrl =
+      StreamController<Duration>.broadcast();
+
+  Stream<Duration> get positionStream => _positionStream;
+  late final Stream<Duration> _positionStream = _withCurrent(
+    _positionCtrl.stream,
+    () => displayPosition,
+  );
+
+  Stream<Duration> get durationStream => _durationStream;
+  late final Stream<Duration> _durationStream = _withCurrent(
+    _durationCtrl.stream,
+    () => effectiveDuration,
+  );
   Stream<bool> get playingStream => _player.stream.playing;
   Stream<bool> get bufferingStream => _player.stream.buffering;
   Stream<bool> get completedStream => _player.stream.completed;
   Stream<String> get errorStream => _player.stream.error;
   Stream<double> get volumeStream => _player.stream.volume;
+
+  /// 包一层：每次订阅先发射 [current]，再转发源流事件。
+  ///
+  /// [source] 必须是广播流（[positionStream] 的来源已是广播），否则多订阅者
+  /// 会互斥——mpv 原始流只能被 [_wireStreams] 订阅一次。
+  static Stream<T> _withCurrent<T>(Stream<T> source, T Function() current) {
+    return Stream<T>.multi((controller) {
+      controller.add(current());
+      final sub = source.listen(
+        controller.add,
+        onError: controller.addError,
+        onDone: controller.close,
+      );
+      controller.onCancel = sub.cancel;
+    });
+  }
 
   /// 有效时长：优先用引擎（mpv）解析出的真实时长；拿不到时（部分网络流
   /// 解析不出容器时长，会一直是 0）退回媒体元信息里带的时长，保证进度条
@@ -100,16 +178,15 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
   ///
   /// 注意：部分流 mpv 不再发射 duration 事件，UI 侧应把 [effectiveDuration]
   /// 作为 StreamBuilder 的 initialData，否则兜底值不会被渲染。
-  Stream<Duration> get effectiveDurationStream {
-    return _player.stream.duration.map(
-      (d) => d > Duration.zero ? d : (mediaItem.value?.duration ?? d),
-    );
-  }
+  Stream<Duration> get effectiveDurationStream => _durationStream;
 
   Duration get effectiveDuration {
     final d = _player.state.duration;
     if (d > Duration.zero) return d;
-    return mediaItem.value?.duration ?? Duration.zero;
+    final meta = mediaItem.value?.duration;
+    if (meta != null && meta > Duration.zero) return meta;
+    // 重启后既没有媒体也没有 MediaItem：用恢复曲目自带的时长兜底。
+    return _resumeDuration ?? Duration.zero;
   }
 
   Duration get position => _player.state.position;
@@ -131,9 +208,20 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
   void Function()? onPlaybackCompleted;
 
   void _wireStreams() {
-    // 位置 / 时长 / 缓冲 -> 广播给系统（通知栏进度条）
-    _subs.add(_player.stream.position.listen((_) => _broadcastState()));
-    _subs.add(_player.stream.duration.listen((_) => _broadcastState()));
+    // mpv 的位置/时长流是单订阅的，整个应用只能 listen 一次：
+    // 这里统一订阅，既广播给系统状态栏，也转发给 UI 用的广播流。
+    _subs.add(
+      _player.stream.position.listen((v) {
+        _positionCtrl.add(v);
+        _broadcastState();
+      }),
+    );
+    _subs.add(
+      _player.stream.duration.listen((v) {
+        _durationCtrl.add(v);
+        _broadcastState();
+      }),
+    );
     _subs.add(_player.stream.buffer.listen((_) => _broadcastState()));
     _subs.add(_player.stream.buffering.listen((_) => _broadcastState()));
     _subs.add(_player.stream.playing.listen((_) => _broadcastState()));
@@ -223,6 +311,8 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
       await _player.open(Media(url, httpHeaders: headers), play: true);
       // 打开成功后才标记「已加载」，避免失败时被误判为可直接续播。
       _loadedId = meta?.id;
+      // 引擎里已有真实媒体：恢复进度不再需要兜底。
+      clearResumeState();
     } catch (e) {
       _loadedId = null;
       if (kDebugMode) debugPrint('media_kit open 失败: $e');
@@ -384,6 +474,8 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
     for (final s in _subs) {
       await s.cancel();
     }
+    await _positionCtrl.close();
+    await _durationCtrl.close();
     await _player.dispose();
   }
 }
