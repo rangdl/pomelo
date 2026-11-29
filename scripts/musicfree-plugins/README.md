@@ -8,7 +8,9 @@
 插件运行时的 CommonJS 包装、`axios` / `he` 模块和导出归一化详见
 [docs/compat/musicfree.md](../../docs/compat/musicfree.md)。
 
-未注册的模块（`cheerio` / `crypto-js` / `qs` / `webdav` 等）仍会抛错。
+运行时已注册 `axios` / `he` / `crypto-js`（仅 MD5）。`cheerio` 可加载但在
+首次调用时抛明确错误（不再提供会静默返回空结果的空桩）；`qs` / `dayjs` /
+`big-integer` / `webdav` 仍未注册，`require` 时会直接报错。
 
 ## 插件清单（源码均为上游原文，已通过 `test/scripts/musicfree_plugins_test.dart` 端到端验证）
 

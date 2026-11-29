@@ -1,5 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart' show consolidateHttpClientResponseBytes;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -16,6 +19,8 @@ import '../../plugins/presentation/plugin_providers.dart';
 import '../../search/presentation/search_providers.dart';
 import '../data/audio_player_service.dart';
 import '../data/media_proxy_server.dart';
+import '../domain/direct_source.dart';
+import '../domain/lyric_fields.dart';
 import '../domain/play_mode.dart';
 import '../presentation/playback_providers.dart';
 import '../../../shared/widgets/top_toast.dart';
@@ -70,12 +75,11 @@ class PlayerActions {
       final data = (result['data'] as List).cast<dynamic>();
       final mapped = [
         for (final e in data)
-          type == 'music'
+          // 曲目与歌词条目本身就是可播放的单曲，走完整来源标记（含音源 key）；
+          // 歌单 / 专辑 / 歌手只标记平台与插件（官方对所有类型都写 platform）。
+          type == 'music' || type == 'lyric'
               ? tagTrackOrigin(Map<String, dynamic>.from(e as Map), plugin)
-              : {
-                  ...Map<String, dynamic>.from(e as Map),
-                  '_pluginId': plugin.id,
-                },
+              : tagItemOrigin(Map<String, dynamic>.from(e as Map), plugin),
       ];
       // 记录是否还有下一页，供「加载更多」判断。
       _searchHasMore = result['isEnd'] != true && mapped.isNotEmpty;
@@ -376,12 +380,22 @@ class PlayerActions {
 
   /// 获取歌词（原文 + 翻译）。
   ///
-  /// 先问来源插件，再按音源 key 找其它声明了 `getLyric` 的插件兜底。
-  /// 拿不到返回 null。
+  /// 顺序与 MusicFree 官方一致：**条目自带歌词** → 来源插件的 `getLyric` →
+  /// 按音源 key 找其它声明了 `getLyric` 的插件兜底。拿不到返回 null。
+  ///
+  /// 条目自带的 `rawLrc` / `lrc` 在官方是第一步就用的（`musicItem.rawLrc`），
+  /// 因为 `lyric` 搜索类型的条目在搜索阶段就带回了歌词，再问一次插件纯属浪费。
   Future<LyricResult?> fetchLyric(Map<String, dynamic> item) async {
     final cacheKey =
         '${item['_pluginId'] ?? ''}:${item['id'] ?? item['title'] ?? ''}';
     if (_lyricCache.containsKey(cacheKey)) return _lyricCache[cacheKey];
+
+    final embeddedLyricResult = await _embeddedLyric(item);
+    if (embeddedLyricResult != null && embeddedLyricResult.raw.isNotEmpty) {
+      _lyricCache[cacheKey] = embeddedLyricResult;
+      return embeddedLyricResult;
+    }
+
     final repo = await _ref.read(pluginRepositoryProvider.future);
 
     final ownerId = item['_pluginId'] as String?;
@@ -412,7 +426,7 @@ class PlayerActions {
           sourceKey: sourceKey,
           timeout: const Duration(seconds: 30),
         );
-        final lyric = _extractLyric(raw);
+        final lyric = await _extractLyric(raw);
         if (lyric != null && lyric.raw.isNotEmpty) {
           _lyricCache[cacheKey] = lyric;
           return lyric;
@@ -444,15 +458,22 @@ class PlayerActions {
   }
 
   /// 评论列表（来源插件实现了 getMusicComments 才有值）。
-  Future<List<Map<String, dynamic>>> fetchMusicComments(
+  ///
+  /// `isEnd` 透传插件的分页信号，避免用「这一页是空的」来猜结束
+  /// （部分平台的空页也可能还有下一页）。
+  Future<({List<Map<String, dynamic>> data, bool isEnd})> fetchMusicComments(
     Map<String, dynamic> item, {
     int page = 1,
     String sort = 'hot',
   }) async {
+    const empty = (
+      data: <Map<String, dynamic>>[],
+      isEnd: true,
+    );
     final plugin = await _ownerPlugin(item);
     if (plugin == null ||
         !plugin.supportedMethods.contains('getMusicComments')) {
-      return const [];
+      return empty;
     }
     try {
       final rt = await _ref.read(pluginRuntimeProvider(plugin.id).future);
@@ -463,7 +484,7 @@ class PlayerActions {
       );
     } catch (e) {
       debugPrint('[pomelo] 获取评论失败: $e');
-      return const [];
+      return empty;
     }
   }
 
@@ -497,16 +518,15 @@ class PlayerActions {
     return const [];
   }
 
-  /// 推荐歌单标签。返回的每个标签都带 `_pluginId`，便于后续按插件拉歌单。
+  /// 推荐歌单标签。返回的每个标签都带 `_pluginId`，便于后续按插件拉歌单；
+  /// 同时带上 `platform`，与官方 `resetMediaItem` 一致（标签也算条目）。
   Future<List<Map<String, dynamic>>> fetchRecommendSheetTags(
     PluginRecord plugin,
   ) async {
     try {
       final rt = await _ref.read(pluginRuntimeProvider(plugin.id).future);
       final tags = await rt.getRecommendSheetTags();
-      return [
-        for (final t in tags) {...t, '_pluginId': plugin.id},
-      ];
+      return [for (final t in tags) tagItemOrigin(t, plugin)];
     } catch (e) {
       debugPrint('[pomelo] 获取推荐歌单标签失败: $e');
       return const [];
@@ -525,9 +545,7 @@ class PlayerActions {
       page: page,
     );
     return (
-      data: [
-        for (final s in res.data) {...s, '_pluginId': plugin.id},
-      ],
+      data: [for (final s in res.data) tagItemOrigin(s, plugin)],
       isEnd: res.isEnd,
     );
   }
@@ -564,7 +582,7 @@ class PlayerActions {
         for (final s in res.data)
           type == 'music'
               ? tagTrackOrigin(s, plugin)
-              : {...s, '_pluginId': plugin.id},
+              : tagItemOrigin(s, plugin),
       ],
       isEnd: res.isEnd,
     );
@@ -591,42 +609,66 @@ class PlayerActions {
     return repo.plugins.where((p) => p.id == ownerId).firstOrNull;
   }
 
+  /// 条目自带的歌词（MusicFree 官方 `getLyric` 的第一步）。
+  ///
+  /// 候选字段的优先级集中在 [embeddedLyric] 里；这里只负责把可能是 URL 的值
+  /// 真正下载下来。
+  Future<LyricResult?> _embeddedLyric(Map<String, dynamic> item) async {
+    final draft = embeddedLyric(item);
+    return draft == null ? null : _materializeLyric(draft);
+  }
+
   /// 从脚本返回值里提取歌词原文与翻译。
   ///
   /// 兼容字符串 / `{lyric|rawLrc|lrc}` / `{translation|trans}` 等形态，
   /// 以及 MusicFree 的 `{rawLrc, translation}`（两者都是带时间戳的 LRC）。
-  LyricResult? _extractLyric(dynamic raw) {
-    if (raw == null) return null;
-    if (raw is String) {
-      return raw.trim().isEmpty ? null : LyricResult(raw);
-    }
-    if (raw is Map) {
-      final main = _firstString(raw, const [
-        'lyric',
-        'rawLrc',
-        'lrc',
-        'content',
-      ]);
-      final trans = _firstString(raw, const ['translation', 'trans']);
-      if (main == null && trans == null) return null;
-      // 没有原文但有翻译时，把翻译当原文（与 MusicFree 一致）。
-      if (main == null) return LyricResult(trans!);
-      return LyricResult(main, translation: trans);
-    }
-    return null;
+  ///
+  /// `lrc` 在官方是**已废弃的歌词 URL**，部分插件（如咪咕）仍返回地址而非文本。
+  /// 直接当文本显示会把 URL 渲染成歌词，这里识别出 http(s) 后先下载再解析。
+  Future<LyricResult?> _extractLyric(dynamic raw) async {
+    final draft = parseLyricPayload(raw);
+    return draft == null ? null : _materializeLyric(draft);
   }
 
-  /// 取第一个非空字符串字段，支持嵌套一层 Map。
-  String? _firstString(Map raw, List<String> keys) {
-    for (final key in keys) {
-      final v = raw[key];
-      if (v is String && v.trim().isNotEmpty) return v;
-      if (v is Map) {
-        final inner = _firstString(v, keys);
-        if (inner != null) return inner;
-      }
+  /// 把歌词草稿里的 URL 下载成文本，再组装成 [LyricResult]。
+  Future<LyricResult?> _materializeLyric(LyricDraft draft) async {
+    final main = await _resolveLrcText(draft.main);
+    if (main.isEmpty) return null;
+    final trans = draft.translation;
+    return LyricResult(
+      main,
+      translation: trans == null ? null : await _resolveLrcText(trans),
+    );
+  }
+
+  /// 把「可能是歌词 URL」的值解析成歌词文本。
+  ///
+  /// 只有 http(s) 才下载；普通文本原样返回，因此对绝大多数插件零额外开销。
+  Future<String> _resolveLrcText(String value) async {
+    final uri = Uri.tryParse(value.trim());
+    if (uri == null || !(uri.isScheme('http') || uri.isScheme('https'))) {
+      return value;
     }
-    return null;
+    try {
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 10);
+      try {
+        final request = await client.getUrl(uri);
+        final response = await request.close().timeout(
+          const Duration(seconds: 15),
+        );
+        if (response.statusCode != 200) return '';
+        final bytes = await consolidateHttpClientResponseBytes(
+          response,
+        ).timeout(const Duration(seconds: 15));
+        return utf8.decode(bytes, allowMalformed: true).trim();
+      } finally {
+        client.close();
+      }
+    } catch (e) {
+      debugPrint('[pomelo] 下载歌词失败: $e');
+      return '';
+    }
   }
 
   /// 只有 http(s) 源才走本地代理；其它协议（如本地文件）保持直连。
@@ -1000,6 +1042,8 @@ class PlayerActions {
   }) async {
     final repo = await _ref.read(pluginRepositoryProvider.future);
     try {
+      final ownerId = item['_pluginId'] as String?;
+      final owner = repo.plugins.where((p) => p.id == ownerId).firstOrNull;
       final source = await _resolveUrl(
         repo,
         item,
@@ -1007,7 +1051,11 @@ class PlayerActions {
           ResolvingProgress(pluginName: name, index: index, total: total),
         ),
       );
-      return ProxiedSource(source.url, source.headers);
+      return ProxiedSource(
+        source.url,
+        source.headers,
+        owner?.disableLinkCache != true,
+      );
     } catch (e) {
       debugPrint('[pomelo] 代理取链最终失败: $e');
       onProgress(const ResolvingProgress());
@@ -1072,11 +1120,16 @@ class PlayerActions {
     final ownerId = item['_pluginId'] as String?;
     final quality = _ref.read(audioQualityProvider);
     final payload = stripTrackOrigin(item);
+    final owner = repo.plugins.where((p) => p.id == ownerId).firstOrNull;
 
     // 命中链接缓存（10 分钟内）直接复用，避免每次切歌都请求音源。
     // 播放失败后的重试传 forceRefresh，跳过缓存重新向音源要地址。
+    // 插件声明 cacheControl: "no-store" 时链接可复用性差，整条缓存链路都跳过。
     final cacheKey = _mediaKey(item, quality);
-    final cached = forceRefresh ? null : MediaLinkCache.instance?.get(cacheKey);
+    final cacheable = owner?.disableLinkCache != true;
+    final cached = (forceRefresh || !cacheable)
+        ? null
+        : MediaLinkCache.instance?.get(cacheKey);
     if (cached != null) {
       debugPrint('[pomelo] 命中播放链接缓存: ${item['title']}');
       return ResolvedSource(cached.url, cached.headers);
@@ -1088,7 +1141,6 @@ class PlayerActions {
     final sourceKeyForBreaker = _sourceKeyOf(repo, item);
 
     // 1) 来源插件自带取链（用户可对该插件勾选「禁用取链」直接走兜底）。
-    final owner = repo.plugins.where((p) => p.id == ownerId).firstOrNull;
     if (owner != null && owner.enabled && owner.canProvideMediaSource) {
       if (owner.disableResolve) {
         debugPrint('[pomelo] 来源插件已禁用取链，直接走兜底: ${owner.platform}');
@@ -1104,7 +1156,7 @@ class PlayerActions {
           debugPrint(
             '[pomelo] 插件解析成功 quality=${quality.musicFreeValue} url=${source.url}',
           );
-          _remember(cacheKey, source);
+          _remember(cacheKey, source, cacheable: cacheable);
           return source;
         } catch (e) {
           primaryError = e;
@@ -1114,7 +1166,26 @@ class PlayerActions {
                 .recordFailure(BreakerKey(owner.id, sourceKeyForBreaker));
           }
           debugPrint('[pomelo] 插件解析失败，尝试兜底: $e');
+          // 与 MusicFree 一致：插件取链失败时，条目自带的直链仍然可用。
+          final direct = _directSource(item, quality);
+          if (direct != null) {
+            debugPrint('[pomelo] 插件取链失败，回退条目自带直链');
+            _remember(cacheKey, direct, cacheable: cacheable);
+            return direct;
+          }
         }
+      }
+    } else {
+      // 插件没有实现 getMediaSource（如纯榜单/直链型插件）：与 MusicFree 一致，
+      // 直接使用曲目自带的 url / qualities[quality].url。
+      final direct = _directSource(item, quality);
+      if (direct != null) {
+        debugPrint('[pomelo] 使用条目自带直链: ${item['title']}');
+        _remember(cacheKey, direct, cacheable: cacheable);
+        return direct;
+      }
+      if (owner != null && !owner.canProvideMediaSource) {
+        primaryError = StateError('该插件不提供播放链接');
       }
     }
 
@@ -1149,7 +1220,7 @@ class PlayerActions {
               '[pomelo] 兜底成功 plugin=${candidate.platform} '
               'source=$key url=${source.url}',
             );
-            _remember(cacheKey, source);
+            _remember(cacheKey, source, cacheable: cacheable);
             return source;
           } catch (e) {
             breaker.recordFailure(BreakerKey(candidate.id, key));
@@ -1168,8 +1239,27 @@ class PlayerActions {
   }
 
   /// 把解析结果写入链接缓存（失败静默）。
-  void _remember(String cacheKey, ResolvedSource source) {
+  ///
+  /// [cacheable] 为 false（插件声明 `no-store`）时不写，避免复用很快就会失效的地址。
+  void _remember(
+    String cacheKey,
+    ResolvedSource source, {
+    bool cacheable = true,
+  }) {
+    if (!cacheable) return;
     MediaLinkCache.instance?.put(cacheKey, source.url, source.headers);
+  }
+
+  /// 从条目自带的直链取播放地址（MusicFree 的兜底顺序）。
+  ///
+  /// 取值规则见 [directTrackUrl]；直链通常没有防盗链头，取不到就是真的播不了，
+  /// 交给上层继续兜底。
+  ResolvedSource? _directSource(
+    Map<String, dynamic> item,
+    AudioQuality quality,
+  ) {
+    final url = directTrackUrl(item, quality);
+    return url == null ? null : ResolvedSource(url);
   }
 
   /// 条目所属的音源标识：自身标记 → 旧数据的 lxSource → 插件声明的唯一 key。
@@ -1196,10 +1286,14 @@ class PlayerActions {
     String? sourceKey,
   }) async {
     final rt = await _ref.read(pluginRuntimeProvider(plugin.id).future);
-    final source = await rt.getMediaSource(
-      payload,
-      quality.musicFreeValue,
-      sourceKey: sourceKey,
+    // 与官方一致：失败后隔 150ms 再试一次。不少平台的取链接口有瞬时抖动，
+    // 单次失败就切兜底会白白换掉一个本来可用的插件。
+    final source = await _getMediaSourceWithRetry(
+      () => rt.getMediaSource(
+        payload,
+        quality.musicFreeValue,
+        sourceKey: sourceKey,
+      ),
     );
     if (source == null || source['url'] is! String) {
       throw StateError('插件未返回可播放地址');
@@ -1231,6 +1325,22 @@ class PlayerActions {
       ua?.isNotEmpty == true ? ua : null,
       qualityName,
     );
+  }
+
+  /// 取链失败后重试一次（官方 `getMediaSource` 的 `retryCount = 1`）。
+  ///
+  /// 只重试"插件返回空/抛错"的情况；宿主调用超时会终止整个运行时，
+  /// 那种情况下 [retry] 会直接抛出，不会重复等待一个已死掉的引擎。
+  Future<Map<String, dynamic>?> _getMediaSourceWithRetry(
+    Future<Map<String, dynamic>?> Function() retry,
+  ) async {
+    try {
+      return await retry();
+    } catch (e) {
+      debugPrint('[pomelo] 取链失败，150ms 后重试一次: $e');
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    return retry();
   }
 
   /// 大小写不敏感地取请求头值。

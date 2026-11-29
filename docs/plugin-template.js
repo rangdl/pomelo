@@ -22,8 +22,8 @@ module.exports = {
   // "在浏览器打开更新地址"，不会强制下载解析。
   srcUrl: 'https://example.com/pomelo-plugin.js',
 
-  // 声明本插件结果对应的标准音源 key（kw/tx/wy/kg/mg/qs）。
-  // 宿主用它做跨插件兜底匹配：不填时会按 platform 名推断（如"风誰·酷狗"→kg）。
+  // 声明本插件结果对应的音源 key（如 kw/tx/wy/kg/mg）。
+  // 宿主用它做跨插件兜底匹配，**不会**按 platform 名推断：不填时用 platform 本身。
   sourceKeys: ['kw'],
 
   // 声明本插件支持的搜索类型（music/sheet/artist/album/lyric）。
@@ -33,7 +33,23 @@ module.exports = {
   // 默认搜索类型；不填时宿主回退 music。
   defaultSearchType: 'music',
 
+  // 缓存控制（MusicFree 同名字段）：no-store 时宿主不缓存本插件的播放链接。
+  cacheControl: 'no-cache',
+
+  // 插件自定义变量：宿主在设置页按此渲染表单，值通过 env.getUserVariables() 读取。
+  userVariables: [
+    // { key: 'musicSource', name: '音源', hint: '可选项，默认 netease' },
+  ],
+
+  // 操作提示（MusicFree 同名字段）：宿主在「导入分享链接」面板里展示。
+  // 适合写"导入前必须知道"的信息，如版权说明、链接获取方式。
+  hints: {
+    // importMusicSheet: ['只导入部分歌曲代表平台无此歌版权，无法播放'],
+    // importMusicItem: ['请直接粘贴分享链接'],
+  },
+
   // 声明本插件支持的音质，宿主会按 low/standard/high/super 传入。
+  // 说明：宿主目前不做裁剪，仅作为文档性声明。
   supportedQualitys: ['low', 'standard', 'high', 'super'],
 
   // ---- 搜索 ----------------------------------------------------------------
@@ -137,17 +153,11 @@ module.exports = {
 
   // ---- 音源（可选）----------------------------------------------------------
   // quality: 'low' | 'standard' | 'high' | 'super'
-  // 返回 { url, headers? }；拿不到时返回 null，宿主会按音源 key 尝试其它插件兜底。
-  //
-  // 注意：宿主会在调用时额外传第三个参数 sourceKey（本插件的主音源 key），
-  // 自有格式插件可以忽略它。
-  // ---- 音源 -------------------------------------------------------------
-  // quality: 'low' | 'standard' | 'high' | 'super'
   // 返回 { url, headers?, userAgent?, quality? }；拿不到时返回 null，宿主会按音源
-  // key 尝试其它插件兜底。
+  // key 尝试其它插件兜底，最后还会尝试条目自带的 url / qualities 直链。
   //
-  // sourceKey：宿主会把当前条目的音源 key 写进 musicItem.sourceKey，需要按源
-  // 选路的插件读它即可；方法签名与 MusicFree 一致，只有两个参数。
+  // 方法签名与 MusicFree 完全一致，只有两个参数：宿主需要指定音源时，把 key
+  // 写进 musicItem.sourceKey（公开字段），需要按源选路的插件读它即可。
   // userAgent：等价于 headers['User-Agent']，两者都给时以 userAgent 为准。
   // quality：返回实际提供的档位，宿主会据此显示「降档」提示。
   async getMediaSource(musicItem, quality) {

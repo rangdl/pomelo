@@ -4,7 +4,9 @@ import 'source_keys.dart';
 /// 给插件返回的条目打上来源标记。
 ///
 /// - `_pluginId`：来源插件 id，用于找回原插件解析播放地址；
-/// - `_sourceKey`：音源标识，用于跨插件兜底匹配。
+/// - `_sourceKey`：音源标识，用于跨插件兜底匹配；
+/// - `platform`：公开字段，与 MusicFree 一致（官方用 `resetMediaItem` 写入），
+///   插件会拿它做逻辑分支或缓存 key，缺失时行为可能与官方不同。
 ///
 /// 音源标识完全取自插件自己的声明：条目自带 `source` 时以它为准（聚合插件
 /// 一个插件覆盖多个平台），否则用插件声明的唯一 key。宿主不做任何平台名推断。
@@ -22,12 +24,28 @@ Map<String, dynamic> tagTrackOrigin(
   final key = itemKey ?? primarySourceKey(plugin);
   return {
     ...item,
+    // 以来源插件为准覆盖：跨插件兜底时条目可能带着上一跳的 platform。
+    'platform': plugin.platform,
     '_pluginId': plugin.id,
     if (key != null && key.isNotEmpty) '_sourceKey': key,
   };
 }
 
+/// 给**非曲目**条目（歌单 / 专辑 / 歌手）打来源标记。
+///
+/// 官方 `resetMediaItem` 对搜索返回的所有类型都写入 `platform`，不只是曲目。
+/// 这类条目只用于展示与进入详情，不参与取链兜底，因此不写 `_sourceKey`。
+Map<String, dynamic> tagItemOrigin(
+  Map<String, dynamic> item,
+  PluginRecord plugin,
+) {
+  return {...item, 'platform': plugin.platform, '_pluginId': plugin.id};
+}
+
 /// 去掉宿主内部标记，还原成插件认识的原始条目。
+///
+/// `platform` 是 MusicFree 的公开契约字段，不属于宿主内部标记，必须保留：
+/// 官方在调用插件前也会把它写进 mediaItem。
 Map<String, dynamic> stripTrackOrigin(Map<String, dynamic> item) {
   return Map<String, dynamic>.from(item)
     ..remove('_pluginId')

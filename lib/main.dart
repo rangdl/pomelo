@@ -19,6 +19,7 @@ import 'features/plugins/data/plugin_bootstrap.dart';
 import 'features/plugins/data/plugin_repository.dart';
 import 'features/plugins/domain/fallback_chain.dart';
 import 'features/plugins/presentation/plugin_providers.dart';
+import 'features/plugins/runtime/pomelo_plugin_runtime.dart';
 import 'shared/logging/app_logger.dart';
 import 'shared/settings/app_font.dart';
 import 'shared/settings/cache_limit.dart';
@@ -50,6 +51,8 @@ Future<void> main() async {
         exit(0);
       }
       MediaKit.ensureInitialized();
+      // 插件 env.appVersion 需要真实版本号；提前取好，首次加载插件就不为空。
+      await PomeloPluginRuntime.primeAppVersion();
       if (_supportsWindowManager) {
         await _setUpWindow();
       }

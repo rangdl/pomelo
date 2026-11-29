@@ -61,6 +61,10 @@ class PluginRecord {
     this.userSourceKeys,
     this.supportedSearchTypes = const [],
     this.defaultSearchType = '',
+    this.cacheControl = '',
+    this.hints = const {},
+    this.userVariables = const {},
+    this.userVariableDefs = const [],
   });
 
   /// 稳定 id：自有格式用 platform，LX 用 `lx:<脚本名>`。重名时替换而不是新增。
@@ -116,6 +120,25 @@ class PluginRecord {
   /// 默认搜索类型；为空时回退 music。
   String defaultSearchType;
 
+  /// 插件声明的缓存控制（`cache` / `no-cache` / `no-store`）。
+  ///
+  /// `no-store` 时不写宿主侧播放链接缓存（链接可复用性差）。
+  String cacheControl;
+
+  /// 用户为插件变量填写的值（键 → 值），加载插件时注入 `env.userVariables`。
+  Map<String, String> userVariables;
+
+  /// 插件声明的操作提示（`{ 方法名: [提示文本] }`）。
+  ///
+  /// 官方会在导入歌单/单曲前展示（如咪咕的版权说明、汽水的复制链接方式）。
+  Map<String, List<String>> hints;
+
+  /// 插件声明的变量定义（`[{key, name, hint}]`），用于渲染设置表单。
+  List<Map<String, dynamic>> userVariableDefs;
+
+  /// 是否禁用宿主侧播放链接缓存。
+  bool get disableLinkCache => cacheControl == 'no-store';
+
   /// 实际可用于 UI 的搜索类型：有声明按声明，没声明给出四种常规类型。
   List<String> get searchableTypes =>
       supportedSearchTypes.isEmpty ? kDefaultSearchTypes : supportedSearchTypes;
@@ -158,6 +181,10 @@ class PluginRecord {
     'userSourceKeys': userSourceKeys,
     'supportedSearchTypes': supportedSearchTypes,
     'defaultSearchType': defaultSearchType,
+    'cacheControl': cacheControl,
+    'hints': hints,
+    'userVariables': userVariables,
+    'userVariableDefs': userVariableDefs,
   };
 
   static PluginRecord fromJson(Map<String, dynamic> json) {
@@ -194,6 +221,23 @@ class PluginRecord {
       supportedSearchTypes:
           (json['supportedSearchTypes'] as List?)?.cast<String>() ?? const [],
       defaultSearchType: json['defaultSearchType'] as String? ?? '',
+      cacheControl: json['cacheControl'] as String? ?? '',
+      hints:
+          (json['hints'] as Map?)?.map(
+            (k, v) =>
+                MapEntry('$k', (v as List?)?.map((e) => '$e').toList() ?? const <String>[]),
+          ) ??
+          const {},
+      userVariables: (json['userVariables'] as Map?)?.map(
+            (k, v) => MapEntry('$k', '$v'),
+          ) ??
+          const {},
+      userVariableDefs:
+          (json['userVariableDefs'] as List?)
+              ?.whereType<Map>()
+              .map((e) => e.cast<String, dynamic>())
+              .toList() ??
+          const [],
     );
   }
 }

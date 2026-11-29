@@ -111,6 +111,86 @@ class _PluginDetailScreenState extends ConsumerState<PluginDetailScreen> {
     });
   }
 
+  /// 编辑插件变量（注入到 `env.userVariables`）。
+  ///
+  /// 变量定义来自插件自身声明（`userVariables: [{key, name, hint}]`），
+  /// 宿主不预设任何字段名。
+  Future<void> _editUserVariables(PluginRecord plugin) async {
+    final defs = plugin.userVariableDefs
+        .where((d) => '${d['key'] ?? ''}'.trim().isNotEmpty)
+        .toList();
+    if (defs.isEmpty) return;
+    final controllers = {
+      for (final d in defs)
+        '${d['key']}': TextEditingController(
+          text: plugin.userVariables['${d['key']}'] ?? '',
+        ),
+    };
+
+    final confirmed = await showAppModal<bool>(
+      context: context,
+      title: '插件变量',
+      body: (ctx) => SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '由插件声明的自定义变量，留空表示使用插件默认值。',
+              style: TextStyle(
+                fontSize: AppText.rowSubtitle,
+                color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+              ),
+            ),
+            for (final d in defs) ...[
+              const SizedBox(height: AppSpacing.md),
+              TextField(
+                controller: controllers['${d['key']}'],
+                decoration: InputDecoration(
+                  labelText:
+                      '${(d['name'] as String?)?.isNotEmpty == true ? d['name'] : d['key']}',
+                  helperText: (d['hint'] as String?)?.isNotEmpty == true
+                      ? '${d['hint']}'
+                      : null,
+                  hintText: '${d['key']}',
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: (ctx) => [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          child: const Text('取消'),
+        ),
+        TextButton(
+          onPressed: () {
+            for (final c in controllers.values) {
+              c.clear();
+            }
+            Navigator.pop(ctx, true);
+          },
+          child: const Text('全部清空'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('保存'),
+        ),
+      ],
+    );
+    final values = {
+      for (final entry in controllers.entries) entry.key: entry.value.text,
+    };
+    for (final c in controllers.values) {
+      c.dispose();
+    }
+    if (confirmed != true) return;
+    await _run((repo) => repo.setUserVariables(plugin.id, values));
+    // 变量影响插件初始化（如默认音源），重载后才会生效。
+    ref.invalidate(pluginRuntimeProvider(plugin.id));
+  }
+
   @override
   Widget build(BuildContext context) {
     final list = ref.watch(pluginListProvider).value ?? const <PluginRecord>[];
@@ -171,6 +251,15 @@ class _PluginDetailScreenState extends ConsumerState<PluginDetailScreen> {
                       : plugin.sourceKeys.join(' · '),
                   showChevron: false,
                 ),
+                if (plugin.userVariableDefs.isNotEmpty)
+                  SettingsItem(
+                    icon: Icons.tune_rounded,
+                    title: '插件变量',
+                    subtitle: plugin.userVariables.isEmpty
+                        ? '未设置（使用插件默认值）'
+                        : '已设置 ${plugin.userVariables.length} 项',
+                    onTap: _busy ? null : () => _editUserVariables(plugin),
+                  ),
               ],
             ),
             const SizedBox(height: AppSpacing.xl),

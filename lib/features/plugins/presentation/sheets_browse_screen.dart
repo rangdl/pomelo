@@ -21,6 +21,9 @@ class _SheetsBrowseScreenState extends ConsumerState<SheetsBrowseScreen> {
   PluginRecord? _plugin;
   List<Map<String, dynamic>> _tags = const [];
   Map<String, dynamic>? _tag;
+
+  /// 当前选中的标签分组（MusicFree 的 `getRecommendSheetTags` 会返回分组）。
+  String? _group;
   final List<Map<String, dynamic>> _sheets = [];
   int _page = 0;
   bool _end = false;
@@ -59,6 +62,7 @@ class _SheetsBrowseScreenState extends ConsumerState<SheetsBrowseScreen> {
         _plugin = target;
         _tags = tags;
         _tag = tags.isNotEmpty ? tags.first : null;
+        _group = tags.isNotEmpty ? '${tags.first['_group'] ?? ''}' : null;
         _booting = false;
       });
       if (_tag != null) await _load();
@@ -79,6 +83,7 @@ class _SheetsBrowseScreenState extends ConsumerState<SheetsBrowseScreen> {
       _plugin = plugin;
       _tags = const [];
       _tag = null;
+      _group = null;
       _sheets.clear();
       _page = 0;
       _end = false;
@@ -117,12 +122,78 @@ class _SheetsBrowseScreenState extends ConsumerState<SheetsBrowseScreen> {
     if (_tag?['id'] == tag['id']) return;
     setState(() {
       _tag = tag;
+      _group = '${tag['_group'] ?? ''}';
       _sheets.clear();
       _page = 0;
       _end = false;
       _error = null;
     });
     _load();
+  }
+
+  /// 标签栏：按插件的分组展示。
+  ///
+  /// MusicFree 的标签是「分组 → 标签」两层结构，平铺成一长条会难找。
+  /// 只有一组时保持单行（大多数插件都是这种），多组时先选分组再看组内标签。
+  List<Widget> _buildTagBar() {
+    if (_tags.isEmpty) return const [];
+    final groups = <String>[];
+    for (final tag in _tags) {
+      final g = '${tag['_group'] ?? ''}';
+      if (!groups.contains(g)) groups.add(g);
+    }
+    final grouped = groups.length > 1;
+    final visible = grouped
+        ? _tags.where((t) => '${t['_group'] ?? ''}' == _group).toList()
+        : _tags;
+
+    Widget chips(Iterable<Map<String, dynamic>> items) => SizedBox(
+      height: 44,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: items.length,
+        separatorBuilder: (_, _) => const SizedBox(width: AppSpacing.sm),
+        itemBuilder: (context, i) {
+          final tag = items.elementAt(i);
+          return ChoiceChip(
+            label: Text('${tag['title'] ?? tag['name'] ?? '标签'}'),
+            selected: _tag?['id'] == tag['id'],
+            onSelected: (_) => _selectTag(tag),
+          );
+        },
+      ),
+    );
+
+    return [
+      if (grouped) ...[
+        SizedBox(
+          height: 40,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: groups.length,
+            separatorBuilder: (_, _) => const SizedBox(width: AppSpacing.sm),
+            itemBuilder: (context, i) {
+              final g = groups[i];
+              final selected = g == _group;
+              return ChoiceChip(
+                label: Text(g.isEmpty ? '全部' : g),
+                selected: selected,
+                // 切分组时默认选中该组第一个标签，避免停在空列表。
+                onSelected: (_) {
+                  if (selected) return;
+                  final first = _tags.firstWhere(
+                    (t) => '${t['_group'] ?? ''}' == g,
+                  );
+                  _selectTag(first);
+                },
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+      ],
+      chips(visible),
+    ];
   }
 
   @override
@@ -167,24 +238,7 @@ class _SheetsBrowseScreenState extends ConsumerState<SheetsBrowseScreen> {
     return ListView(
       padding: AppSpacing.pagePadding,
       children: [
-        if (_tags.isNotEmpty)
-          SizedBox(
-            height: 44,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: _tags.length,
-              separatorBuilder: (_, _) => const SizedBox(width: AppSpacing.sm),
-              itemBuilder: (context, i) {
-                final tag = _tags[i];
-                final selected = _tag?['id'] == tag['id'];
-                return ChoiceChip(
-                  label: Text('${tag['title'] ?? tag['name'] ?? '标签'}'),
-                  selected: selected,
-                  onSelected: (_) => _selectTag(tag),
-                );
-              },
-            ),
-          ),
+        ..._buildTagBar(),
         const SizedBox(height: AppSpacing.sm),
         if (_error != null && _sheets.isEmpty && !_loading)
           EmptyState(

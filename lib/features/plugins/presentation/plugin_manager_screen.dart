@@ -72,14 +72,56 @@ class _PluginManagerScreenState extends ConsumerState<PluginManagerScreen> {
   }
 
   /// 导入插件分享链接（歌单/单曲）。
+  ///
+  /// 输入框下方展示各插件声明的 `hints`（官方在导入面板做同样的事）：
+  /// 咪咕的版权说明、汽水的复制方式等，属于"导入前必须知道"的信息。
   Future<void> _importShared() async {
     final controller = TextEditingController();
+    final importable = (ref.read(pluginListProvider).value ?? const [])
+        .where(
+          (p) =>
+              p.enabled &&
+              (p.supportedMethods.contains('importMusicSheet') ||
+                  p.supportedMethods.contains('importMusicItem')),
+        )
+        .toList();
+    final hintLines = <(String, String)>[
+      for (final p in importable)
+        for (final key in const ['importMusicSheet', 'importMusicItem'])
+          for (final text in p.hints[key] ?? const <String>[])
+            if (text.trim().isNotEmpty) (p.platform, text.trim()),
+    ];
     final url = await showAppModal<String>(
       context: context,
       title: '导入分享链接',
-      body: (ctx) => TextField(
-        controller: controller,
-        decoration: const InputDecoration(hintText: '粘贴插件分享的歌单/单曲链接或口令'),
+      isScrollControlled: true,
+      body: (ctx) => SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: controller,
+              decoration: const InputDecoration(
+                hintText: '粘贴插件分享的歌单/单曲链接或口令',
+              ),
+            ),
+            if (hintLines.isNotEmpty) ...[
+              const SizedBox(height: AppSpacing.md),
+              for (final (platform, text) in hintLines)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                  child: Text(
+                    '· $platform：$text',
+                    style: TextStyle(
+                      fontSize: AppText.rowSubtitle,
+                      color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+            ],
+          ],
+        ),
       ),
       actions: (ctx) => [
         TextButton(

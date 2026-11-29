@@ -193,10 +193,13 @@ class _TrackRef {
 
 /// 一次取链结果（代理只关心「能播的地址 + 必要的请求头」）。
 class ProxiedSource {
-  const ProxiedSource(this.url, [this.headers]);
+  const ProxiedSource(this.url, [this.headers, this.cacheable = true]);
 
   final String url;
   final Map<String, String>? headers;
+
+  /// 是否允许写入宿主链接缓存：插件声明 `cacheControl: "no-store"` 时为 false。
+  final bool cacheable;
 }
 
 /// 缓存命中情况，用于 UI 显示「加载缓存」之类的文案。
@@ -720,7 +723,9 @@ class MediaProxyServer {
         onProgress: (progress) => onResolveProgress?.call(cacheKey, progress),
       );
       if (source == null) return null;
-      MediaLinkCache.instance?.put(cacheKey, source.url, source.headers);
+      if (source.cacheable) {
+        MediaLinkCache.instance?.put(cacheKey, source.url, source.headers);
+      }
       return source;
     } catch (e) {
       debugPrint('[pomelo] 代理取链失败: $e');

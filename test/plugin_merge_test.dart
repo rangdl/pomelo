@@ -10,6 +10,10 @@ PluginRecord _record({
   bool disableResolve = false,
   List<String>? userSourceKeys,
   List<String> sourceKeys = const [],
+  String cacheControl = '',
+  Map<String, String> userVariables = const {},
+  List<Map<String, dynamic>> userVariableDefs = const [],
+  Map<String, List<String>> hints = const {},
 }) {
   return PluginRecord(
     id: id,
@@ -22,6 +26,10 @@ PluginRecord _record({
     disableResolve: disableResolve,
     userSourceKeys: userSourceKeys,
     sourceKeys: sourceKeys,
+    cacheControl: cacheControl,
+    userVariables: userVariables,
+    userVariableDefs: userVariableDefs,
+    hints: hints,
   );
 }
 
@@ -69,6 +77,103 @@ void main() {
       expect(merged.enabled, isTrue);
       expect(merged.allowFallback, isFalse);
       expect(merged.userSourceKeys, isNull);
+    });
+
+    test('插件变量：定义随新版本走，用户填的值保留', () {
+      final existing = _record(
+        userVariables: const {'musicSource': 'tidal'},
+        userVariableDefs: const [
+          {'key': 'musicSource', 'name': '音源'},
+        ],
+      );
+      final incoming = _record(
+        version: '2.0.0',
+        userVariableDefs: const [
+          {'key': 'musicSource', 'name': '音源'},
+          {'key': 'token', 'name': '令牌'},
+        ],
+      );
+
+      final merged = PluginRepository.mergeUserSettings(
+        incoming,
+        existing: existing,
+      );
+
+      // 用户已填的值不能被插件更新冲掉。
+      expect(merged.userVariables, {'musicSource': 'tidal'});
+      // 变量定义以新版本为准（新增了 token）。
+      expect(merged.userVariableDefs, hasLength(2));
+    });
+
+    test('hints 以新版本为准（导入提示属于脚本文案）', () {
+      final existing = _record(
+        hints: const {
+          'importMusicSheet': ['旧提示'],
+        },
+      );
+      final incoming = _record(
+        version: '2.0.0',
+        hints: const {
+          'importMusicSheet': ['新提示'],
+        },
+      );
+      final merged = PluginRepository.mergeUserSettings(
+        incoming,
+        existing: existing,
+      );
+      expect(merged.hints['importMusicSheet'], ['新提示']);
+    });
+
+    test('cacheControl 以脚本为准，并据此判定是否禁用链接缓存', () {
+      final existing = _record(cacheControl: 'no-cache');
+      final incoming = _record(version: '2.0.0', cacheControl: 'no-store');
+      final merged = PluginRepository.mergeUserSettings(
+        incoming,
+        existing: existing,
+      );
+      expect(merged.cacheControl, 'no-store');
+      expect(merged.disableLinkCache, isTrue);
+    });
+  });
+
+  group('PluginRecord JSON 往返', () {
+    test('cacheControl 与用户变量都能持久化', () {
+      final record = _record(
+        cacheControl: 'no-store',
+        userVariables: const {'musicSource': 'tidal'},
+        userVariableDefs: const [
+          {'key': 'musicSource', 'name': '音源', 'hint': '默认 netease'},
+        ],
+      );
+      final restored = PluginRecord.fromJson(record.toJson());
+      expect(restored.cacheControl, 'no-store');
+      expect(restored.disableLinkCache, isTrue);
+      expect(restored.userVariables, {'musicSource': 'tidal'});
+      expect(restored.userVariableDefs.single['key'], 'musicSource');
+    });
+
+    test('hints 能持久化并往返', () {
+      final record = _record(
+        hints: const {
+          'importMusicSheet': ['版权提示', '第二行'],
+        },
+      );
+      final restored = PluginRecord.fromJson(record.toJson());
+      expect(restored.hints['importMusicSheet'], ['版权提示', '第二行']);
+    });
+
+    test('老数据没有新字段时给出安全默认值', () {
+      final restored = PluginRecord.fromJson({
+        'id': 'old',
+        'name': 'old',
+        'platform': 'old',
+        'version': '1.0.0',
+      });
+      expect(restored.cacheControl, '');
+      expect(restored.disableLinkCache, isFalse);
+      expect(restored.userVariables, isEmpty);
+      expect(restored.userVariableDefs, isEmpty);
+      expect(restored.hints, isEmpty);
     });
   });
 }

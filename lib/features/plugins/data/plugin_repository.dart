@@ -110,6 +110,11 @@ class PluginRepository {
       userSourceKeys: existing.userSourceKeys,
       supportedSearchTypes: next.supportedSearchTypes,
       defaultSearchType: next.defaultSearchType,
+      cacheControl: next.cacheControl,
+      hints: next.hints,
+      // 变量定义随插件走（更新后可能新增/删除变量），但用户填的值必须保留。
+      userVariableDefs: next.userVariableDefs,
+      userVariables: existing.userVariables,
     );
   }
 
@@ -118,7 +123,6 @@ class PluginRepository {
   /// 同 id 视为更新：替换源码与元信息，保留用户的启用状态与兜底开关。
   Future<PluginRecord> install(String source, {String? fallbackName}) async {
     final loaded = await probe(source, name: fallbackName ?? 'plugin');
-
     var platform = loaded.platform.trim();
     if (loaded.isLxCompat && (platform.isEmpty || platform == 'plugin')) {
       platform = 'LX: ${loaded.sourceKeys.join(", ")}';
@@ -154,6 +158,9 @@ class PluginRepository {
             : null,
         supportedSearchTypes: loaded.supportedSearchTypes,
         defaultSearchType: loaded.defaultSearchType,
+        cacheControl: loaded.cacheControl,
+        hints: loaded.hints,
+        userVariableDefs: loaded.userVariables,
       ),
       existing: existing,
     );
@@ -194,10 +201,15 @@ class PluginRepository {
   Future<PluginLoadResult> probe(
     String source, {
     String name = 'plugin',
+    Map<String, dynamic> userVariables = const {},
   }) async {
     final runtime = await PomeloPluginRuntime.create();
     try {
-      return await runtime.loadPlugin(source, name: name);
+      return await runtime.loadPlugin(
+        source,
+        name: name,
+        userVariables: userVariables,
+      );
     } finally {
       await runtime.dispose();
     }
@@ -380,6 +392,20 @@ class PluginRepository {
   Future<void> setUserSourceKeys(String id, List<String>? keys) async {
     final p = _plugins.firstWhere((e) => e.id == id);
     p.userSourceKeys = (keys == null || keys.isEmpty) ? null : keys;
+    await _save();
+  }
+
+  /// 更新插件变量（`env.userVariables` 的内容）。
+  ///
+  /// 只保留非空值：清空某项等同恢复插件默认行为，避免把空串注入脚本
+  /// 覆盖掉插件自身写的默认值。
+  Future<void> setUserVariables(String id, Map<String, String> values) async {
+    final p = _plugins.firstWhere((e) => e.id == id);
+    p.userVariables = {
+      for (final entry in values.entries)
+        if (entry.key.trim().isNotEmpty && entry.value.trim().isNotEmpty)
+          entry.key.trim(): entry.value.trim(),
+    };
     await _save();
   }
 }

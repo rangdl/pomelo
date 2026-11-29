@@ -199,8 +199,10 @@ class PluginChecker {
           results.add(
             AbilityCheck(
               ability: 'getMusicComments',
-              ok: comments.isNotEmpty,
-              detail: comments.isEmpty ? '暂无评论' : '${comments.length} 条',
+              ok: comments.data.isNotEmpty,
+              detail: comments.data.isEmpty
+                  ? '暂无评论'
+                  : '${comments.data.length} 条',
             ),
           );
         } catch (e) {

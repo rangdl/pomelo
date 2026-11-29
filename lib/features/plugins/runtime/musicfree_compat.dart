@@ -259,16 +259,27 @@ class MusicfreeCompat {
   var axios = function (config) {
     if (typeof config === 'string') config = { url: config };
     config = config || {};
-    return __pmWithTimeout(__pmRequest(config), config.timeout);
+    return __pmWithTimeout(__pmRequest(config), __pmTimeoutOf(config));
   };
   axios.request = axios;
+
+  // 默认超时：官方设的是 2000ms，但那是 RN 端可调的全局默认；照搬到本站点会
+  // 误伤出链较慢的音源（udio、汽水等实测 >2s）。这里取 12s：既避免慢接口一直
+  // 挂到宿主 20s 的调用超时，也不会把正常但偏慢的请求打断。
+  // 插件可通过 `axios.defaults.timeout` 覆盖。
+  axios.defaults = { timeout: 12000 };
+  function __pmTimeoutOf(config) {
+    var t = config && config.timeout;
+    if (typeof t === 'number' && t > 0) return t;
+    return axios.defaults.timeout;
+  }
 
   function __pmMethod(method) {
     return function (url, config) {
       config = config || {};
       config.url = url;
       config.method = method;
-      return __pmWithTimeout(__pmRequest(config), config.timeout);
+      return __pmWithTimeout(__pmRequest(config), __pmTimeoutOf(config));
     };
   }
   ['get', 'delete', 'head', 'options'].forEach(function (method) {
@@ -281,7 +292,7 @@ class MusicfreeCompat {
       config.url = url;
       config.method = method;
       config.data = data;
-      return __pmWithTimeout(__pmRequest(config), config.timeout);
+      return __pmWithTimeout(__pmRequest(config), __pmTimeoutOf(config));
     };
   }
   ['post', 'put', 'patch'].forEach(function (method) {
@@ -332,25 +343,21 @@ class MusicfreeCompat {
   CryptoJS.default = CryptoJS;
   __pluginModules['crypto-js'] = CryptoJS;
 
-  // ---- cheerio 最小桩 ---------------------------------------------------
-  // 少数插件用 cheerio 解析 HTML（歌手专辑/导入歌单等边缘能力）。核心的
-  // 搜索 / 取链 / 歌词 / 榜单并不依赖它。这里提供一个「查不到就返回空」的
-  // 宽松桩，保证插件能加载、核心方法可跑；依赖 DOM 解析的边缘方法会返回空。
-  function __pmEmptySelection() {
-    var sel = function () { return sel; };
-    sel.find = function () { return sel; };
-    sel.each = function () { return sel; };
-    sel.attr = function () { return undefined; };
-    sel.text = function () { return ''; };
-    sel.html = function () { return ''; };
-    sel.hasClass = function () { return false; };
-    sel.length = 0;
-    sel.eq = function () { return sel; };
-    sel.first = function () { return sel; };
-    return sel;
-  }
+  // ---- cheerio 未实现：加载可用，调用即明确报错 ---------------------------
+  //
+  // 少数插件用 cheerio 解析 HTML（歌手专辑/导入歌单等边缘能力）。运行时没有
+  // DOM 解析能力，这里**故意不提供空桩**：空桩会让 `$(...)` 静默返回空结果，
+  // 表现为"搜不到/歌单是空的"，排查成本极高。改为在第一次调用时抛出带说明的
+  // 错误，插件能加载、核心方法可跑，依赖 DOM 的方法在能力检查里会明确报红。
+  var __pmCheerioUnsupported = function () {
+    throw new Error(
+      'cheerio 未实现：本运行时无法解析 HTML DOM。' +
+      '该插件的这部分能力（通常为歌手专辑、导入歌单等）不可用；' +
+      '搜索/取链/歌词等不依赖 HTML 解析的方法不受影响。'
+    );
+  };
   var cheerio = {
-    load: function () { return __pmEmptySelection(); },
+    load: __pmCheerioUnsupported,
     default: null
   };
   cheerio.default = cheerio;

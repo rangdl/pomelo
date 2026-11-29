@@ -6,6 +6,7 @@ import '../../../shared/widgets/adaptive_dialog.dart';
 import '../../../shared/widgets/cover_image.dart';
 import '../../../shared/widgets/track_tile.dart';
 import '../../playback/application/player_actions.dart';
+import '../domain/comment_fields.dart';
 import 'plugin_providers.dart';
 
 /// 歌曲行尾部的「更多」入口：歌曲详情 / 评论。
@@ -290,18 +291,19 @@ class _CommentsSheetState extends ConsumerState<_CommentsSheet> {
     setState(() => _loading = true);
     final next = _page + 1;
     try {
-      final list = await ref
+      final res = await ref
           .read(playerActionsProvider)
           .fetchMusicComments(widget.item, page: next);
       if (!mounted) return;
       setState(() {
         _page = next;
         _loading = false;
-        if (list.isEmpty) {
+        final list = res.data;
+        // 以插件给的 isEnd 为准；空页也算结束，避免无意义地继续翻页。
+        if (res.isEnd || list.isEmpty) {
           _end = true;
-        } else {
-          _comments.addAll(list);
         }
+        _comments.addAll(list);
         if (list.isEmpty && _comments.isEmpty) _error = '暂无评论';
       });
     } catch (e) {
@@ -364,54 +366,85 @@ class _CommentsSheetState extends ConsumerState<_CommentsSheet> {
     );
   }
 
-  Widget _buildComment(Map<String, dynamic> comment) {
-    final user =
-        '${comment['nickname'] ?? comment['userName'] ?? comment['user'] ?? '匿名'}';
-    final content =
-        '${comment['comment'] ?? comment['content'] ?? comment['text'] ?? ''}';
-    final likes = comment['likeCount'] ?? comment['likedCount'];
-    final time =
-        '${comment['createAt'] ?? comment['createdAt'] ?? comment['time'] ?? ''}';
-    return ListTile(
-      dense: true,
-      title: Row(
-        children: [
-          Expanded(
-            child: Text(
-              user,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.w600),
+  /// 评论行。
+  ///
+  /// 字段解析与时间格式化见 `comment_fields.dart`（按官方 `ICommentItem`）。
+  Widget _buildComment(Map<String, dynamic> comment, {int depth = 0}) {
+    final user = commentAuthor(comment);
+    final content = commentBody(comment);
+    final avatar = commentAvatar(comment);
+    final location = commentLocation(comment);
+    final likes = commentLikes(comment);
+    final time = commentTimeText(
+      comment['createAt'] ?? comment['createdAt'] ?? comment['time'],
+    );
+    final replies = commentReplies(comment);
+
+    final meta = [
+      if (time.isNotEmpty) time,
+      if (location.isNotEmpty) location,
+      if (likes.isNotEmpty && likes != '0') '赞 $likes',
+    ].join(' · ');
+
+    final scheme = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ListTile(
+          dense: true,
+          contentPadding: EdgeInsets.only(
+            left: AppSpacing.page + depth * 24.0,
+            right: AppSpacing.page,
+          ),
+          leading: avatar.isEmpty
+              ? CircleAvatar(
+                  radius: 16,
+                  backgroundColor: scheme.surfaceContainerHighest,
+                  child: Icon(
+                    Icons.person_rounded,
+                    size: 18,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                )
+              : ClipOval(
+                  child: SizedBox(
+                    width: 32,
+                    height: 32,
+                    child: CoverImage(url: avatar, decodeWidth: 32),
+                  ),
+                ),
+          title: Text(
+            user,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: AppText.rowTitle,
+              fontWeight: FontWeight.w600,
             ),
           ),
-          if (time.isNotEmpty)
-            Text(
-              time,
-              style: TextStyle(
-                fontSize: AppText.rowSubtitle,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            ),
-        ],
-      ),
-      subtitle: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const SizedBox(height: 4),
-          Text(content),
-          if (likes != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                '赞 $likes',
-                style: TextStyle(
-                  fontSize: AppText.rowSubtitle,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SizedBox(height: 2),
+              Text(content, style: const TextStyle(fontSize: AppText.rowSubtitle)),
+              if (meta.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    meta,
+                    style: TextStyle(
+                      fontSize: AppText.rowSubtitle,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
                 ),
-              ),
-            ),
-        ],
-      ),
+            ],
+          ),
+        ),
+        // 楼中楼只展开一层，避免深层回复把列表撑得无边无际。
+        if (depth == 0)
+          for (final reply in replies) _buildComment(reply, depth: depth + 1),
+      ],
     );
   }
 }

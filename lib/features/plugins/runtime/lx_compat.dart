@@ -140,6 +140,8 @@ class LxCompat {
     String homepage = '',
     String rawScript = '',
     Map<String, dynamic> userVariables = const {},
+    String appVersion = '',
+    String os = 'android',
   }) =>
       '''
 var __pluginModule = { exports: {} };
@@ -161,10 +163,18 @@ var __pluginConsole = {
   error: function() { sendMessage('pluginLog', JSON.stringify(Array.prototype.slice.call(arguments).map(String))); }
 };
 var __pluginEnv = {
-  appVersion: '0.1.0',
+  appVersion: ${jsonEncode(appVersion)},
   userVariables: ${jsonEncode(userVariables)},
-  os: 'android',
+  os: ${jsonEncode(os)},
+  // 与 MusicFree 一致：插件可直接读 env.lang 做语言分支。
+  lang: 'zh-CN',
   getUserVariables: function() { return __pluginEnv.userVariables || {}; }
+};
+// 与 MusicFree 一致：沙箱注入了 process（{platform, version, env}）。
+var __pluginProcess = {
+  platform: ${jsonEncode(os)},
+  version: ${jsonEncode(appVersion)},
+  env: __pluginEnv
 };
 
 function __lx_send_log(level, args) {

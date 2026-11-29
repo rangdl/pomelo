@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart' show rootBundle;
+import 'package:package_info_plus/package_info_plus.dart';
 
 import 'plugin_worker.dart';
 
@@ -20,6 +21,9 @@ class PluginLoadResult {
     this.updateAlert,
     this.supportedSearchTypes = const [],
     this.defaultSearchType = '',
+    this.cacheControl = '',
+    this.hints = const {},
+    this.userVariables = const [],
   });
 
   /// 是否由 LX 兼容层包装而来。
@@ -54,6 +58,22 @@ class PluginLoadResult {
   /// 默认搜索类型；为空时回退 `music`。
   final String defaultSearchType;
 
+  /// MusicFree 的缓存控制：`cache` / `no-cache` / `no-store`。
+  ///
+  /// 空串表示未声明，按宿主默认行为（10 分钟链接缓存）处理。
+  final String cacheControl;
+
+  /// 插件声明的操作提示（`{ 方法名: [提示文本] }`），导入前展示。
+  final Map<String, List<String>> hints;
+
+  /// 插件声明的用户变量配置（`[{key, name, hint}]`），供设置页渲染表单。
+  final List<Map<String, dynamic>> userVariables;
+
+  /// 是否禁用宿主侧的播放链接缓存。
+  ///
+  /// 与 MusicFree 语义一致：`no-store` 表示链接可复用性差，不要缓存。
+  bool get disableLinkCache => cacheControl == 'no-store';
+
   bool get hasUpdateAlert => updateAlert != null && updateAlert!.isNotEmpty;
 }
 
@@ -82,6 +102,15 @@ class PomeloPluginRuntime {
   /// LX 上报的更新提示。
   Map<String, dynamic>? updateAlert;
 
+  /// 插件声明的缓存控制（`cache` / `no-cache` / `no-store`）。
+  String cacheControl = '';
+
+  /// 插件声明的用户变量定义（`[{key, name, hint}]`）。
+  List<Map<String, dynamic>> userVariableDefs = const [];
+
+  /// 插件声明的操作提示（`{ 方法名: [提示文本] }`）。
+  Map<String, List<String>> pluginHints = const {};
+
   bool initialized = false;
   String? initError;
 
@@ -103,10 +132,40 @@ class PomeloPluginRuntime {
       fetchPolyfill: polyfill,
       stackSize: stackSize,
       memoryLimit: memoryLimit,
+      appVersion: _appVersion(),
+      os: _platformName(),
     );
     host.onLog = onLog;
     return PomeloPluginRuntime._(host);
   }
+
+  /// 宿主版本号，对应 MusicFree 的 `env.appVersion`。
+  ///
+  /// 需要在主 isolate 读取（worker 里拿不到平台通道）；读取失败只影响插件里
+  /// 的版本分支，因此降级为空串而不是抛错。
+  static String _appVersion() {
+    try {
+      return _cachedAppVersion ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  static String? _cachedAppVersion;
+
+  /// 预取宿主版本号（`main()` 启动时调用一次即可）。
+  static Future<void> primeAppVersion() async {
+    if (_cachedAppVersion != null) return;
+    try {
+      final info = await PackageInfo.fromPlatform();
+      _cachedAppVersion = info.version;
+    } catch (_) {
+      _cachedAppVersion = '';
+    }
+  }
+
+  /// 与 MusicFree 一致：`os` 固定为 android（插件普遍按它分支）。
+  static String _platformName() => 'android';
 
   /// 加载插件源码并自动判定格式。
   Future<PluginLoadResult> loadPlugin(
@@ -140,6 +199,21 @@ class PomeloPluginRuntime {
         const [];
     initialized = map['initialized'] == true;
     initError = map['initError'] is String ? map['initError'] as String : null;
+    cacheControl = map['cacheControl'] is String
+        ? map['cacheControl'] as String
+        : '';
+    userVariableDefs = (map['userVariables'] as List?)
+            ?.whereType<Map>()
+            .map((e) => e.cast<String, dynamic>())
+            .toList() ??
+        const [];
+    pluginHints = (map['hints'] as Map?)?.map(
+          (k, v) => MapEntry(
+            '$k',
+            (v as List?)?.map((e) => '$e').toList() ?? const <String>[],
+          ),
+        ) ??
+        const {};
     _notifyActivity();
 
     return PluginLoadResult(
@@ -158,6 +232,9 @@ class PomeloPluginRuntime {
       updateAlert: updateAlert,
       supportedSearchTypes: supportedSearchTypes,
       defaultSearchType: '${map['defaultSearchType'] ?? ''}',
+      cacheControl: cacheControl,
+      hints: pluginHints,
+      userVariables: userVariableDefs,
     );
   }
 
@@ -247,8 +324,10 @@ class PomeloPluginRuntime {
     return null;
   }
 
-  /// 评论列表。返回 `{isEnd, data}` 里的 `data`。
-  Future<List<Map<String, dynamic>>> getMusicComments(
+  /// 评论列表（带 `isEnd`，用于判断是否还有下一页）。
+  ///
+  /// 与 MusicFree 一致：只有显式 `isEnd === false` 才继续翻页；裸数组视为末页。
+  Future<({List<Map<String, dynamic>> data, bool isEnd})> getMusicComments(
     Map<String, dynamic> musicItem, {
     int page = 1,
     String sort = 'hot',
@@ -258,16 +337,15 @@ class PomeloPluginRuntime {
       page,
       sort,
     ], timeout: const Duration(seconds: 30));
-    final list = result is List
-        ? result
-        : (result is Map ? (result['data'] ?? result['comments']) : null);
-    if (list is List) {
-      return list
-          .whereType<Map>()
-          .map((e) => e.cast<String, dynamic>())
-          .toList();
+    if (result is List) {
+      return (data: _maps(result), isEnd: true);
     }
-    return const [];
+    final list = result is Map ? (result['data'] ?? result['comments']) : null;
+    final isEnd = result is Map ? result['isEnd'] != false : true;
+    return (
+      data: list is List ? _maps(list) : const <Map<String, dynamic>>[],
+      isEnd: isEnd,
+    );
   }
 
   /// 获取歌词，返回原始结果（字符串或 `{rawLrc, translation, ...}`）。
@@ -345,7 +423,14 @@ class PomeloPluginRuntime {
     return _pageResult(result, dataKey: 'musicList', altKeys: ['data']);
   }
 
-  /// 推荐歌单标签列表。
+  /// 推荐歌单标签列表（已展平，每个 tag 带 `_group` 表示所属分组）。
+  ///
+  /// MusicFree 的返回是 `{pinned?: ITag[], data?: [{title, data: ITag[]}]}`：
+  /// `pinned` 是置顶标签，`data` 里是**分组**（组内才是标签）。早期实现直接把
+  /// `data` 当成标签列表，导致每个"标签"其实是一个分组对象（没有 `id`），
+  /// 点任何标签都回退到插件的默认分类。
+  ///
+  /// 这里同时兼容三种形态：官方结构、平铺的 `{data: [tag]}`、裸数组。
   Future<List<Map<String, dynamic>>> getRecommendSheetTags() async {
     try {
       final result = await invoke(
@@ -353,14 +438,75 @@ class PomeloPluginRuntime {
         [],
         timeout: const Duration(seconds: 30),
       );
-      if (result is List) return _maps(result);
-      if (result is Map && result['data'] is List) {
-        return _maps(result['data'] as List);
-      }
+      return _flattenSheetTags(result);
     } catch (_) {
       // 插件未实现：静默返回空。
     }
     return const [];
+  }
+
+  /// 把各种标签返回结构统一成「标签列表 + `_group` 分组名」。
+  static List<Map<String, dynamic>> _flattenSheetTags(dynamic result) {
+    final tags = <Map<String, dynamic>>[];
+
+    void addTag(dynamic raw, String group) {
+      if (raw is! Map) return;
+      final tag = raw.cast<String, dynamic>();
+      // 没有 id 的条目无法用于查询，丢弃以免点了没反应。
+      final id = tag['id'];
+      if (id == null || '$id'.trim().isEmpty) return;
+      tags.add({...tag, '_group': group});
+    }
+
+    void addGroup(dynamic raw, String defaultTitle) {
+      if (raw is List) {
+        for (final t in raw) {
+          addTag(t, defaultTitle);
+        }
+        return;
+      }
+      if (raw is! Map) return;
+      final map = raw.cast<String, dynamic>();
+      final list = map['data'];
+      if (list is List) {
+        // 分组形态：{title, data: [tag]}。
+        final title = '${map['title'] ?? ''}'.trim();
+        for (final t in list) {
+          addTag(t, title.isEmpty ? defaultTitle : title);
+        }
+      } else if (map.containsKey('id')) {
+        // 平铺形态：本身就是标签。
+        addTag(map, defaultTitle);
+      }
+    }
+
+    const pinnedGroup = '推荐';
+    if (result is List) {
+      for (final item in result) {
+        addGroup(item, '');
+      }
+    } else if (result is Map) {
+      final map = result.cast<String, dynamic>();
+      final pinned = map['pinned'];
+      if (pinned is List) {
+        for (final t in pinned) {
+          addTag(t, pinnedGroup);
+        }
+      }
+      final data = map['data'];
+      if (data is List) {
+        for (final item in data) {
+          addGroup(item, '');
+        }
+      }
+    }
+
+    // 去重：同一 id 只保留第一次出现（pinned 优先）。
+    final seen = <String>{};
+    return [
+      for (final tag in tags)
+        if (seen.add('${tag['id']}')) tag,
+    ];
   }
 
   /// 按标签分页获取推荐歌单（tag 为 getRecommendSheetTags 返回的标签对象）。

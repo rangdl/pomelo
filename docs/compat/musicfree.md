@@ -38,23 +38,35 @@
 |---|---|---|
 | 加载（CommonJS / parcel default） | ✅ | 运行时包装 + 导出归一化 |
 | 基础元信息 | ✅ | platform / version / author / description / srcUrl |
-| API 方法 | ✅ | 对齐 MusicFree 官方 13 个方法（d.ts 12 个 + `getMusicComments`）；不提供 `getSearchSuggestions` / `getArtistInfo`（Pomelo 曾自扩，已移除） |
+| API 方法 | ✅ | 对齐 MusicFree 官方 14 个方法（`plugin.d.ts` 的 `IPluginDefine`）；不提供 `getSearchSuggestions` / `getArtistInfo`（Pomelo 曾自扩，已移除） |
 | 音质档位 low / standard / high / super | ✅ | 宿主四档按 low/standard/high/super 传给插件 |
+| 条目 `platform` 字段 | ✅ | 与官方 `resetMediaItem` 一致：**所有类型**（曲目/歌单/专辑/歌手/歌词/标签）产出时写入来源插件 platform，下发插件时保留 |
+| 条目自带直链兜底 | ✅ | 插件无 `getMediaSource` 或取链失败时，按 `qualities[quality].url`（含降档）→ `url` 取直链 |
 | `require("axios")` / `require("he")` | ✅ | 见「已提供模块」 |
 | `require("crypto-js")` | ⚠️ | 仅 MD5（`CryptoJS.MD5(x).toString()` 场景） |
-| `require("cheerio")` | ⚠️ | 空桩：插件可加载，DOM 查询恒为空 |
+| `require("cheerio")` | ❌ | **不再提供空桩**：可加载，首次调用即抛明确错误（空桩会静默返回空结果，排查成本高） |
 | dayjs / big-integer / qs / webdav | ❌ | 暂缓，用到再补 |
 | 全局 fetch / btoa / atob / console / setTimeout / setInterval | ✅ | setInterval 由兼容层补齐 |
-| 全局 URL / URLSearchParams / Buffer / TextEncoder / TextDecoder / AbortController | ⚠️ | TextEncoder / TextDecoder 已垫；其余 ❌，相关插件会 ReferenceError |
-| env（getUserVariables / os / appVersion） | ✅ | `os`/`appVersion` 为固定值 |
-| env.lang | ❌ | 缺失 |
+| 全局 URL / URLSearchParams / Buffer / TextEncoder / TextDecoder / AbortController | ⚠️ | TextEncoder / TextDecoder 已垫；`URL` 显式传 `undefined`（QuickJS 无）；其余 ❌，相关插件会 ReferenceError |
+| env（getUserVariables / os / appVersion / lang） | ✅ | `lang` 固定 `zh-CN`；`os` 固定 `android`；`appVersion` 取真实应用版本 |
+| `process` 全局 | ✅ | 沙箱形参与官方一致，注入 `{platform, version, env}` |
+| `userVariables` 配置 | ✅ | 反射定义 → 插件设置页填写 → 加载时注入 `env.userVariables` |
 | 歌词 translation | ✅ | 返回 `{rawLrc/lrc, translation}`，宿主按时间戳对齐后同步显示 |
+| 歌词 `lrc` URL | ✅ | 官方已废弃的 `lrc` 字段若为 http(s) 地址，宿主先下载再解析 |
+| 条目自带歌词 | ✅ | 与官方一致：`rawLrc` / `lrc` / `lyric` 优先于插件 `getLyric`（`lyric` 搜索的条目在搜索阶段已带歌词） |
 | `supportedSearchType` | ✅ | 反射后裁剪搜索类型，UI 只展示插件支持的类型；未声明 = 不限制 |
-| `defaultSearchType` | ✅ | 未指定类型时优先使用 |
-| `cacheControl` | ❌ | 未消费，宿主统一 10 分钟链接缓存 |
-| `hints` / `primaryKey` | ❌ | 未消费 |
+| `defaultSearchType` | ✅ | 切换插件时按插件声明选中搜索类型，未声明回退 `music` |
+| `lyric` 搜索类型 | ✅ | 独立渲染：展示歌词预览，点击按单曲播放 |
+| `getRecommendSheetTags` 结构 | ✅ | 兼容 `{pinned, data:[{title,data:[tag]}]}` / 平铺 / 裸数组，标签带 `_group`，UI 按分组展示 |
+| `cacheControl` | ✅ | 反射并持久化；`no-store` 时跳过宿主链接缓存 |
+| `hints` | ✅ | 反射并持久化，导入歌单/单曲面板展示各插件的提示 |
+| `primaryKey` | — | 官方运行时代码同样未消费，仅作声明；宿主传完整条目，无影响 |
 | 取链返回 `userAgent` / `quality` | ✅ | UA 写回 headers 并带进缓存；quality 回填用于展示 |
+| `getMusicComments` 的 `isEnd` | ✅ | 透传分页信号，不再用「空页」猜结束 |
+| 评论字段 | ✅ | 按官方 `ICommentItem` 渲染：`nickName` / `avatar` / `comment` / `like` / `createAt`（毫秒）/ `location` / `replies` |
 | 单次调用超时 | ✅ | 宿主超时保护 |
+| 取链失败重试 | ✅ | 与官方一致：失败后隔 150ms 重试一次，再进入兜底链 |
+| 插件 `appVersion` 版本门槛 | ❌ | 官方用 `satisfies()` 拒绝加载不兼容插件；宿主不校验，装了也照常加载 |
 
 ## 装载流程
 

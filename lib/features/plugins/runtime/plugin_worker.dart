@@ -33,6 +33,8 @@ class PluginHost {
     required String fetchPolyfill,
     int stackSize = 1024 * 1024,
     int? memoryLimit,
+    String appVersion = '',
+    String os = 'android',
   }) async {
     final inbox = ReceivePort();
     final ready = Completer<SendPort>();
@@ -86,6 +88,8 @@ class PluginHost {
         'fetchPolyfill': fetchPolyfill,
         'stackSize': stackSize,
         'memoryLimit': memoryLimit,
+        'appVersion': appVersion,
+        'os': os,
       },
       debugName: 'pomelo-plugin',
       errorsAreFatal: true,
@@ -176,6 +180,8 @@ Future<void> pluginWorkerMain(Map<String, dynamic> message) async {
     fetchPolyfill: '${message['fetchPolyfill'] ?? ''}',
     stackSize: message['stackSize'] as int? ?? 1024 * 1024,
     memoryLimit: message['memoryLimit'] as int?,
+    appVersion: '${message['appVersion'] ?? ''}',
+    os: '${message['os'] ?? 'android'}',
   );
 
   await for (final dynamic raw in commands) {
@@ -200,6 +206,8 @@ class _WorkerEngine {
     required String fetchPolyfill,
     required int stackSize,
     int? memoryLimit,
+    this.appVersion = '',
+    this.os = 'android',
   }) : _js = QuickJsRuntime2(stackSize: stackSize, memoryLimit: memoryLimit) {
     _js.onMessage('pluginLog', (dynamic args) => _log('plugin', args));
     _js.onMessage('lxLog', (dynamic args) => _log('lx', args));
@@ -216,6 +224,10 @@ class _WorkerEngine {
 
   final SendPort reply;
   final QuickJsRuntime2 _js;
+
+  /// 宿主版本与平台标识，供插件 `env.appVersion` / `process.platform` 读取。
+  final String appVersion;
+  final String os;
 
   final Map<String, dynamic> sources = {};
   Map<String, List<String>> qualitys = const {};
@@ -302,6 +314,8 @@ class _WorkerEngine {
         // 部分脚本（如野花）会校验源码原文，必须传原始脚本。
         rawScript: source,
         userVariables: userVariables,
+        appVersion: appVersion,
+        os: os,
       ),
     );
     // MusicFree 原始插件依赖 require("axios"/"he")，由兼容层在运行时注册。
@@ -309,15 +323,20 @@ class _WorkerEngine {
     _js.evaluate(LxCompat.bridge);
 
     // 不用 "use strict"：部分 LX 脚本依赖非严格模式的隐式全局赋值。
+    //
+    // 形参与 MusicFree 官方沙箱保持一致（含 URL / process）：插件常用
+    // `process.platform` 判断运行环境，缺了会直接 ReferenceError。
+    // URL 本运行时没有实现（QuickJS 不带），传 undefined —— 插件若 `new URL()`
+    // 会得到明确的 TypeError，而不是被一个不完整的垫片误导。
     final wrapped =
         '''
-(function(module, exports, require, console, env) {
+(function(require, __musicfree_require, module, exports, console, env, URL, process) {
 try {
 $source
 } catch (e) {
   globalThis.__lx_loadError = String((e && e.message) || e);
 }
-})(__pluginModule, __pluginModule.exports, __pluginRequire, __pluginConsole, __pluginEnv);
+})(__pluginRequire, __pluginRequire, __pluginModule, __pluginModule.exports, __pluginConsole, __pluginEnv, undefined, __pluginProcess);
 ''';
     final result = _js.evaluate(wrapped, sourceUrl: '$name.js');
     if (result.isError) {
@@ -346,7 +365,36 @@ $source
     description: m.description || '',
     srcUrl: m.srcUrl || '',
     supportedSearchTypes: Array.isArray(m.supportedSearchType) ? m.supportedSearchType : [],
-    defaultSearchType: typeof m.defaultSearchType === 'string' ? m.defaultSearchType : ''
+    defaultSearchType: typeof m.defaultSearchType === 'string' ? m.defaultSearchType : '',
+    cacheControl: typeof m.cacheControl === 'string' ? m.cacheControl : '',
+    // 插件声明的操作提示：{ 方法名: [提示文本] }，导入歌单/单曲前展示。
+    hints: (function () {
+      var out = {};
+      var src = m.hints;
+      if (!src || typeof src !== 'object') return out;
+      Object.keys(src).forEach(function (method) {
+        var list = src[method];
+        if (Array.isArray(list)) {
+          out[method] = list
+            .filter(function (it) { return typeof it === 'string' && it; });
+        } else if (typeof list === 'string' && list) {
+          out[method] = [list];
+        }
+      });
+      return out;
+    })(),
+    // 插件声明的用户变量：[{key, name, hint}]，宿主据此渲染配置表单。
+    userVariables: Array.isArray(m.userVariables)
+      ? m.userVariables
+          .filter(function (it) { return it && typeof it.key === 'string' && it.key; })
+          .map(function (it) {
+            return {
+              key: it.key,
+              name: typeof it.name === 'string' ? it.name : '',
+              hint: typeof it.hint === 'string' ? it.hint : ''
+            };
+          })
+      : []
   };
 })()
 ''') as Map<String, dynamic>? ??
@@ -385,6 +433,19 @@ $source
                 .toList() ??
             const <String>[],
         'defaultSearchType': _pickString(reflect['defaultSearchType']) ?? '',
+        'cacheControl': _pickString(reflect['cacheControl']) ?? '',
+        'hints': (reflect['hints'] as Map?)?.map(
+              (k, v) => MapEntry(
+                '$k',
+                (v as List?)?.map((e) => '$e').toList() ?? const <String>[],
+              ),
+            ) ??
+            const <String, List<String>>{},
+        'userVariables': (reflect['userVariables'] as List?)
+                ?.whereType<Map>()
+                .map((e) => e.cast<String, dynamic>())
+                .toList() ??
+            const <Map<String, dynamic>>[],
         'initialized': initialized,
         'initError': initError,
       };
@@ -426,6 +487,9 @@ $source
       'sourceKeys': sources.keys.toList()..sort(),
       'qualitys': qualitys,
       'updateAlert': updateAlert,
+      // LX 脚本没有 cacheControl / userVariables 声明，给空值保持结构一致。
+      'cacheControl': '',
+      'userVariables': const <Map<String, dynamic>>[],
       'initialized': initialized,
       'initError': initError,
     };

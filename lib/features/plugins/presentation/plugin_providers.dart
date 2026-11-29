@@ -89,7 +89,12 @@ final pluginRuntimeProvider =
             AppLogger.instance.info('plugin/$tag', message),
       );
       try {
-        await rt.loadPlugin(plugin.source, name: plugin.platform);
+        await rt.loadPlugin(
+          plugin.source,
+          name: plugin.platform,
+          // 注入用户在设置页填写的变量（envelope: env.userVariables）。
+          userVariables: plugin.userVariables,
+        );
       } catch (_) {
         await rt.dispose();
         rethrow;

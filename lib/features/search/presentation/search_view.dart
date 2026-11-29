@@ -29,6 +29,12 @@ class _SearchViewState extends ConsumerState<SearchView> {
   final _controller = TextEditingController();
   String _query = '';
   String _type = 'music';
+
+  /// 上一次应用过 `defaultSearchType` 的插件 id。
+  ///
+  /// 用于区分「换了插件」（要按新插件的默认类型重置）与「用户手动切类型」
+  /// （不要被 build 里的纠正逻辑覆盖）。
+  String? _typePluginId;
   int _page = 1;
   bool _loadingMore = false;
 
@@ -53,10 +59,19 @@ class _SearchViewState extends ConsumerState<SearchView> {
   }
 
   /// 换插件后，把当前类型纠正为插件支持的类型。
+  ///
+  /// 优先用插件声明的 `defaultSearchType`（对齐 MusicFree），未声明或声明了
+  /// 不支持的类型时才退回第一个可用类型。只在**切换插件**时应用，用户在同
+  /// 一插件内手动选过的类型不会被重置。
   void _ensureTypeSupported(PluginRecord plugin) {
     final types = _typesFor(plugin);
-    if (types.isEmpty || types.any((t) => t.$1 == _type)) return;
-    final preferred = types.first.$1;
+    if (types.isEmpty) return;
+    final switched = _typePluginId != plugin.id;
+    if (!switched && types.any((t) => t.$1 == _type)) return;
+    final declared = plugin.defaultSearchType;
+    final preferred =
+        types.any((t) => t.$1 == declared) ? declared : types.first.$1;
+    _typePluginId = plugin.id;
     if (_type == preferred) return;
     _type = preferred;
     ref
@@ -289,9 +304,11 @@ class _SearchViewState extends ConsumerState<SearchView> {
                           ],
                         );
                 }
-                return _type == 'music'
-                    ? _trackResults(items)
-                    : _collectionResults(items);
+                return switch (_type) {
+                  'music' => _trackResults(items),
+                  'lyric' => _lyricResults(items),
+                  _ => _collectionResults(items),
+                };
               },
             ),
           ),
@@ -430,8 +447,76 @@ class _SearchViewState extends ConsumerState<SearchView> {
     );
   }
 
-  Widget _loadMoreFooter() {
-    if (!ref.read(playerActionsProvider).searchHasMore) {
+  /// 歌词搜索结果：MusicFree 的 lyric 条目是一首歌 + `rawLrcTxt`（无时间戳文本）。
+  ///
+  /// 直接展示歌词预览，点击按单曲播放；没有歌词文本时退回普通曲目行。
+  Widget _lyricResults(List<Map<String, dynamic>> items) {
+    String previewOf(Map<String, dynamic> item) {
+      for (final key in const ['rawLrcTxt', 'rawLrc', 'lyric']) {
+        final v = item[key];
+        if (v is String && v.trim().isNotEmpty) {
+          return v.trim().split('\n').take(2).join(' / ');
+        }
+        if (v is Map) {
+          final inner = v['rawLrc'] ?? v['lyric'];
+          if (inner is String && inner.trim().isNotEmpty) {
+            return inner.trim().split('\n').take(2).join(' / ');
+          }
+        }
+      }
+      return '';
+    }
+
+    return ListView(
+      padding: AppSpacing.pagePadding,
+      children: [
+        GroupCard(
+          dividerIndent: AppSpacing.dividerIndentTrack,
+          children: [
+            for (final (i, item) in items.indexed)
+              ListTile(
+                leading: ClipRRect(
+                  borderRadius: AppRadius.badgeBorder,
+                  child: SizedBox(
+                    width: 40,
+                    height: 40,
+                    child: CoverImage(
+                      url: trackArtwork(item),
+                      decodeWidth: 40,
+                      iconSize: 20,
+                    ),
+                  ),
+                ),
+                title: Text(
+                  '${item['title'] ?? '未知'}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: AppText.rowTitle,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                subtitle: Text(
+                  // 歌词预览优先，其次歌手；两者都为空时给占位。
+                  [
+                    previewOf(item),
+                    '${item['artist'] ?? ''}',
+                  ].where((s) => s.isNotEmpty).join(' · '),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                // 歌词条目本质是单曲：点击按单曲播放。
+                onTap: () => _play(items, i),
+              ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.lg),
+        _loadMoreFooter(),
+      ],
+    );
+  }
+
+  Widget _loadMoreFooter() {    if (!ref.read(playerActionsProvider).searchHasMore) {
       return const SizedBox.shrink();
     }
     return Center(
