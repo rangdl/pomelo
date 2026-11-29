@@ -155,7 +155,7 @@ class FailedStage extends PlaybackStage {
   String get label => '获取播放链接失败';
 }
 
-/// 正在走兜底：带上当前尝试的插件名与进度。
+/// 正在走兜底：带上当前尝试的插件名。
 class FallbackStage extends PlaybackStage {
   const FallbackStage({
     required this.pluginName,
@@ -167,14 +167,23 @@ class FallbackStage extends PlaybackStage {
   final int index;
   final int total;
 
+  /// 文案取「换源：插件名」：这是对用户真正有意义的信息。
+  /// 序号/总数只用于日志，不占播放控件的显示宽度。
   @override
-  String get label => total > 1
-      ? '兜底流程启动，当前尝试 $pluginName（$index/$total）'
-      : '兜底流程启动，当前尝试 $pluginName';
+  String get label => pluginName.isEmpty ? '换源…' : '换源：$pluginName';
 }
 
 class PlaybackStageNotifier extends Notifier<PlaybackStage> {
   Timer? _resetTimer;
+
+  /// 忙碌态的最长驻留时间。
+  ///
+  /// 取链进度来自代理的异步回调，任何一条路径漏了复位都会让文案常驻、
+  /// 刷新按钮一直转圈。这里统一兜底：超过该时间没有任何新进度就回到空闲。
+  static const Duration _busyTimeout = Duration(seconds: 45);
+
+  /// 失败文案的展示时长。
+  static const Duration _failedTimeout = Duration(seconds: 4);
 
   @override
   PlaybackStage build() {
@@ -184,19 +193,28 @@ class PlaybackStageNotifier extends Notifier<PlaybackStage> {
 
   void set(PlaybackStage stage) {
     _resetTimer?.cancel();
+    _resetTimer = null;
     state = stage;
+    if (stage is IdleStage) return;
     // 失败文案展示几秒后自动复位，避免长期占着播放控件的信息位。
-    if (stage == PlaybackStage.failed) {
-      _resetTimer = Timer(const Duration(seconds: 4), () {
-        if (ref.mounted && state == PlaybackStage.failed) {
-          state = PlaybackStage.idle;
-        }
-      });
-    }
+    _resetTimer = Timer(
+      stage is FailedStage ? _failedTimeout : _busyTimeout,
+      () {
+        if (ref.mounted && state == stage) state = PlaybackStage.idle;
+      },
+    );
   }
+
+  /// 只接受「取链仍在进行中」时的进度上报。
+  ///
+  /// 播放已经开始（阶段已复位为空闲）后，代理仍可能因为并发的 Range 请求
+  /// 迟到上报一条进度；若直接采纳，播放页会莫名其妙地又冒出兜底文案，
+  /// 刷新按钮也会卡在加载圈上。这里直接丢弃这类迟到通知。
+  bool acceptProgress() => state.isBusy;
 
   void reset() {
     _resetTimer?.cancel();
+    _resetTimer = null;
     state = PlaybackStage.idle;
   }
 }

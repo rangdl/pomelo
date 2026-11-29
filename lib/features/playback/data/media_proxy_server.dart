@@ -693,6 +693,23 @@ class MediaProxyServer {
   /// 通过上层注入的解析器取链；返回 null 表示彻底失败。
   Future<ProxiedSource?> _resolveRemote(String? cacheKey) async {
     if (cacheKey == null) return null;
+    // 单飞：播放前预解析与播放器自身的请求可能同时到达，同一个 key 只向
+    // 音源要一次链，避免插件被并发调用、兜底链被重复走一遍。
+    final running = _resolving[cacheKey];
+    if (running != null) return running;
+    final future = _doResolveRemote(cacheKey);
+    _resolving[cacheKey] = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_resolving[cacheKey], future)) _resolving.remove(cacheKey);
+    }
+  }
+
+  /// 同一缓存键正在进行的取链。
+  final Map<String, Future<ProxiedSource?>> _resolving = {};
+
+  Future<ProxiedSource?> _doResolveRemote(String cacheKey) async {
     final track = _tracks[cacheKey];
     final resolver = trackResolver;
     if (track == null || resolver == null) return null;
@@ -709,6 +726,28 @@ class MediaProxyServer {
       debugPrint('[pomelo] 代理取链失败: $e');
       return null;
     }
+  }
+
+  /// 播放前预解析：确保这首曲目「现在就能回包」，再让播放器去打开。
+  ///
+  /// 播放器请求虚拟地址时，代理要在这条请求内完成「查缓存 → 查链接 → 取链」。
+  /// 慢音源会撑爆播放器自己的打开超时，用户看到的是「首播失败、切走回来又能播」
+  /// （因为那次解析其实已经成功并写进了链接缓存）。提前解析把这段等待挪到
+  /// 播放器之外，UI 用「换源：XXX」文案显示进度。
+  ///
+  /// 返回 false 表示无法准备（未登记 / 没有解析器 / 取链失败）。
+  Future<bool> prepareStream(String cacheKey) async {
+    final token = _hash(cacheKey);
+    _tokenToKey[token] = cacheKey;
+    // 已登记条目且音频已落盘 / 已有链接：无需取链，播放器请求会立即命中。
+    final cacheId = _hash('audio:$cacheKey');
+    if (_hasContentSync(_audioFile(cacheId))) return true;
+    final entry = _entries[token];
+    if (entry != null && entry.url.isNotEmpty) return true;
+    if (MediaLinkCache.instance?.get(cacheKey) != null) return true;
+    // 没有可用来源：向音源取链（含兜底），成功后写入链接缓存。
+    final resolved = await _resolveRemote(cacheKey);
+    return resolved != null;
   }
 
   /// 取链进度回调（UI 用它显示「正在取链 / 兜底」文案）。

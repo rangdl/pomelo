@@ -136,6 +136,31 @@ class PlayerActions {
         item: item,
         quality: _ref.read(audioQualityProvider).musicFreeValue,
       );
+      // 先让代理把「查缓存 → 查链接 → 取链」做完，再交给播放器。
+      //
+      // 播放器打开网络流有自己的超时：若把取链放进它那次请求里现场等，
+      // 慢音源（聚合后端要依次试几十个上游）必然超时，表现为「首播一定失败、
+      // 切走再回来又能播」——因为上次没等到的那次解析其实已经写好链接缓存了。
+      // 预解析成功后再 open，代理能立刻回包，首播与重播走同一条路。
+      // 超时/失败时**不要**判死：预解析在后台仍可能成功并写好链接缓存，
+      // 播放器收到的那条虚拟地址届时就能正常回包，所以继续尝试打开。
+      var prepared = false;
+      var timedOut = false;
+      try {
+        prepared = await proxy.prepareStream(cacheKey).timeout(_prepareTimeout);
+      } on TimeoutException {
+        timedOut = true;
+        debugPrint('[pomelo] 预解析超时，继续尝试打开');
+      } catch (e) {
+        timedOut = true;
+        debugPrint('[pomelo] 预解析异常，继续尝试打开: $e');
+      }
+      if (generation != _playGeneration) return;
+      // 明确取链失败（不是超时）：别让播放器去等一条注定 404 的地址。
+      if (!prepared && !timedOut) {
+        _reportPlayFailure(item, '无法获取有效的播放链接');
+        return;
+      }
       try {
         await _openAndVerify(
           item,
@@ -247,6 +272,13 @@ class PlayerActions {
     final owner = '${item['_pluginId'] ?? ''}';
     return owner.isNotEmpty;
   }
+
+  /// 播放前预解析的最长等待时间。
+  ///
+  /// 聚合插件会依次试多个上游，慢的时候十几秒才拿到链接；这里给足时间，
+  /// 期间播放控件会显示「换源：XXX」进度。超时后按失败处理并提示，
+  /// 不会再出现「界面没反应、过一会儿切回来又能播」的错乱感。
+  static const Duration _prepareTimeout = Duration(seconds: 30);
 
   /// 打开媒体并确认引擎真的拿到了它（时长已解析）。
   ///
@@ -874,10 +906,9 @@ class PlayerActions {
     final player = _ref.read(audioPlayerProvider);
     final position = player.position;
     final cacheKey = _mediaKey(item);
-    // 先淘汰可能已失效的缓存链接，确保 _resolveUrl 真正重新请求音源。
+    // 先淘汰可能已失效的缓存链接，确保真正重新请求音源。
     MediaLinkCache.instance?.remove(cacheKey);
 
-    final repo = await _ref.read(pluginRepositoryProvider.future);
     final generation = ++_playGeneration;
     _ref.read(playbackStageProvider.notifier).set(PlaybackStage.resolving);
 
@@ -886,21 +917,51 @@ class PlayerActions {
       _ref.read(playbackStageProvider.notifier).set(stage);
     }
 
+    final proxy = MediaProxyServer.instance;
+    final viaProxy = proxy != null && _canProxyTrack(item);
+
     ResolvedSource source;
-    try {
-      source = await _resolveUrl(
-        repo,
-        item,
-        forceRefresh: true,
-        onStage: reportStage,
-      );
-    } catch (e) {
+    if (viaProxy) {
+      // 与正常播放走同一条路径：刷新后依然边播边存、依然能在下次直接命中
+      // 本地缓存，不会因为「刷新过一次」就退化成直连远端。
+      try {
+        final ready = await proxy.prepareStream(cacheKey).timeout(_prepareTimeout);
+        if (!ready) {
+          if (generation != _playGeneration) return false;
+          _markPlaybackFailed();
+          _toast('刷新播放链接失败: ${item['title'] ?? ''}');
+          return false;
+        }
+      } on TimeoutException {
+        debugPrint('[pomelo] 刷新时预解析超时，继续尝试打开');
+      } catch (e) {
+        debugPrint('[pomelo] 刷新时预解析异常: $e');
+      }
       if (generation != _playGeneration) return false;
-      _markPlaybackFailed();
-      _toast('刷新播放链接失败: ${item['title'] ?? ''}（$e）');
-      return false;
+      source = ResolvedSource(
+        proxy.registerTrack(
+          cacheKey,
+          item: item,
+          quality: _ref.read(audioQualityProvider).musicFreeValue,
+        ),
+      );
+    } else {
+      final repo = await _ref.read(pluginRepositoryProvider.future);
+      try {
+        source = await _resolveUrl(
+          repo,
+          item,
+          forceRefresh: true,
+          onStage: reportStage,
+        );
+      } catch (e) {
+        if (generation != _playGeneration) return false;
+        _markPlaybackFailed();
+        _toast('刷新播放链接失败: ${item['title'] ?? ''}（$e）');
+        return false;
+      }
+      if (generation != _playGeneration) return false;
     }
-    if (generation != _playGeneration) return false;
 
     try {
       await _openSource(item, source);
@@ -955,7 +1016,16 @@ class PlayerActions {
   }
 
   /// 代理上报取链进度 → 转成播放阶段文案。
+  ///
+  /// 只采纳「当前曲目、且本次取链尚未结束」的进度：切歌后上一首的代理请求
+  /// 仍可能继续跑，播放成功后代理也可能因并发的 Range 请求迟到上报。若照单
+  /// 全收，已经出声的歌会再弹一遍换源文案，刷新按钮也会一直转圈。
   void _reportResolveProgress(String cacheKey, MediaResolveProgress progress) {
+    final item = _ref.read(nowPlayingProvider);
+    if (item == null) return;
+    if (_mediaKey(item) != cacheKey) return;
+    final stages = _ref.read(playbackStageProvider.notifier);
+    if (!stages.acceptProgress()) return;
     switch (progress) {
       case LinkExpiredProgress():
         _ref

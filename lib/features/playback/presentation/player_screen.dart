@@ -31,6 +31,9 @@ class PlayerScreen extends ConsumerStatefulWidget {
 class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   double? _dragValue;
 
+  /// 状态文案行的固定高度：无论有没有文案都占这么多，布局不会跳动。
+  static const double _stageLineHeight = 18;
+
   @override
   Widget build(BuildContext context) {
     final item = ref.watch(nowPlayingProvider);
@@ -198,25 +201,30 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
             IconButton(
               tooltip: '刷新播放链接',
               // 取链进行中禁用，避免重复触发。
-              onPressed:
-                  stage.isBusy
+              onPressed: stage.isBusy
                   ? null
                   : () => ref.read(playerActionsProvider).refreshCurrent(),
-              icon:
-                  stage.isBusy
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white70,
-                      ),
-                    )
-                  : const Icon(
-                      Icons.refresh_rounded,
-                      color: Colors.white,
-                      size: 26,
-                    ),
+              // 图标与加载圈同尺寸：切换时按钮宽度不变，右侧两个图标不会跳动。
+              icon: SizedBox(
+                width: 26,
+                height: 26,
+                child: Center(
+                  child: stage.isBusy
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white70,
+                          ),
+                        )
+                      : const Icon(
+                          Icons.refresh_rounded,
+                          color: Colors.white,
+                          size: 26,
+                        ),
+                ),
+              ),
             ),
             IconButton(
               tooltip: '播放队列',
@@ -229,22 +237,22 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
             ),
           ],
         ),
-        // 副标题行：只在取链/兜底时出现（高度动画过渡），空闲时不占位，
-        // 保证歌名行与进度条的间距在常态下同样紧凑。
-        AnimatedSize(
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOutCubic,
-          alignment: Alignment.centerLeft,
+        // 状态行：永远占固定高度（有文案左对齐显示，无文案留空）。
+        // 用固定高度而不是 AnimatedSize：文案长短、有无都不改变布局，
+        // 歌名行与进度条之间的间距保持不变，UI 结构不会被撑变形。
+        SizedBox(
+          height: _stageLineHeight,
           child: stage == PlaybackStage.idle
-              ? const SizedBox(width: double.infinity)
-              : Padding(
-                  padding: const EdgeInsets.only(top: AppSpacing.xs),
+              ? null
+              : Align(
+                  alignment: Alignment.centerRight,
                   child: Text(
                     stage.label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.right,
                     style: const TextStyle(
-                      fontSize: AppText.rowTitle,
+                      fontSize: AppText.rowSubtitle,
                       color: Colors.white70,
                     ),
                   ),
