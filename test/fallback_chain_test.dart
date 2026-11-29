@@ -18,6 +18,15 @@ void main() {
     expect(chains.chainFor('kg'), ['b']);
   });
 
+  test('空链等同于未配置，回落到默认链（脏数据不再挡住兜底）', () {
+    const chains = FallbackChains({
+      kDefaultChainKey: ['a'],
+      'kg': <String>[],
+    });
+    expect(chains.chainFor('kg'), ['a']);
+    expect(chains.chainFor('tx'), ['a']);
+  });
+
   test('清空某条链等于删除，默认链清空后保留空列表', () {
     const chains = FallbackChains({kDefaultChainKey: ['a'], 'kg': ['b']});
     final cleared = chains.withChain('kg', const []);

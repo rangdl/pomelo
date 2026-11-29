@@ -1,110 +1,86 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pomelo/features/plugins/domain/plugin_record.dart';
 import 'package:pomelo/features/plugins/domain/source_keys.dart';
+import 'package:pomelo/features/plugins/domain/track_origin.dart';
+
+PluginRecord _plugin({
+  String id = 'p',
+  String platform = 'p',
+  List<String> sourceKeys = const [],
+  List<String>? userSourceKeys,
+}) {
+  return PluginRecord(
+    id: id,
+    name: platform,
+    platform: platform,
+    version: '1.0.0',
+    source: '',
+    sourceKeys: sourceKeys,
+    userSourceKeys: userSourceKeys,
+  );
+}
 
 void main() {
-  group('inferSourceKeyFromPlatform', () {
-    test('中文平台名', () {
-      expect(inferSourceKeyFromPlatform('风誰·酷狗'), 'kg');
-      expect(inferSourceKeyFromPlatform('风誰·酷我'), 'kw');
-      expect(inferSourceKeyFromPlatform('风誰·QQ音乐'), 'tx');
-      expect(inferSourceKeyFromPlatform('网易云音乐'), 'wy');
-      expect(inferSourceKeyFromPlatform('咪咕音乐'), 'mg');
-      expect(inferSourceKeyFromPlatform('汽水音乐'), 'qs');
-    });
-
-    test('洛雪别名', () {
-      expect(inferSourceKeyFromPlatform('小蜗'), 'kw');
-      expect(inferSourceKeyFromPlatform('小秋'), 'tx');
-      expect(inferSourceKeyFromPlatform('小芸'), 'wy');
-      expect(inferSourceKeyFromPlatform('小枸'), 'kg');
-      expect(inferSourceKeyFromPlatform('小蜜'), 'mg');
-    });
-
-    test('英文名', () {
-      expect(inferSourceKeyFromPlatform('kugou'), 'kg');
-      expect(inferSourceKeyFromPlatform('netease'), 'wy');
-      expect(inferSourceKeyFromPlatform('migu'), 'mg');
-      expect(inferSourceKeyFromPlatform('kuwo'), 'kw');
-    });
-
-    test('2 字母 key 需整词匹配，不能被英文单词误命中', () {
-      // "kugou" 里含 "kg" 但不是独立词，应判成 kg 而不是靠子串。
-      expect(inferSourceKeyFromPlatform('kg'), 'kg');
-      expect(inferSourceKeyFromPlatform('kg 音源'), 'kg');
-      // 独立平台推断不出。
-      expect(inferSourceKeyFromPlatform('猫耳FM'), isNull);
-      expect(inferSourceKeyFromPlatform('YouTube'), isNull);
-      expect(inferSourceKeyFromPlatform(''), isNull);
-    });
-
-    test('重叠别名优先匹配更长的', () {
-      // 「网易云」应优先于「网易」，两者都指向 wy，结果一致即可。
-      expect(inferSourceKeyFromPlatform('网易云'), 'wy');
-      expect(inferSourceKeyFromPlatform('qq音乐'), 'tx');
-    });
-  });
-
-  group('normalizeSourceKeys', () {
-    test('MusicFree 的平台显示名被规范化成标准 key', () {
-      final keys = normalizeSourceKeys(
-        declared: const ['风誰·酷狗'],
-        platform: '风誰·酷狗',
-        isLxCompat: false,
-      );
-      expect(keys, ['kg']);
-    });
-
-    test('LX 脚本自报的 key 原样保留', () {
-      final keys = normalizeSourceKeys(
-        declared: const ['kw', 'tx'],
-        platform: 'LX: kw, tx',
-        isLxCompat: true,
-      );
-      expect(keys, ['kw', 'tx']);
-    });
-
-    test('推断不出时保留原值', () {
-      final keys = normalizeSourceKeys(
-        declared: const ['猫耳FM'],
-        platform: '猫耳FM',
-        isLxCompat: false,
-      );
-      expect(keys, ['猫耳FM']);
-    });
-  });
-
   group('effectiveSourceKeys', () {
-    PluginRecord make({
-      List<String>? user,
-      List<String> keys = const ['风誰·酷狗'],
-    }) {
-      return PluginRecord(
-        id: 'fengsui-kg',
-        name: '风誰·酷狗',
-        platform: '风誰·酷狗',
-        version: '0.4.9',
-        source: '',
-        sourceKeys: keys,
-        userSourceKeys: user,
-      );
-    }
+    test('没有手动指定时直接用插件自报的值', () {
+      final p = _plugin(sourceKeys: const ['kw', 'tx']);
+      expect(effectiveSourceKeys(p), ['kw', 'tx']);
+    });
 
-    test('没有手动指定时走规范化推断', () {
-      expect(effectiveSourceKeys(make()), ['kg']);
+    test('宿主不再按 platform 名推断音源', () {
+      final p = _plugin(platform: '某插件·酷狗', sourceKeys: const []);
+      expect(effectiveSourceKeys(p), isEmpty);
     });
 
     test('用户手动指定优先', () {
-      expect(effectiveSourceKeys(make(user: const ['mg'])), ['mg']);
+      final p = _plugin(sourceKeys: const ['kw'], userSourceKeys: const ['kg']);
+      expect(effectiveSourceKeys(p), ['kg']);
     });
 
     test('userSourceKeys 能 JSON 往返', () {
-      final r = make(user: const ['kg', 'mg']);
-      final restored = PluginRecord.fromJson(r.toJson());
-      expect(restored.userSourceKeys, ['kg', 'mg']);
-      // 构造时未设置 origin：JSON 往返后仍为空，由加载阶段按实际路线上报。
-      expect(restored.origin, isNull);
-      expect(restored.displayOrigin, PluginOrigin.musicfree);
+      final p = _plugin(userSourceKeys: const ['kg', 'tx']);
+      final restored = PluginRecord.fromJson(p.toJson());
+      expect(restored.userSourceKeys, ['kg', 'tx']);
     });
+  });
+
+  group('primarySourceKey', () {
+    test('唯一声明时采用它', () {
+      expect(primarySourceKey(_plugin(sourceKeys: const ['kw'])), 'kw');
+    });
+
+    test('多声明（聚合插件）返回 null', () {
+      expect(primarySourceKey(_plugin(sourceKeys: const ['kw', 'tx'])), isNull);
+    });
+
+    test('没有任何声明时返回 null', () {
+      expect(primarySourceKey(_plugin()), isNull);
+    });
+  });
+
+  group('tagTrackOrigin', () {
+    test('条目自带 source 时以它为准', () {
+      final p = _plugin(id: 'agg', sourceKeys: const ['kw', 'tx']);
+      final tagged = tagTrackOrigin({'title': 'a', 'source': 'tx'}, p);
+      expect(tagged['_sourceKey'], 'tx');
+      expect(tagged['_pluginId'], 'agg');
+    });
+
+    test('条目没有 source 时用插件声明的唯一 key', () {
+      final p = _plugin(id: 'kwplugin', sourceKeys: const ['kw']);
+      final tagged = tagTrackOrigin({'title': 'a'}, p);
+      expect(tagged['_sourceKey'], 'kw');
+    });
+
+    test('宿主不做平台名翻译：无法确定时不打标记', () {
+      final p = _plugin(id: 'x', platform: '某插件·酷狗');
+      final tagged = tagTrackOrigin({'title': 'a'}, p);
+      expect(tagged.containsKey('_sourceKey'), isFalse);
+    });
+  });
+
+  test('sourceKeyLabel 原样返回 key', () {
+    expect(sourceKeyLabel('kg'), 'kg');
+    expect(sourceKeyLabel('任意自定义'), '任意自定义');
   });
 }

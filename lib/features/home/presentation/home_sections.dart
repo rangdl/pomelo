@@ -428,7 +428,7 @@ class _TrackCell extends StatelessWidget {
 
 /// 首页榜单区块：**按插件返回的分类分组展示**。
 ///
-/// 插件 `getTopLists` 的返回是「分类 → 榜单列表」（如酷我 5 组 36 榜）。
+/// 插件 `getTopLists` 的返回是「分类 → 榜单列表」，可能有多组。
 /// 每个分类单独占一个区块：分类名作标题、右侧「更多」进入完整榜单页，
 /// 分类内最多两行封面横向滚动；分类里只有一个榜单时直接列出它的歌曲。
 class HomeTopListSection extends ConsumerWidget {

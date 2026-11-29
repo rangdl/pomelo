@@ -822,14 +822,26 @@ class PlayerActions {
       if (nowPos > _errorProbePosition) return;
       // 用户主动暂停导致的「不推进」不是故障，不能据此跳歌。
       if (player.userPaused) return;
-      // 确实卡住：提示并尝试自动跳下一首。
-      _toast('播放失败: $message');
+      // 确实卡住：先提示，再等一段时间才跳下一首。
+      // 留出这段间隔，一是让用户看清失败原因，二是给仍在重试的链接一个机会
+      // （iOS 上偶发 Too many open files 会在几秒后自愈）。
+      _toast('播放失败: $message，${_failSkipDelay.inSeconds} 秒后跳下一首');
       final items = _ref.read(playQueueProvider);
-      if (items.length > 1) {
+      if (items.length <= 1) return;
+      _skipAfterFailureTimer?.cancel();
+      _skipAfterFailureTimer = Timer(_failSkipDelay, () {
+        // 期间用户可能已手动切歌或暂停，确认仍是同一首再跳。
+        final current = _ref.read(nowPlayingProvider);
+        if ('${current?['id'] ?? ''}' != id) return;
+        if (_ref.read(audioPlayerProvider).userPaused) return;
         skip(next: true, auto: true);
-      }
+      });
     });
   }
+
+  /// 播放失败后延迟多久才自动跳下一首。
+  static const Duration _failSkipDelay = Duration(seconds: 5);
+  Timer? _skipAfterFailureTimer;
 
   void _reportPlayFailure(Map<String, dynamic> item, String message) {
     _markPlaybackFailed();
@@ -1090,7 +1102,7 @@ class PlayerActions {
     MediaLinkCache.instance?.put(cacheKey, source.url, source.headers);
   }
 
-  /// 条目所属的音源 key：自身标记 → 旧数据的 lxSource → 来源插件推断。
+  /// 条目所属的音源标识：自身标记 → 旧数据的 lxSource → 插件声明的唯一 key。
   String? _sourceKeyOf(PluginRepository repo, Map<String, dynamic> item) {
     final tagged = item['_sourceKey'];
     if (tagged is String && tagged.isNotEmpty) return tagged;
@@ -1098,12 +1110,9 @@ class PlayerActions {
     final legacy = item['lxSource'];
     if (legacy is String && legacy.isNotEmpty) return legacy;
 
-    // 老数据没有 _sourceKey，但条目里可能带平台标识（如 gd 的 source）。
+    // 条目自带 source（聚合插件）时直接采用，不做任何平台名翻译。
     final rawSource = item['source'];
-    if (rawSource is String && rawSource.isNotEmpty) {
-      final key = inferSourceKeyFromPlatform(rawSource);
-      if (key != null) return key;
-    }
+    if (rawSource is String && rawSource.isNotEmpty) return rawSource;
 
     final ownerId = item['_pluginId'] as String?;
     final owner = repo.plugins.where((p) => p.id == ownerId).firstOrNull;
@@ -1190,5 +1199,6 @@ final playerActionsProvider = Provider<PlayerActions>((ref) {
     proxy.onResolveProgress = actions._reportResolveProgress;
     proxy.onLinkExpired = actions._handleLinkExpired;
   }
+  ref.onDispose(() => actions._skipAfterFailureTimer?.cancel());
   return actions;
 });

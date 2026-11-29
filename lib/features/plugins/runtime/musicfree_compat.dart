@@ -56,7 +56,7 @@ class MusicfreeCompat {
   }
 
   // ---- TextEncoder / TextDecoder 垫片 -----------------------------------
-  // 部分插件（如咪咕解密）用到 TextEncoder/TextDecoder，QuickJS 默认没有。
+  // 部分插件用到 TextEncoder/TextDecoder，QuickJS 默认没有。
   // 这里实现 UTF-8 编解码的最小版本。
   if (typeof globalThis.TextEncoder === 'undefined') {
     globalThis.TextEncoder = function () {};
@@ -188,7 +188,7 @@ class MusicfreeCompat {
     }
 
     // 二进制响应（responseType=arraybuffer）：fetch 垫片只给文本，改用 XHR 拿原始
-    // ArrayBuffer。咪咕等平台的取链接口返回加密二进制，必须拿到字节再自行解密。
+    // ArrayBuffer。某些音源的取链接口返回加密二进制，必须拿到字节再自行解密。
     if (config.responseType === 'arraybuffer') {
       var ab = await __pmXhrArrayBuffer(method, url, headers, body);
       return {

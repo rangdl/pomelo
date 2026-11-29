@@ -390,6 +390,9 @@ class MediaProxyServer {
       final root = Directory('${dir.path}${Platform.pathSeparator}media_cache');
       await root.create(recursive: true);
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      // 空闲连接及时回收：播放器会反复开 Range 请求，keep-alive 连接堆积
+      // 在 iOS 上会耗尽进程文件句柄（报 "Too many open files"）。
+      server.idleTimeout = const Duration(seconds: 5);
       // 每次启动重新生成口令：旧链接立即失效，外部程序无法长期借用代理。
       final random = Random.secure();
       final secret = base64Url
@@ -558,7 +561,7 @@ class MediaProxyServer {
     } catch (e) {
       debugPrint('[pomelo] 预取封面失败: $e');
     } finally {
-      client.close();
+      client.close(force: true);
     }
   }
 
@@ -668,13 +671,22 @@ class MediaProxyServer {
     if (expired && cacheKey != null) {
       MediaLinkCache.instance?.remove(cacheKey);
       final retried = await _resolveRemote(cacheKey);
-      if (retried == null) return;
+      if (retried == null) {
+        _respondNotFound(request);
+        return;
+      }
       resolvedEntry = _RemoteEntry(
         url: retried.url,
         cacheId: entry.cacheId,
         headers: retried.headers,
       );
-      await _proxyAudio(request, resolvedEntry, file);
+      // 第二次仍过期就不再重试（避免死循环），直接让播放器拿到 404，
+      // 否则这条响应永远不会被关闭，iOS 上会不断泄漏文件句柄。
+      final expiredAgain = await _proxyAudio(request, resolvedEntry, file);
+      if (expiredAgain) {
+        MediaLinkCache.instance?.remove(cacheKey);
+        _respondNotFound(request);
+      }
     }
   }
 
@@ -750,7 +762,9 @@ class MediaProxyServer {
         } catch (_) {
           // 忽略。
         }
-        // 不关闭响应：交给调用方重新取链后再写。
+        // 上游连接必须彻底释放：iOS 上泄漏会迅速耗尽文件句柄。
+        client.close(force: true);
+        // 不关闭客户端响应：交给调用方重新取链后再写。
         return true;
       }
 
@@ -768,6 +782,8 @@ class MediaProxyServer {
       final response = request.response;
       final length = upstream.contentLength;
       response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+      // 同上：转发流也强制短连接，避免并发 Range 请求堆积句柄。
+      response.headers.set(HttpHeaders.connectionHeader, 'close');
       final contentTypeHeader =
           upstream.headers.contentType?.toString() ?? _guessAudioType(entry.url);
       response.headers.set(HttpHeaders.contentTypeHeader, contentTypeHeader);
@@ -854,7 +870,7 @@ class MediaProxyServer {
         // 忽略。
       }
     } finally {
-      client.close();
+      client.close(force: true);
     }
     return false;
   }
@@ -913,7 +929,7 @@ class MediaProxyServer {
       debugPrint('[pomelo] 代理封面失败: $e');
       _respondNotFound(request);
     } finally {
-      client.close();
+      client.close(force: true);
     }
   }
 
@@ -935,6 +951,9 @@ class MediaProxyServer {
       HttpHeaders.cacheControlHeader,
       'public, max-age=86400',
     );
+    // 每个响应后立即断开连接：播放器会并发大量 Range 请求，
+    // keep-alive 连接在 iOS 上会累积到耗尽文件句柄。
+    response.headers.set(HttpHeaders.connectionHeader, 'close');
     if (range == null) {
       response.statusCode = HttpStatus.ok;
       response.headers.contentLength = total;

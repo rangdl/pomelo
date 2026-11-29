@@ -15,7 +15,7 @@ import 'features/playback/data/audio_player_service.dart';
 import 'features/playback/data/media_proxy_server.dart';
 import 'features/playback/data/playback_store.dart';
 import 'features/playback/presentation/playback_providers.dart';
-import 'features/plugins/data/builtin_plugins.dart';
+import 'features/plugins/data/plugin_bootstrap.dart';
 import 'features/plugins/data/plugin_repository.dart';
 import 'features/plugins/domain/fallback_chain.dart';
 import 'features/plugins/presentation/plugin_providers.dart';
@@ -71,12 +71,12 @@ Future<void> main() async {
       final initialFont = await loadAppFontSelection(settingsStore);
       final playbackSnapshot = await loadPlaybackSnapshot();
 
-      // 首次启动预装内置音源插件（幂等；失败不阻断启动）。
+      // 插件初始化：不再内置任何插件，只做老数据的类型归一化。
       try {
         final pluginRepo = await PluginRepository.open();
-        await seedBuiltinPlugins(pluginRepo, settingsStore);
+        await preparePluginRepository(pluginRepo);
       } catch (e, s) {
-        AppLogger.instance.error('main', '内置插件预装流程异常', e, s);
+        AppLogger.instance.error('main', '插件初始化异常', e, s);
       }
 
       // 本地媒体服务：播放器与封面统一走 127.0.0.1，由服务端取流/取图并落盘缓存。

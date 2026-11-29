@@ -25,15 +25,16 @@ class _FallbackChainScreenState extends ConsumerState<FallbackChainScreen> {
   /// 当前 Tab 的 key；链增删时用它决定重建后停在哪一页。
   String _key = kDefaultChainKey;
 
-  /// 新建一条链：可任选音源 key 或自定义名称。
-  Future<void> _addChain(List<String> existing) async {
+  /// 新建一条链：可从已安装插件声明的音源里选，或自定义名称。
+  Future<void> _addChain(List<String> existing, List<String> availableKeys) async {
     final controller = TextEditingController();
     final picked = await showAppModal<String>(
       context: context,
       title: '添加兜底链',
       body: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) {
-          final remaining = kSourceKeys
+          // 候选音源全部来自已装插件，宿主不自带任何平台列表。
+          final remaining = availableKeys
               .where((k) => !existing.contains(k))
               .toList();
           return Column(
@@ -55,7 +56,7 @@ class _FallbackChainScreenState extends ConsumerState<FallbackChainScreen> {
                   children: [
                     for (final key in remaining)
                       ActionChip(
-                        label: Text('${sourceKeyLabel(key)} ($key)'),
+                        label: Text(key),
                         onPressed: () => Navigator.pop(ctx, key),
                       ),
                   ],
@@ -126,16 +127,23 @@ class _FallbackChainScreenState extends ConsumerState<FallbackChainScreen> {
   String _chainLabel(String key) =>
       key == kDefaultChainKey ? '默认' : sourceKeyLabel(key);
 
-  /// 可作为兜底的插件：启用、允许兜底、能取链、未被禁用取链。
-  List<PluginRecord> _fallbackPool(List<PluginRecord> plugins) => plugins
-      .where(
-        (p) =>
-            p.enabled &&
-            p.allowFallback &&
-            p.canProvideMediaSource &&
-            !p.disableResolve,
-      )
-      .toList();
+  /// 已安装插件声明过的音源标识（去重排序）。
+  ///
+  /// 宿主不预设任何音源列表：能建哪条链完全取决于用户装了什么插件。
+  List<String> _availableKeys(List<PluginRecord> plugins) {
+    final keys = <String>{};
+    for (final p in plugins) {
+      keys.addAll(effectiveSourceKeys(p));
+    }
+    return keys.where((k) => k.isNotEmpty).toList()..sort();
+  }
+
+  /// 可参与兜底的插件池：能取链即可（不按启用/允许兜底过滤）。
+  ///
+  /// 已加入链的插件即使后来被停用或关掉「允许兜底取链」，也要留在列表里
+  /// 标红提示，否则它会从页面上静默消失，用户完全看不出兜底链已失效。
+  List<PluginRecord> _fallbackPool(List<PluginRecord> plugins) =>
+      plugins.where((p) => p.canProvideMediaSource).toList();
 
   @override
   Widget build(BuildContext context) {
@@ -158,7 +166,7 @@ class _FallbackChainScreenState extends ConsumerState<FallbackChainScreen> {
             IconButton(
               tooltip: '添加兜底链',
               icon: const Icon(Icons.add_rounded),
-              onPressed: () => _addChain(keys),
+              onPressed: () => _addChain(keys, _availableKeys(plugins)),
             ),
             IconButton(
               tooltip: '重置熔断',
@@ -285,14 +293,21 @@ class _ChainViewState extends ConsumerState<_ChainView> {
         if (byId[id] != null) byId[id]!,
     ];
     final selectedIds = selected.map((p) => p.id).toSet();
-    final unmatched = widget.pool
+
+    /// 是否真的会参与兜底：启用 + 允许兜底 + 未禁用自行取链。
+    bool eligible(PluginRecord p) =>
+        p.enabled && p.allowFallback && !p.disableResolve;
+
+    // 候选只列「确实会参与兜底」的插件：关掉允许兜底的放进也没意义。
+    final candidates = widget.pool.where(eligible).toList();
+    final unmatched = candidates
         .where(
           (p) =>
               !selectedIds.contains(p.id) &&
               !effectiveSourceKeys(p).contains(key),
         )
         .toList();
-    final matched = widget.pool
+    final matched = candidates
         .where(
           (p) =>
               !selectedIds.contains(p.id) &&
@@ -379,19 +394,55 @@ class _ChainViewState extends ConsumerState<_ChainView> {
                   },
                   itemBuilder: (context, i) {
                     final p = selected[i];
+                    // 已加入但不再符合兜底条件：标红提示，它实际不会被尝试。
+                    final inactive = !eligible(p);
+                    final reason = !p.enabled
+                        ? '插件已停用'
+                        : !p.allowFallback
+                        ? '未开启「允许兜底取链」'
+                        : '已关闭「插件自行解析链接」';
                     return ListTile(
                       key: ValueKey(p.id),
-                      leading: Text('${i + 1}'),
-                      title: Text(
-                        p.platform,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      shape: inactive
+                          ? RoundedRectangleBorder(
+                              borderRadius: AppRadius.cardBorder,
+                              side: BorderSide(color: scheme.error, width: 1.5),
+                            )
+                          : null,
+                      leading: Text(
+                        '${i + 1}',
+                        style: inactive ? TextStyle(color: scheme.error) : null,
+                      ),
+                      title: Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              p.platform,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: inactive
+                                  ? TextStyle(color: scheme.error)
+                                  : null,
+                            ),
+                          ),
+                          if (inactive) ...[
+                            const SizedBox(width: AppSpacing.xs),
+                            Icon(
+                              Icons.warning_amber_rounded,
+                              size: 16,
+                              color: scheme.error,
+                            ),
+                          ],
+                        ],
                       ),
                       subtitle: Text(
-                        '${p.displayOrigin.label} · '
-                        '${effectiveSourceKeys(p).join(' / ')}',
+                        inactive
+                            ? '已不在兜底链中：$reason'
+                            : '${p.displayOrigin.label} · '
+                                  '${effectiveSourceKeys(p).join(' / ')}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
+                        style: inactive ? TextStyle(color: scheme.error) : null,
                       ),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,

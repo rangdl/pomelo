@@ -4,7 +4,10 @@ import 'source_keys.dart';
 /// 给插件返回的条目打上来源标记。
 ///
 /// - `_pluginId`：来源插件 id，用于找回原插件解析播放地址；
-/// - `_sourceKey`：标准音源 key（kw/kg/tx…），用于跨插件兜底匹配。
+/// - `_sourceKey`：音源标识，用于跨插件兜底匹配。
+///
+/// 音源标识完全取自插件自己的声明：条目自带 `source` 时以它为准（聚合插件
+/// 一个插件覆盖多个平台），否则用插件声明的唯一 key。宿主不做任何平台名推断。
 ///
 /// 所有产出条目的路径（搜索/榜单/歌单/歌手）都必须走这里，避免出现
 /// "能搜不能播"的孤儿条目。
@@ -12,11 +15,9 @@ Map<String, dynamic> tagTrackOrigin(
   Map<String, dynamic> item,
   PluginRecord plugin,
 ) {
-  // 聚合类插件（如 GD 音乐台）一个插件覆盖多个平台，条目里的 source 才是
-  // 真实音源；优先用它，拿不到再退回插件级推断。
   final rawSource = item['source'];
   final itemKey = rawSource is String && rawSource.isNotEmpty
-      ? inferSourceKeyFromPlatform(rawSource)
+      ? rawSource
       : null;
   final key = itemKey ?? primarySourceKey(plugin);
   return {

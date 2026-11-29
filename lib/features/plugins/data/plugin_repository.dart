@@ -81,6 +81,38 @@ class PluginRepository {
     await _store.write(_plugins.map((e) => e.toJson()).toList());
   }
 
+  /// 更新已有插件时，这些用户设置必须原样保留。
+  ///
+  /// 抽成纯函数便于测试：插件更新只应替换脚本与元信息，不能把用户
+  /// 配置的启用状态、兜底开关、手动音源标识冲掉。
+  static PluginRecord mergeUserSettings(
+    PluginRecord next, {
+    PluginRecord? existing,
+  }) {
+    if (existing == null) return next;
+    return PluginRecord(
+      id: next.id,
+      name: next.name,
+      platform: next.platform,
+      version: next.version,
+      description: next.description,
+      author: next.author,
+      enabled: existing.enabled,
+      source: next.source,
+      supportedMethods: next.supportedMethods,
+      sourceKeys: next.sourceKeys,
+      qualitys: next.qualitys,
+      srcUrl: next.srcUrl,
+      updateLog: next.updateLog,
+      allowFallback: existing.allowFallback,
+      disableResolve: existing.disableResolve,
+      origin: next.origin,
+      userSourceKeys: existing.userSourceKeys,
+      supportedSearchTypes: next.supportedSearchTypes,
+      defaultSearchType: next.defaultSearchType,
+    );
+  }
+
   /// 安装插件（自有格式与 LX 脚本统一入口，格式自动识别）。
   ///
   /// 同 id 视为更新：替换源码与元信息，保留用户的启用状态与兜底开关。
@@ -100,36 +132,30 @@ class PluginRepository {
     final alertLog = loaded.updateAlert?['log'];
     // 类型只看实际走的兼容路线，与是否内置预装无关。
     final origin = loaded.isLxCompat ? PluginOrigin.lx : PluginOrigin.musicfree;
-    final record = PluginRecord(
-      id: id,
-      name: platform,
-      platform: platform,
-      version: loaded.version,
-      description: loaded.description,
-      author: loaded.author,
-      enabled: existing?.enabled ?? true,
-      // 新装插件默认不参与兜底：用户按需在插件设置或兜底链里显式开启。
-      allowFallback: existing?.allowFallback ?? false,
-      disableResolve: existing?.disableResolve ?? false,
-      // 用户手动指定过的音源 key 必须跨更新保留。
-      userSourceKeys: existing?.userSourceKeys,
-      origin: origin,
-      source: source,
-      supportedMethods: loaded.supportedMethods,
-      // MusicFree 的 sourceKeys 是 platform 显示名，落库前统一规范化成
-      // kg/kw/... 这类标准 key，否则它永远不会成为别人的兜底候选。
-      sourceKeys: normalizeSourceKeys(
-        declared: loaded.sourceKeys,
+    final record = mergeUserSettings(
+      PluginRecord(
+        id: id,
+        name: platform,
         platform: platform,
-        isLxCompat: loaded.isLxCompat,
+        version: loaded.version,
+        description: loaded.description,
+        author: loaded.author,
+        // 新装插件默认不参与兜底：用户按需在插件设置或兜底链里显式开启。
+        allowFallback: false,
+        origin: origin,
+        source: source,
+        supportedMethods: loaded.supportedMethods,
+        // 音源标识完全采用插件自报的值，宿主不再按 platform 名推断。
+        sourceKeys: loaded.sourceKeys,
+        qualitys: loaded.qualitys,
+        srcUrl: loaded.srcUrl,
+        updateLog: (alertLog is String && alertLog.trim().isNotEmpty)
+            ? alertLog.trim()
+            : null,
+        supportedSearchTypes: loaded.supportedSearchTypes,
+        defaultSearchType: loaded.defaultSearchType,
       ),
-      qualitys: loaded.qualitys,
-      srcUrl: loaded.srcUrl,
-      updateLog: (alertLog is String && alertLog.trim().isNotEmpty)
-          ? alertLog.trim()
-          : null,
-      supportedSearchTypes: loaded.supportedSearchTypes,
-      defaultSearchType: loaded.defaultSearchType,
+      existing: existing,
     );
 
     if (existingIndex >= 0) {
@@ -299,7 +325,7 @@ class PluginRepository {
   /// 可为指定音源 key 提供播放链接的兜底插件。
   ///
   /// 匹配用 [effectiveSourceKeys] 而非原始 `sourceKeys`：老数据里存的是
-  /// platform 显示名（如「风誰·酷狗」），规范化后才能命中 `kg`。
+  /// platform 显示名（音源标识不规范），需要用户手动指定才能参与兜底。
   /// 结果按 [orderedIds] 给出的顺序排列，其余按安装顺序跟在后面。
   List<PluginRecord> fallbackCandidates(
     String sourceKey, {
@@ -320,10 +346,17 @@ class PluginRepository {
     if (orderedIds.isEmpty) return matched;
 
     // 兜底链里明确排过序的排在前面，未列出的保持安装顺序接在后面。
-    final rank = {for (final (i, id) in orderedIds.indexed) id: i};
-    final inChain = matched.where((p) => rank.containsKey(p.id)).toList()
-      ..sort((a, b) => rank[a.id]!.compareTo(rank[b.id]!));
-    final rest = matched.where((p) => !rank.containsKey(p.id));
+    // 老版本的链里存的是 platform 显示名而不是 id，id 对不上时
+    // 用 platform 再试一次，避免升级后整条链形同虚设。
+    final rank = <String, int>{};
+    for (final (i, key) in orderedIds.indexed) {
+      rank.putIfAbsent(key, () => i);
+    }
+    int? rankOf(PluginRecord p) => rank[p.id] ?? rank[p.platform];
+
+    final inChain = matched.where((p) => rankOf(p) != null).toList()
+      ..sort((a, b) => rankOf(a)!.compareTo(rankOf(b)!));
+    final rest = matched.where((p) => rankOf(p) == null);
     return [...inChain, ...rest];
   }
 

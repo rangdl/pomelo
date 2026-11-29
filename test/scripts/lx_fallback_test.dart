@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:pomelo/features/plugins/domain/source_keys.dart';
 import 'package:pomelo/features/plugins/runtime/pomelo_plugin_runtime.dart';
 import 'package:quickjs_engine/extensions/xhr.dart';
 
@@ -45,23 +44,6 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => HttpOverrides.global = null);
   setUpAll(() => xhrSetHttpClient(_TolerantClient()));
-
-  group('platform → lxSource 推断', () {
-    test('常见平台名映射正确', () {
-      expect(inferSourceKeyFromPlatform('风誰·酷狗'), 'kg');
-      expect(inferSourceKeyFromPlatform('风誰·酷我'), 'kw');
-      expect(inferSourceKeyFromPlatform('风誰·QQ音乐'), 'tx');
-      expect(inferSourceKeyFromPlatform('风誰·网易云'), 'wy');
-      expect(inferSourceKeyFromPlatform('汽水音乐'), 'qs');
-      expect(inferSourceKeyFromPlatform('咪咕音乐'), 'mg');
-      // 独立平台没有对应音源，不参与跨插件兜底。
-      expect(inferSourceKeyFromPlatform('猫耳FM'), isNull);
-      expect(inferSourceKeyFromPlatform('Youtube'), isNull);
-      // 无对应 LX 源的平台返回 null（不走兜底）
-      expect(inferSourceKeyFromPlatform('猫耳FM'), isNull);
-      expect(inferSourceKeyFromPlatform('Youtube'), isNull);
-    });
-  });
 
   group('取链兜底：插件失效 → LX 同源', () {
     // 有对应 LX 源的插件：文件名 → (LX 源, 搜索词)

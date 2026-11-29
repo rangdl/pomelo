@@ -43,47 +43,38 @@ class _PluginDetailScreenState extends ConsumerState<PluginDetailScreen> {
     }
   }
 
-  /// 编辑用户手动指定的音源 key。
+  /// 编辑用户手动指定的音源标识。
+  ///
+  /// 宿主不预设任何平台列表：标识由用户按插件实际情况自行输入，
+  /// 逗号或空格分隔多个。
   Future<void> _editSourceKeys(PluginRecord plugin) async {
     final effective = effectiveSourceKeys(plugin);
-    final picked = <String>{...effective};
+    final controller = TextEditingController(text: effective.join(', '));
 
     final confirmed = await showAppModal<bool>(
       context: context,
       title: '音源标识',
-      body: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '决定该插件参与哪条兜底链。自动推断不准时可在此手动指定。',
-              style: TextStyle(
-                fontSize: AppText.rowSubtitle,
-                color: Theme.of(ctx).colorScheme.onSurfaceVariant,
-              ),
+      body: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '决定该插件参与哪条兜底链。留空表示使用插件自己声明的标识。',
+            style: TextStyle(
+              fontSize: AppText.rowSubtitle,
+              color: Theme.of(ctx).colorScheme.onSurfaceVariant,
             ),
-            const SizedBox(height: AppSpacing.md),
-            Wrap(
-              spacing: AppSpacing.sm,
-              runSpacing: AppSpacing.sm,
-              children: [
-                for (final key in kSourceKeys)
-                  FilterChip(
-                    label: Text('${sourceKeyLabel(key)} ($key)'),
-                    selected: picked.contains(key),
-                    onSelected: (on) => setLocal(() {
-                      if (on) {
-                        picked.add(key);
-                      } else {
-                        picked.remove(key);
-                      }
-                    }),
-                  ),
-              ],
+          ),
+          const SizedBox(height: AppSpacing.md),
+          TextField(
+            controller: controller,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: '音源标识',
+              hintText: '多个用逗号或空格分隔',
             ),
-          ],
-        ),
+          ),
+        ],
       ),
       actions: (ctx) => [
         TextButton(
@@ -92,11 +83,11 @@ class _PluginDetailScreenState extends ConsumerState<PluginDetailScreen> {
         ),
         TextButton(
           onPressed: () {
-            // 清空手动指定 = 恢复自动推断。
-            picked.clear();
+            // 清空手动指定 = 恢复插件自报值。
+            controller.clear();
             Navigator.pop(ctx, true);
           },
-          child: const Text('恢复自动'),
+          child: const Text('恢复默认'),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(ctx, true),
@@ -104,9 +95,18 @@ class _PluginDetailScreenState extends ConsumerState<PluginDetailScreen> {
         ),
       ],
     );
+    final raw = controller.text;
+    controller.dispose();
     if (confirmed != true) return;
     await _run((repo) async {
-      final keys = List<String>.of(picked)..sort();
+      final keys =
+          raw
+              .split(RegExp(r'[,，\s]+'))
+              .map((e) => e.trim())
+              .where((e) => e.isNotEmpty)
+              .toSet()
+              .toList()
+            ..sort();
       await repo.setUserSourceKeys(plugin.id, keys.isEmpty ? null : keys);
     });
   }

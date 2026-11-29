@@ -26,8 +26,15 @@ class FallbackChains {
 
   bool hasKey(String key) => chains.containsKey(key);
 
-  List<String> chainFor(String sourceKey) =>
-      chains[sourceKey] ?? chains[kDefaultChainKey] ?? const [];
+  /// 取某音源的链；**空链等同于「未配置」**，回落到默认链。
+  ///
+  /// 老版本会留下 `kg: []` 这类脏数据，若按「存在即生效」处理，它会把默认链
+  /// 挡在外面导致兜底失效。
+  List<String> chainFor(String sourceKey) {
+    final own = chains[sourceKey];
+    if (own != null && own.isNotEmpty) return own;
+    return chains[kDefaultChainKey] ?? const [];
+  }
 
   FallbackChains withChain(String key, List<String> ids) {
     final next = Map<String, List<String>>.from(chains);
@@ -72,13 +79,17 @@ class FallbackChains {
     final parsed = <String, List<String>>{};
     for (final entry in raw.entries) {
       final list = entry.value;
-      if (list is List) {
-        parsed['${entry.key}'] = list.map((e) => '$e').toList();
-      }
+      if (list is! List) continue;
+      final ids = list.map((e) => '$e').toList();
+      // 丢弃空链：老版本会留下 `kg: []` 这类脏数据，它既不该出现在 Tab 上，
+      // 也不该挡住「回落到默认链」。
+      if (ids.isEmpty) continue;
+      parsed['${entry.key}'] = ids;
     }
     return FallbackChains(parsed);
   }
 
+  /// 落盘保留全部链（包括刚新建、还没加插件的空链）。
   Map<String, dynamic> toJson() => chains;
 }
 
