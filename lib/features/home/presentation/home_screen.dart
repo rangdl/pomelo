@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../shared/settings/home_section_order.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../../plugins/presentation/discover_providers.dart';
@@ -52,12 +53,16 @@ class HomeScreen extends ConsumerWidget {
   }
 }
 
-/// 发现区：推荐歌单 + 榜单两个区块。
+/// 发现区：推荐歌单 + 榜单。两者的上下顺序可在外观设置里切换。
 class _DiscoverView extends ConsumerWidget {
   const _DiscoverView();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final sheetsFirst =
+        ref.watch(homeSectionOrderProvider) == HomeSectionOrder.sheetsFirst;
+    final sheets = const HomeSheetSection();
+    final toplists = const HomeTopListSection();
     return RefreshIndicator(
       onRefresh: () async {
         // 下拉刷新：重新拉两个区块的数据。
@@ -67,10 +72,16 @@ class _DiscoverView extends ConsumerWidget {
       },
       child: ListView(
         padding: const EdgeInsets.only(bottom: AppSpacing.floatingPlayerInset),
-        children: const [
-          HomeSheetSection(),
-          SizedBox(height: AppSpacing.sm),
-          HomeTopListSection(),
+        children: [
+          if (sheetsFirst) ...[
+            sheets,
+            const SizedBox(height: AppSpacing.sm),
+            toplists,
+          ] else ...[
+            toplists,
+            const SizedBox(height: AppSpacing.sm),
+            sheets,
+          ],
         ],
       ),
     );

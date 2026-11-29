@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../shared/layout/window_class.dart';
 import '../../../shared/settings/app_font.dart';
+import '../../../shared/settings/home_section_order.dart';
 import '../../../shared/settings/theme_color.dart';
 import '../../../shared/settings/theme_mode.dart';
 import '../../../shared/ui/tokens.dart';
@@ -22,6 +23,7 @@ class AppearanceSettingsScreen extends ConsumerWidget {
     final themeMode = ref.watch(themeModeOptionProvider);
     final themeColor = ref.watch(themeColorProvider);
     final font = ref.watch(appFontProvider);
+    final homeOrder = ref.watch(homeSectionOrderProvider);
     final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
@@ -82,10 +84,41 @@ class AppearanceSettingsScreen extends ConsumerWidget {
                 ),
               ],
             ),
+            const SectionHeader('首页'),
+            GroupCard(
+              children: [
+                SettingsItem(
+                  icon: Icons.view_agenda_rounded,
+                  title: '首页区块顺序',
+                  subtitle: homeOrder.label,
+                  onTap: () => _pickHomeOrder(context, ref, homeOrder),
+                ),
+              ],
+            ),
           ],
         ),
       ),
     );
+  }
+
+  /// 首页推荐歌单与榜单的上下顺序。
+  Future<void> _pickHomeOrder(
+    BuildContext context,
+    WidgetRef ref,
+    HomeSectionOrder current,
+  ) async {
+    final picked = await showSelectionSheet<HomeSectionOrder>(
+      context: context,
+      title: '首页区块顺序',
+      current: current,
+      options: [
+        for (final order in HomeSectionOrder.values)
+          SelectionOption(value: order, label: order.label),
+      ],
+    );
+    if (picked != null) {
+      await ref.read(homeSectionOrderProvider.notifier).set(picked);
+    }
   }
 
   Future<void> _pickThemeMode(
