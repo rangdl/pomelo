@@ -85,8 +85,11 @@ final pluginRuntimeProvider =
       }
       final rt = await PomeloPluginRuntime.create(
         // 插件脚本里的 console/lx.log 统一落盘，排查音源问题时能看到上下文。
-        onLog: (tag, message) =>
-            AppLogger.instance.info('plugin/$tag', message),
+        onLog: (tag, message) => AppLogger.instance.info(
+          LogModule.plugin,
+          message,
+          fields: {'plugin': tag},
+        ),
       );
       try {
         await rt.loadPlugin(

@@ -153,7 +153,13 @@ class AppFontNotifier extends Notifier<AppFontSelection> {
       }
       await source.copy(target.path);
     } catch (e, s) {
-      AppLogger.instance.error('font', '复制自定义字体失败', e, s);
+      AppLogger.instance.error(
+      LogModule.storage,
+      '复制自定义字体失败',
+      fields: {'kind': describeError(e)},
+      exception: e,
+      stack: s,
+    );
       return false;
     }
 
@@ -210,7 +216,7 @@ Future<AppFontSelection> loadAppFontSelection(SettingsStore store) async {
         }
       }
     }
-    AppLogger.instance.warn('font', '自定义字体不可用，已回退到内置字体');
+    AppLogger.instance.warn(LogModule.storage, '自定义字体不可用，已回退到内置字体');
     return const AppFontSelection.bundled();
   }
   return const AppFontSelection.bundled();
@@ -230,7 +236,13 @@ Future<String?> _registerFontFile(File file) async {
     await loader.load();
     return family;
   } catch (e, s) {
-    AppLogger.instance.error('font', '注册字体失败: ${file.path}', e, s);
+    AppLogger.instance.error(
+      LogModule.storage,
+      '注册字体失败',
+      fields: {'kind': describeError(e)},
+      exception: e,
+      stack: s,
+    );
     return null;
   }
 }

@@ -248,9 +248,13 @@ class PluginChecker {
     }
 
     AppLogger.instance.info(
-      'plugin.check',
-      '${plugin.platform} 能力检查：'
-          '${results.where((r) => r.ok).length}/${results.length} 通过',
+      LogModule.plugin,
+      '能力检查完成',
+      fields: {
+        'plugin': plugin.platform,
+        'passed': '${results.where((r) => r.ok).length}',
+        'total': '${results.length}',
+      },
     );
 
     return PluginCheckReport(pluginId: plugin.id, results: results);

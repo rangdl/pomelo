@@ -1,25 +1,32 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
-/// 应用运行日志：把错误与关键运行记录落盘，方便事后排查。
+import 'log_record.dart';
+
+export 'log_record.dart';
+
+/// 应用运行日志：把错误与关键事件结构化落盘，出问题时能快速定位方向。
 ///
-/// 设计取舍：
-/// - 位置：`<应用支持目录>/logs/app.log`；
-/// - 单文件超过 [maxBytes] 自动滚动为 app.1.log…，最多保留 [maxFiles] 个文件，
-///   避免长期运行把磁盘写满；
-/// - 写入串行 + flush：进程被强杀时最多丢正在写的一行；
-/// - 日志本身出错不影响主流程（静默降级到控制台）。
+/// 设计要点（相比旧版的改动）：
+/// - **结构化**：每条日志由「模块 + 级别 + 消息 + 键值字段 + 链路 id」组成，
+///   而不是一句自然语言。字段是定位的关键（哪个 host、哪首歌、哪个插件）。
+/// - **级别**：debug 只在开发构建落盘，默认落 info 及以上，日志量降一个量级。
+/// - **链路**：[LogScope] 给一次用户操作分配 trace id，链路上的日志都带上，
+///   日志页可按 trace 过滤出一整条「点击 → 取链 → 兜底 → 播放」。
+/// - **聚合**：同一键在时间窗内合并成 `×N`，避免一条错误刷屏淹掉其它信息。
+/// - **健壮**：写入串行 + flush，日志自身出错不影响主流程。
 class AppLogger {
   AppLogger._();
 
   static final AppLogger instance = AppLogger._();
 
-  /// 单个日志文件大小上限（2MB）。
-  static const int maxBytes = 2 * 1024 * 1024;
+  /// 单个日志文件大小上限（4MB，结构化后单行更长）。
+  static const int maxBytes = 4 * 1024 * 1024;
 
   /// 连同当前文件最多保留的文件数。
   static const int maxFiles = 5;
@@ -33,8 +40,24 @@ class AppLogger {
   Future<void> _queue = Future<void>.value();
   bool _installed = false;
 
-  /// 日志目录（初始化完成前为 null）。
+  /// 低于该级别不落盘。Release 默认 info，Debug 默认 debug。
+  LogLevel minLevel = kDebugMode ? LogLevel.debug : LogLevel.info;
+
+  /// 运行期环境快照：导出日志时附带，用户报问题时不用再追问版本。
+  final Map<String, String> _environment = {};
+
+  final Random _random = Random();
+  int _traceSeq = 0;
+
   Directory? get directory => _dir;
+
+  /// 内存里保留的最近日志（供日志页实时展示，含聚合计数）。
+  static const int _maxMemoryRecords = 2000;
+  final List<LogRecord> _memory = [];
+  final Map<String, int> _memoryIndex = {};
+
+  /// 日志新增回调（日志页订阅后可直接刷新，不必重新读盘）。
+  void Function()? onAppended;
 
   /// 初始化日志目录并挂接全局错误采集，越早调用越好。
   Future<void> init() async {
@@ -49,12 +72,24 @@ class AppLogger {
       _file = file;
       _written = await file.exists() ? await file.length() : 0;
       await _rotate(incoming: 0);
-      info('app', '日志已启动');
+      info(
+        LogModule.app,
+        '日志已启动',
+        fields: {
+          'level': minLevel.code,
+          'os': Platform.operatingSystem,
+          'osVersion': elide(Platform.operatingSystemVersion, max: 60),
+        },
+      );
     } catch (e) {
       // 日志目录不可用时只保留控制台输出。
       debugPrint('[pomelo] 日志初始化失败: $e');
     }
   }
+
+  /// 登记环境信息（版本号、插件数等），导出时附带。
+  void setEnvironment(Map<String, String> values) =>
+      _environment.addAll(values);
 
   /// 挂接 Flutter / 平台 / debugPrint 三类错误来源。
   ///
@@ -67,15 +102,25 @@ class AppLogger {
     FlutterError.onError = (details) {
       FlutterError.presentError(details);
       error(
-        'flutter',
-        details.exceptionAsString(),
-        details.exception,
-        details.stack,
+        LogModule.ui,
+        '界面渲染异常',
+        fields: {
+          'kind': describeError(details.exception),
+          'where': elide('${details.context ?? details.library ?? ''}'),
+        },
+        exception: details.exception,
+        stack: details.stack,
       );
     };
 
     PlatformDispatcher.instance.onError = (exception, stack) {
-      error('platform', '$exception', exception, stack);
+      error(
+        LogModule.app,
+        '未捕获异常',
+        fields: {'kind': describeError(exception)},
+        exception: exception,
+        stack: stack,
+      );
       // 已记录，吞掉异常避免桌面端直接退出。
       return true;
     };
@@ -84,109 +129,195 @@ class AppLogger {
     debugPrint = (String? message, {int? wrapWidth}) {
       original(message, wrapWidth: wrapWidth);
       if (message == null || message.trim().isEmpty) return;
-      _append('I', 'app', message);
+      // 旧代码的调试输出统一归入 app 模块、debug 级别：
+      // 它们不是「事件」，不该抢占默认级别的日志位。
+      _append(
+        LogRecord(
+          time: DateTime.now(),
+          level: LogLevel.debug,
+          module: LogModule.parse(_guessModule(message)),
+          message: message.trim(),
+          trace: _currentTrace,
+        ),
+      );
     };
   }
 
-  void info(String tag, String message) => _append('I', tag, message);
+  // ---------------------------------------------------------------------------
+  // 链路（trace）
+  // ---------------------------------------------------------------------------
+
+  String? _currentTrace;
+
+  /// 当前链路 id。
+  String? get currentTrace => _currentTrace;
+
+  /// 开启一条新的链路，返回 trace id。
+  ///
+  /// 用法：`final t = AppLogger.instance.beginTrace('play'); … endTrace(t);`
+  /// 也可以用 [runWithTrace] 自动收起。
+  String beginTrace(String scope) {
+    _traceSeq = (_traceSeq + 1) & 0xFFFF;
+    final id =
+        '${scope.substring(0, scope.length.clamp(0, 4))}'
+        '${_traceSeq.toRadixString(16)}'
+        '${_random.nextInt(0x100).toRadixString(16).padLeft(2, '0')}';
+    _currentTrace = id;
+    return id;
+  }
+
+  void endTrace([String? id]) {
+    if (id == null || _currentTrace == id) _currentTrace = null;
+  }
+
+  /// 在一条独立链路里运行 [body]，结束后自动收起。
+  Future<T> runWithTrace<T>(
+    String scope,
+    Future<T> Function(String trace) body,
+  ) async {
+    final trace = beginTrace(scope);
+    try {
+      return await body(trace);
+    } finally {
+      endTrace(trace);
+    }
+  }
+
+  /// 根据旧格式的消息猜一个模块，让历史 debugPrint 也能被合理归类。
+  String _guessModule(String message) {
+    final lower = message.toLowerCase();
+    if (lower.contains('封面') || lower.contains('媒体服务')) return 'proxy';
+    if (lower.contains('取链') || lower.contains('兜底')) return 'resolve';
+    if (lower.contains('插件')) return 'plugin';
+    if (lower.contains('歌词')) return 'lyric';
+    if (lower.contains('播放') || lower.contains('mpv')) return 'playback';
+    return 'app';
+  }
+
+  // ---------------------------------------------------------------------------
+  // 记录入口
+  // ---------------------------------------------------------------------------
+
+  void info(
+    LogModule module,
+    String message, {
+    Map<String, String> fields = const {},
+    String? trace,
+  }) => _append(
+    LogRecord(
+      time: DateTime.now(),
+      level: LogLevel.info,
+      module: module,
+      message: message,
+      fields: fields,
+      trace: trace ?? _currentTrace,
+    ),
+  );
 
   void warn(
-    String tag,
-    String message, [
+    LogModule module,
+    String message, {
+    Map<String, String> fields = const {},
     Object? exception,
     StackTrace? stack,
-  ]) => _append('W', tag, message, exception, stack);
+    String? trace,
+  }) => _append(
+    LogRecord(
+      time: DateTime.now(),
+      level: LogLevel.warn,
+      module: module,
+      message: message,
+      fields: fields,
+      detail: exception?.toString(),
+      stack: stack?.toString(),
+      trace: trace ?? _currentTrace,
+    ),
+  );
 
   void error(
-    String tag,
-    String message, [
+    LogModule module,
+    String message, {
+    Map<String, String> fields = const {},
     Object? exception,
     StackTrace? stack,
-  ]) => _append('E', tag, message, exception, stack);
+    String? trace,
+  }) => _append(
+    LogRecord(
+      time: DateTime.now(),
+      level: LogLevel.error,
+      module: module,
+      message: message,
+      fields: fields,
+      detail: exception?.toString(),
+      stack: stack?.toString(),
+      trace: trace ?? _currentTrace,
+    ),
+  );
 
-  /// 读取最近日志，返回时间正序（旧 → 新）。
-  Future<List<String>> readRecent({int maxLines = 500}) async {
-    final dir = _dir;
-    if (dir == null) return const [];
-    final files = <File>[];
-    for (var i = 0; i < maxFiles; i++) {
-      final f = File('${dir.path}${Platform.pathSeparator}${_fileName(i)}');
-      if (await f.exists()) files.add(f);
-    }
+  void debug(
+    LogModule module,
+    String message, {
+    Map<String, String> fields = const {},
+    String? trace,
+  }) => _append(
+    LogRecord(
+      time: DateTime.now(),
+      level: LogLevel.debug,
+      module: module,
+      message: message,
+      fields: fields,
+      trace: trace ?? _currentTrace,
+    ),
+  );
 
-    final collected = <String>[];
-    for (final file in files) {
-      if (collected.length >= maxLines) break;
-      try {
-        final lines = const LineSplitter().convert(await file.readAsString());
-        collected.addAll(lines.reversed.take(maxLines - collected.length));
-      } catch (_) {
-        // 单个文件读失败（被占用等）跳过，其它文件仍可查看。
-      }
-    }
-    return collected.reversed.toList();
-  }
+  void _append(LogRecord record) {
+    if (record.level.severity < minLevel.severity) return;
 
-  /// 导出最近的日志到指定文件，返回导出的行数。
-  Future<int> exportTo(File target) async {
-    final lines = await readRecent(maxLines: 10000);
-    final buffer = StringBuffer()
-      ..writeln('Pomelo 运行日志')
-      ..writeln('导出时间：${_formatTime(DateTime.now())}')
-      ..writeln(
-        '系统：${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
-      )
-      ..writeln('日志目录：${_dir?.path ?? '未初始化'}')
-      ..writeln('-' * 60)
-      ..writeln(lines.join('\n'));
-    await target.parent.create(recursive: true);
-    await target.writeAsString(buffer.toString(), flush: true);
-    return lines.length;
-  }
+    // 内存列表：同键合并，保证界面/读取都不会被刷屏。
+    _remember(record);
 
-  /// 清空所有日志文件。
-  Future<void> clear() async {
-    final dir = _dir;
-    if (dir == null) return;
-    _queue = _queue.then((_) async {
-      for (var i = 0; i < maxFiles; i++) {
-        try {
-          final f = File('${dir.path}${Platform.pathSeparator}${_fileName(i)}');
-          if (await f.exists()) await f.delete();
-        } catch (_) {
-          // 单个文件删不掉时忽略，不影响其它文件。
-        }
-      }
-      _written = 0;
-    });
-    await _queue;
-  }
-
-  String _fileName(int index) => index == 0 ? 'app.log' : 'app.$index.log';
-
-  void _append(
-    String level,
-    String tag,
-    String message, [
-    Object? exception,
-    StackTrace? stack,
-  ]) {
     final file = _file;
     if (file == null) return; // 未初始化：控制台已由 debugPrint 输出。
 
-    final buffer = StringBuffer()
-      ..write('${_formatTime(DateTime.now())} [$level] $tag: $message');
-    final detail = exception?.toString();
-    if (detail != null && detail != message) buffer.write('\n  $detail');
-    if (stack != null) {
-      final text = stack.toString();
-      buffer.write(
-        '\n  ${text.length > maxStackChars ? text.substring(0, maxStackChars) : text}',
-      );
+    final buffer = StringBuffer()..write(record.formatLine());
+    if (record.detail != null && record.detail != record.message) {
+      buffer
+        ..write('\n  原因: ')
+        ..write(elide(record.detail!.trim(), max: 500));
+    }
+    if (record.stack != null) {
+      final text = record.stack!;
+      buffer
+        ..write('\n  ')
+        ..write(text.length > maxStackChars
+            ? text.substring(0, maxStackChars)
+            : text);
     }
     final line = '${buffer.toString().replaceAll('\r\n', '\n')}\n';
     final bytes = utf8.encode(line).length;
     _queue = _queue.then((_) => _writeNow(file, line, bytes));
+  }
+
+  /// 写入内存环形缓冲；同键合并计数。
+  void _remember(LogRecord record) {
+    final key = record.groupKey;
+    final existing = _memoryIndex[key];
+    if (existing != null && existing < _memory.length) {
+      final previous = _memory[existing];
+      _memory[existing] = previous.copyWith(repeat: previous.repeat + 1);
+    } else {
+      _memory.add(record);
+      _memoryIndex[key] = _memory.length - 1;
+      while (_memory.length > _maxMemoryRecords) {
+        final removed = _memory.removeAt(0);
+        _memoryIndex.remove(removed.groupKey);
+        // 索引整体前移。
+        for (final k in _memoryIndex.keys.toList()) {
+          _memoryIndex[k] = _memoryIndex[k]! - 1;
+        }
+      }
+    }
+    onAppended?.call();
   }
 
   Future<void> _writeNow(File file, String line, int bytes) async {
@@ -231,11 +362,87 @@ class AppLogger {
     }
   }
 
-  static String _formatTime(DateTime time) {
-    String two(int v) => v.toString().padLeft(2, '0');
-    String three(int v) => v.toString().padLeft(3, '0');
-    return '${time.year}-${two(time.month)}-${two(time.day)} '
-        '${two(time.hour)}:${two(time.minute)}:${two(time.second)}.'
-        '${three(time.millisecond)}';
+  // ---------------------------------------------------------------------------
+  // 读取与导出
+  // ---------------------------------------------------------------------------
+
+  /// 内存中的最近日志（旧 → 新）。日志页优先用它，免去反复读盘。
+  List<LogRecord> memoryRecords() => List.unmodifiable(_memory);
+
+  /// 从磁盘读取最近日志（旧 → 新），用于「内存被清空后仍能看历史」。
+  Future<List<String>> readRecent({int maxLines = 500}) async {
+    final dir = _dir;
+    if (dir == null) return const [];
+    final files = <File>[];
+    for (var i = 0; i < maxFiles; i++) {
+      final f = File('${dir.path}${Platform.pathSeparator}${_fileName(i)}');
+      if (await f.exists()) files.add(f);
+    }
+
+    final collected = <String>[];
+    for (final file in files) {
+      if (collected.length >= maxLines) break;
+      try {
+        final lines = const LineSplitter().convert(await file.readAsString());
+        collected.addAll(lines.reversed.take(maxLines - collected.length));
+      } catch (_) {
+        // 单个文件读失败（被占用等）跳过，其它文件仍可查看。
+      }
+    }
+    return collected.reversed.toList();
   }
+
+  /// 导出日志：附带环境快照与最近内存日志（含聚合计数）。
+  ///
+  /// 环境快照是关键——用户报「播放不了」时，版本号、系统、插件列表
+  /// 往往比日志正文更能说明问题，省去一轮来回询问。
+  Future<int> exportTo(File target, {List<String> extra = const []}) async {
+    final lines = await readRecent(maxLines: 10000);
+    final buffer = StringBuffer()
+      ..writeln('Pomelo 运行日志')
+      ..writeln('导出时间：${formatLogTime(DateTime.now())}')
+      ..writeln('-' * 60)
+      ..writeln('【环境】');
+    if (_environment.isEmpty) {
+      buffer.writeln('  （未采集）');
+    } else {
+      _environment.forEach((k, v) => buffer.writeln('  $k: $v'));
+    }
+    if (extra.isNotEmpty) {
+      buffer.writeln('【附加信息】');
+      for (final line in extra) {
+        buffer.writeln('  $line');
+      }
+    }
+    buffer
+      ..writeln('-' * 60)
+      ..writeln('【日志】')
+      ..writeln(lines.join('\n'));
+    await target.parent.create(recursive: true);
+    await target.writeAsString(buffer.toString(), flush: true);
+    return lines.length;
+  }
+
+  /// 清空所有日志文件与内存记录。
+  Future<void> clear() async {
+    _memory.clear();
+    _memoryIndex.clear();
+    final dir = _dir;
+    if (dir == null) return;
+    _queue = _queue.then((_) async {
+      for (var i = 0; i < maxFiles; i++) {
+        try {
+          final f = File('${dir.path}${Platform.pathSeparator}${_fileName(i)}');
+          if (await f.exists()) await f.delete();
+        } catch (_) {
+          // 单个文件删不掉时忽略，不影响其它文件。
+        }
+      }
+      _written = 0;
+    });
+    await _queue;
+    onAppended?.call();
+  }
+
+  String _fileName(int index) => index == 0 ? 'app.log' : 'app.$index.log';
 }

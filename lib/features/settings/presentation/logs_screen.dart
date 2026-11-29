@@ -10,12 +10,74 @@ import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
 
-/// 最近日志（打开页面时读取一次）。
-final _logsProvider = FutureProvider.autoDispose<List<String>>(
-  (ref) => AppLogger.instance.readRecent(maxLines: 400),
+/// 日志筛选条件：级别下限 + 模块 + 链路 id。
+class LogFilter {
+  const LogFilter({this.minLevel = LogLevel.info, this.module, this.trace});
+
+  final LogLevel minLevel;
+  final LogModule? module;
+  final String? trace;
+
+  bool get isDefault => module == null && trace == null;
+
+  LogFilter copyWith({
+    LogLevel? minLevel,
+    LogModule? module,
+    String? trace,
+    bool clearModule = false,
+    bool clearTrace = false,
+  }) => LogFilter(
+    minLevel: minLevel ?? this.minLevel,
+    module: clearModule ? null : (module ?? this.module),
+    trace: clearTrace ? null : (trace ?? this.trace),
+  );
+
+  bool matches(LogRecord record) {
+    if (record.level.severity < minLevel.severity) return false;
+    if (module != null && record.module != module) return false;
+    if (trace != null && record.trace != trace) return false;
+    return true;
+  }
+}
+
+/// 日志页的筛选状态。
+class LogFilterNotifier extends Notifier<LogFilter> {
+  @override
+  LogFilter build() => const LogFilter();
+
+  void set(LogFilter filter) => state = filter;
+}
+
+final logFilterProvider = NotifierProvider<LogFilterNotifier, LogFilter>(
+  LogFilterNotifier.new,
 );
 
-/// 运行日志页：查看最近的错误与运行记录，支持复制、导出、清空。
+/// 日志页刷新信号：AppLogger 追加时 +1，界面自动重建。
+class LogRevisionNotifier extends Notifier<int> {
+  @override
+  int build() {
+    final logger = AppLogger.instance;
+    void onAppend() {
+      if (!ref.mounted) return;
+      state = state + 1;
+    }
+
+    logger.onAppended = onAppend;
+    ref.onDispose(() {
+      if (logger.onAppended == onAppend) logger.onAppended = null;
+    });
+    return 0;
+  }
+
+  /// 手动触发一次刷新（点右上角刷新按钮时用）。
+  void bump() => state = state + 1;
+}
+
+final logRevisionProvider = NotifierProvider<LogRevisionNotifier, int>(
+  LogRevisionNotifier.new,
+);
+
+/// 运行日志页：按级别/模块/链路筛选，支持复制、导出、清空。
 class LogsScreen extends ConsumerStatefulWidget {
   const LogsScreen({super.key});
 
@@ -28,13 +90,24 @@ class _LogsScreenState extends ConsumerState<LogsScreen> {
 
   void _toast(String message) => TopToast.show(message);
 
-  Future<void> _copyAll(List<String> lines) async {
-    if (lines.isEmpty) {
+  /// 当前筛选后的日志（旧 → 新）。
+  List<LogRecord> _visible(LogFilter filter) {
+    // watch 一次修订号，让界面随日志追加自动刷新。
+    ref.watch(logRevisionProvider);
+    return AppLogger.instance
+        .memoryRecords()
+        .where(filter.matches)
+        .toList(growable: false);
+  }
+
+  Future<void> _copy(List<LogRecord> records) async {
+    if (records.isEmpty) {
       _toast('暂无日志可复制');
       return;
     }
-    await Clipboard.setData(ClipboardData(text: lines.join('\n')));
-    if (mounted) _toast('已复制 ${lines.length} 行日志');
+    final text = records.map((r) => r.formatLine()).join('\n');
+    await Clipboard.setData(ClipboardData(text: text));
+    if (mounted) _toast('已复制 ${records.length} 条日志');
   }
 
   Future<void> _export() async {
@@ -56,7 +129,12 @@ class _LogsScreenState extends ConsumerState<LogsScreen> {
       final count = await AppLogger.instance.exportTo(File(location.path));
       if (mounted) _toast('已导出 $count 行日志');
     } catch (e) {
-      AppLogger.instance.error('log', '导出日志失败', e);
+      AppLogger.instance.error(
+        LogModule.storage,
+        '导出日志失败',
+        fields: {'kind': describeError(e)},
+        exception: e,
+      );
       if (mounted) _toast('导出失败: $e');
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -74,15 +152,16 @@ class _LogsScreenState extends ConsumerState<LogsScreen> {
     if (!confirmed || !mounted) return;
     await AppLogger.instance.clear();
     if (!mounted) return;
-    ref.invalidate(_logsProvider);
     _toast('日志已清空');
   }
 
   @override
   Widget build(BuildContext context) {
-    final logsAsync = ref.watch(_logsProvider);
-    final lines = logsAsync.value ?? const <String>[];
+    final filter = ref.watch(logFilterProvider);
+    final visible = _visible(filter);
     final scheme = Theme.of(context).colorScheme;
+    // 最新日志排在最上面，打开页面即可看到最近发生了什么。
+    final reversed = visible.reversed.toList(growable: false);
 
     return Scaffold(
       appBar: AppBar(
@@ -91,7 +170,7 @@ class _LogsScreenState extends ConsumerState<LogsScreen> {
           IconButton(
             tooltip: '刷新',
             icon: const Icon(Icons.refresh_rounded),
-            onPressed: () => ref.invalidate(_logsProvider),
+            onPressed: () => ref.read(logRevisionProvider.notifier).bump(),
           ),
           PopupMenuButton<String>(
             tooltip: '日志操作',
@@ -100,7 +179,7 @@ class _LogsScreenState extends ConsumerState<LogsScreen> {
             onSelected: (value) {
               switch (value) {
                 case 'copy':
-                  _copyAll(lines);
+                  _copy(reversed);
                 case 'export':
                   _export();
                 default:
@@ -108,7 +187,7 @@ class _LogsScreenState extends ConsumerState<LogsScreen> {
               }
             },
             itemBuilder: (context) => const [
-              PopupMenuItem(value: 'copy', child: Text('复制全部')),
+              PopupMenuItem(value: 'copy', child: Text('复制当前筛选结果')),
               PopupMenuItem(value: 'export', child: Text('导出到文件')),
               PopupMenuDivider(),
               PopupMenuItem(value: 'clear', child: Text('清空日志')),
@@ -117,113 +196,312 @@ class _LogsScreenState extends ConsumerState<LogsScreen> {
           const SizedBox(width: AppSpacing.sm),
         ],
       ),
-      body: logsAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => EmptyState(
-          icon: Icons.error_outline_rounded,
-          title: '读取日志失败',
-          message: '$e',
-          actions: [
-            FilledButton(
-              onPressed: () => ref.invalidate(_logsProvider),
-              child: const Text('重试'),
-            ),
-          ],
-        ),
-        data: (entries) {
-          if (entries.isEmpty) {
-            return const EmptyState(
-              icon: Icons.article_outlined,
-              title: '暂无日志',
-              message: '运行中出现错误或重要事件时，会自动记录在这里。',
-            );
-          }
-          // 最新日志排在最上面，打开页面即可看到最近发生了什么。
-          final reversed = entries.reversed.toList(growable: false);
-          return Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.page,
-                  AppSpacing.sm,
-                  AppSpacing.page,
-                  AppSpacing.xs,
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.info_outline_rounded,
-                      size: 14,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: AppSpacing.xs),
-                    Expanded(
-                      child: Text(
-                        '最多显示最近 ${entries.length} 行，最新在最上',
-                        style: TextStyle(
-                          fontSize: AppText.compact,
-                          color: scheme.onSurfaceVariant,
-                        ),
+      body: Column(
+        children: [
+          _FilterBar(
+            filter: filter,
+            visibleCount: visible.length,
+            onChanged: (next) => ref.read(logFilterProvider.notifier).set(next),
+          ),
+          Expanded(
+            child: reversed.isEmpty
+                ? const EmptyState(
+                    icon: Icons.article_outlined,
+                    title: '暂无日志',
+                    message: '运行中出现错误或重要事件时，会自动记录在这里。',
+                  )
+                : SelectionArea(
+                    child: ListView.separated(
+                      padding: const EdgeInsets.fromLTRB(
+                        AppSpacing.page,
+                        AppSpacing.xs,
+                        AppSpacing.page,
+                        AppSpacing.xl,
+                      ),
+                      itemCount: reversed.length,
+                      separatorBuilder: (_, _) => Divider(
+                        height: 1,
+                        thickness: 0.5,
+                        color: scheme.outlineVariant.withValues(alpha: 0.4),
+                      ),
+                      itemBuilder: (context, index) => _LogTile(
+                        record: reversed[index],
+                        // 点链路标签可一键只显示这条链路。
+                        onTraceTap: (trace) => ref
+                            .read(logFilterProvider.notifier)
+                            .set(filter.copyWith(trace: trace)),
                       ),
                     ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: SelectionArea(
-                  child: ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(
-                      AppSpacing.page,
-                      AppSpacing.xs,
-                      AppSpacing.page,
-                      AppSpacing.xl,
-                    ),
-                    itemCount: reversed.length,
-                    separatorBuilder: (_, _) => Divider(
-                      height: 1,
-                      thickness: 0.5,
-                      color: scheme.outlineVariant.withValues(alpha: 0.4),
-                    ),
-                    itemBuilder: (context, index) =>
-                        _LogLine(text: reversed[index]),
                   ),
-                ),
-              ),
-            ],
-          );
-        },
+          ),
+        ],
       ),
     );
   }
 }
 
-/// 单行日志：错误行用 error 色，其余用等宽字体保证时间戳对齐。
-class _LogLine extends StatelessWidget {
-  const _LogLine({required this.text});
+/// 顶部筛选条：级别 + 模块 + 当前链路。
+class _FilterBar extends StatelessWidget {
+  const _FilterBar({
+    required this.filter,
+    required this.visibleCount,
+    required this.onChanged,
+  });
 
-  final String text;
+  final LogFilter filter;
+  final int visibleCount;
+  final ValueChanged<LogFilter> onChanged;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final isError = text.contains(' [E] ');
-    final isWarning = text.contains(' [W] ');
-    final color = isError
-        ? scheme.error
-        : isWarning
-        ? scheme.tertiary
-        : scheme.onSurfaceVariant;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.page,
+        AppSpacing.sm,
+        AppSpacing.page,
+        AppSpacing.xs,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(
+                '$visibleCount 条',
+                style: TextStyle(
+                  fontSize: AppText.compact,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.md),
+              // 级别切换：默认只看 info 以上，排查时再放开 debug。
+              SegmentedButton<LogLevel>(
+                showSelectedIcon: false,
+                style: ButtonStyle(
+                  visualDensity: VisualDensity.compact,
+                  textStyle: WidgetStatePropertyAll(
+                    TextStyle(fontSize: AppText.compact),
+                  ),
+                ),
+                segments: const [
+                  ButtonSegment(value: LogLevel.debug, label: Text('全部')),
+                  ButtonSegment(value: LogLevel.info, label: Text('信息')),
+                  ButtonSegment(value: LogLevel.warn, label: Text('警告+')),
+                  ButtonSegment(value: LogLevel.error, label: Text('仅错误')),
+                ],
+                selected: {filter.minLevel},
+                onSelectionChanged: (s) =>
+                    onChanged(filter.copyWith(minLevel: s.first)),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          SizedBox(
+            height: 34,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                _Chip(
+                  label: '全部模块',
+                  selected: filter.module == null,
+                  onTap: () => onChanged(filter.copyWith(clearModule: true)),
+                ),
+                for (final module in LogModule.values)
+                  _Chip(
+                    label: module.label,
+                    selected: filter.module == module,
+                    onTap: () => onChanged(filter.copyWith(module: module)),
+                  ),
+                if (filter.trace != null)
+                  _Chip(
+                    label: '链路 ${filter.trace}',
+                    selected: true,
+                    onTap: () => onChanged(filter.copyWith(clearTrace: true)),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Chip extends StatelessWidget {
+  const _Chip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(right: AppSpacing.sm),
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.md,
+            vertical: 6,
+          ),
+          decoration: BoxDecoration(
+            color: selected
+                ? scheme.primaryContainer
+                : scheme.surfaceContainerHighest,
+            borderRadius: AppRadius.badgeBorder,
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: AppText.compact,
+              color: selected
+                  ? scheme.onPrimaryContainer
+                  : scheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 单条日志：左侧级别色条，右侧消息 + 字段 + 链路标签。
+class _LogTile extends StatelessWidget {
+  const _LogTile({required this.record, required this.onTraceTap});
+
+  final LogRecord record;
+  final ValueChanged<String> onTraceTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final color = switch (record.level) {
+      LogLevel.error => scheme.error,
+      LogLevel.warn => scheme.tertiary,
+      LogLevel.info => scheme.onSurface,
+      LogLevel.debug => scheme.onSurfaceVariant,
+    };
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                formatLogTime(record.time),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: scheme.onSurfaceVariant,
+                  fontFamily: 'monospace',
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              _Badge(
+                text: record.level.code,
+                color: color,
+                background: color.withValues(alpha: 0.12),
+              ),
+              const SizedBox(width: 4),
+              _Badge(
+                text: record.module.label,
+                color: scheme.onSurfaceVariant,
+                background: scheme.surfaceContainerHighest,
+              ),
+              if (record.repeat > 1) ...[
+                const SizedBox(width: 4),
+                _Badge(
+                  text: '×${record.repeat}',
+                  color: scheme.onTertiaryContainer,
+                  background: scheme.tertiaryContainer,
+                ),
+              ],
+              if (record.trace != null) ...[
+                const SizedBox(width: 4),
+                // 用 Material 组件而不是 GestureDetector：SelectionArea 会
+                // 吞掉子组件的裸手势，只有自绘 InkWell 的按钮才拿得到点击。
+                SizedBox(
+                  height: 18,
+                  child: TextButton(
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      backgroundColor: scheme.primaryContainer,
+                      visualDensity: VisualDensity.compact,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                    onPressed: () => onTraceTap(record.trace!),
+                    child: Text(
+                      '链路 ${record.trace}',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: scheme.onPrimaryContainer,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 2),
+          Text(
+            record.message,
+            style: TextStyle(fontSize: 13, height: 1.35, color: color),
+          ),
+          if (record.fields.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                record.fields.entries
+                    .map((e) => '${e.key}=${e.value}')
+                    .join('  '),
+                style: TextStyle(
+                  fontSize: 11.5,
+                  height: 1.3,
+                  color: scheme.onSurfaceVariant,
+                  fontFamily: 'monospace',
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Badge extends StatelessWidget {
+  const _Badge({
+    required this.text,
+    required this.color,
+    required this.background,
+  });
+
+  final String text;
+  final Color color;
+  final Color background;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(4),
+      ),
       child: Text(
         text,
-        style: TextStyle(
-          fontSize: 12,
-          height: 1.35,
-          color: color,
-          fontFamily: 'Consolas',
-          fontFamilyFallback: const ['Menlo', 'monospace'],
-        ),
+        style: TextStyle(fontSize: 10.5, color: color, height: 1.4),
       ),
     );
   }

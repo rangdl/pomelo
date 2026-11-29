@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show consolidateHttpClientResponseBytes
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../shared/logging/app_logger.dart';
 import '../../../shared/settings/audio_quality.dart';
 import '../../../shared/settings/playback_resilience.dart';
 import '../../../shared/settings/theme_mode.dart';
@@ -117,6 +118,19 @@ class PlayerActions {
   Future<void> playItem(Map<String, dynamic> item, {bool auto = false}) async {
     // 同步自增，保证「后点的歌」代次更高（不能放在 await 之后）。
     final generation = ++_playGeneration;
+    // 开启一条播放链路：从点歌到出声的所有日志都带同一个 trace，
+    // 用户反馈「这首播不了」时，日志页点一下 trace 就能看到完整过程。
+    final trace = AppLogger.instance.beginTrace(auto ? 'auto' : 'play');
+    AppLogger.instance.info(
+      LogModule.playback,
+      auto ? '自动切歌' : '开始播放',
+      fields: {
+        'track': _trackLabel(item),
+        'plugin': '${item['_pluginId'] ?? '未知'}',
+        'quality': _ref.read(audioQualityProvider).musicFreeValue,
+      },
+      trace: trace,
+    );
     // 点击即切换图标：取链还没开始就把 UI 先置为「播放中」，避免不跟手。
     _ref.read(playbackIntentProvider.notifier).setOptimistic(true);
     // 先显示「加载缓存」：代理会优先查本地文件，命中则这一句就是全部过程。
@@ -175,6 +189,13 @@ class PlayerActions {
         _ref.read(playbackStageProvider.notifier).reset();
         _recordHistory(item);
         _consecutiveResolveFailures = 0;
+        AppLogger.instance.info(
+          LogModule.playback,
+          '已开始播放',
+          fields: {'track': _trackLabel(item)},
+          trace: trace,
+        );
+        AppLogger.instance.endTrace(trace);
         unawaited(prefetchNext());
         final art = '${item['artwork'] ?? ''}';
         if (art.isNotEmpty) unawaited(proxy.prefetchCover(art));
@@ -269,6 +290,14 @@ class PlayerActions {
         _reportPlayFailure(item, '$e2');
       }
     }
+  }
+
+  /// 日志用的曲目标签：歌名 - 歌手。只保留能定位的信息，避免日志行过长。
+  String _trackLabel(Map<String, dynamic> item) {
+    final title = '${item['title'] ?? ''}'.trim();
+    final artist = '${item['artist'] ?? ''}'.trim();
+    if (title.isEmpty) return '未知曲目';
+    return artist.isEmpty ? title : '$title - $artist';
   }
 
   /// 该曲目是否走本地代理（有插件 id 或音源 key 才能兜底解析）。
@@ -1103,7 +1132,11 @@ class PlayerActions {
     final key = _mediaKey(item);
     MediaLinkCache.instance?.remove(key);
     _ref.read(playbackStageProvider.notifier).set(PlaybackStage.linkExpired);
-    debugPrint('[pomelo] 播放链接过期，已淘汰缓存: $cacheId');
+    AppLogger.instance.warn(
+      LogModule.proxy,
+      '播放链接已过期，淘汰缓存后重新取链',
+      fields: {'cacheId': cacheId, 'track': _trackLabel(item)},
+    );
   }
 
   /// 解析播放地址：**先来源插件自带取链 → 失败再按音源 key 找其它插件兜底**。
@@ -1131,7 +1164,15 @@ class PlayerActions {
         ? null
         : MediaLinkCache.instance?.get(cacheKey);
     if (cached != null) {
-      debugPrint('[pomelo] 命中播放链接缓存: ${item['title']}');
+      AppLogger.instance.info(
+        LogModule.resolve,
+        '命中播放链接缓存',
+        fields: {
+          'track': _trackLabel(item),
+          'plugin': owner?.platform ?? '未知',
+          'quality': quality.musicFreeValue,
+        },
+      );
       return ResolvedSource(cached.url, cached.headers);
     }
 
@@ -1153,8 +1194,15 @@ class PlayerActions {
                 .read(circuitBreakerProvider)
                 .recordSuccess(BreakerKey(owner.id, sourceKeyForBreaker));
           }
-          debugPrint(
-            '[pomelo] 插件解析成功 quality=${quality.musicFreeValue} url=${source.url}',
+          AppLogger.instance.info(
+            LogModule.resolve,
+            '来源插件取链成功',
+            fields: {
+              'track': _trackLabel(item),
+              'plugin': owner.platform,
+              'quality': quality.musicFreeValue,
+              'host': hostOf(source.url),
+            },
           );
           _remember(cacheKey, source, cacheable: cacheable);
           return source;
@@ -1165,7 +1213,16 @@ class PlayerActions {
                 .read(circuitBreakerProvider)
                 .recordFailure(BreakerKey(owner.id, sourceKeyForBreaker));
           }
-          debugPrint('[pomelo] 插件解析失败，尝试兜底: $e');
+          AppLogger.instance.warn(
+            LogModule.resolve,
+            '来源插件取链失败，转入兜底',
+            fields: {
+              'track': _trackLabel(item),
+              'plugin': owner.platform,
+              'kind': describeError(e),
+            },
+            exception: e,
+          );
           // 与 MusicFree 一致：插件取链失败时，条目自带的直链仍然可用。
           final direct = _directSource(item, quality);
           if (direct != null) {
@@ -1225,15 +1282,33 @@ class PlayerActions {
           } catch (e) {
             breaker.recordFailure(BreakerKey(candidate.id, key));
             primaryError ??= e;
-            debugPrint('[pomelo] 兜底失败(${candidate.platform}): $e');
+            AppLogger.instance.warn(
+              LogModule.resolve,
+              '兜底插件取链失败',
+              fields: {
+                'track': _trackLabel(item),
+                'plugin': candidate.platform,
+                'try': '${i + 1}/${candidates.length}',
+                'kind': describeError(e),
+              },
+              exception: e,
+            );
           }
         }
       }
     }
 
-    if (primaryError != null) {
-      debugPrint('[pomelo] 全部取链方式失败: $primaryError');
-    }
+    AppLogger.instance.error(
+      LogModule.resolve,
+      '全部取链方式失败',
+      fields: {
+        'track': _trackLabel(item),
+        'plugin': owner?.platform ?? '未知',
+        'sourceKey': sourceKeyForBreaker ?? '无',
+        'kind': describeError(primaryError),
+      },
+      exception: primaryError,
+    );
     final ownerDisabled = owner != null && owner.disableResolve;
     throw StateError(ownerDisabled ? '来源插件已禁用取链，且没有可用的兜底插件' : '无法获取有效的播放链接');
   }

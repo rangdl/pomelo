@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -79,13 +80,22 @@ Future<void> main() async {
         final pluginRepo = await PluginRepository.open();
         await preparePluginRepository(pluginRepo);
       } catch (e, s) {
-        AppLogger.instance.error('main', '插件初始化异常', e, s);
+        AppLogger.instance.error(
+          LogModule.plugin,
+          '插件初始化异常',
+          fields: {'kind': describeError(e)},
+          exception: e,
+          stack: s,
+        );
       }
 
       // 本地媒体服务：播放器与封面统一走 127.0.0.1，由服务端取流/取图并落盘缓存。
       MediaLinkCache.instance = await MediaLinkCache.open();
       MediaProxyServer.instance = await MediaProxyServer.start();
       MediaProxyServer.instance?.maxCacheBytes = initialCacheLimit.bytes;
+      // 环境快照：用户报问题时导出的日志会带上这些，省去一轮来回追问。
+      // 放在媒体服务启动之后，才能记录到实际监听的端口。
+      unawaited(_recordLogEnvironment());
       // 启动时先按上限清理一次，避免上次遗留的缓存无限增长。
       unawaited(
         MediaProxyServer.instance?.enforceLimit() ?? Future<void>.value(),
@@ -152,9 +162,39 @@ Future<void> main() async {
     },
     (error, stack) {
       // 兜底记录（zone 内未捕获的异步异常）。
-      AppLogger.instance.error('uncaught', '$error', error, stack);
+      AppLogger.instance.error(
+        LogModule.app,
+        '未捕获异常',
+        fields: {'kind': describeError(error)},
+        exception: error,
+        stack: stack,
+      );
     },
   );
+}
+
+/// 采集日志用的环境快照（版本、系统、插件列表、媒体服务地址）。
+///
+/// 用户报「播放不了 / 封面不显示」时，这几项往往比日志正文更能说明问题：
+/// 先确认版本对不对、插件是不是那一个、代理有没有起来。
+Future<void> _recordLogEnvironment() async {
+  try {
+    final info = await PackageInfo.fromPlatform();
+    final repo = await PluginRepository.open();
+    AppLogger.instance.setEnvironment({
+      '版本': '${info.version} (${info.buildNumber})',
+      '系统': '${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
+      '媒体服务': MediaProxyServer.instance?.baseUrl ?? '未启动',
+      '插件数': '${repo.plugins.length}',
+      '启用插件': repo.enabledPlugins
+          .map((p) => '${p.platform}(${p.version})')
+          .join(', '),
+    });
+    debugPrint('[pomelo] 日志环境已采集，导出的日志会附带这些信息');
+  } catch (e) {
+    // 环境采集失败不影响启动。
+    debugPrint('[pomelo] 采集日志环境失败: $e');
+  }
 }
 
 bool get _supportsWindowManager =>
