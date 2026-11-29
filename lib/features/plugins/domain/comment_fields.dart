@@ -38,6 +38,26 @@ List<Map<String, dynamic>> commentReplies(Map<String, dynamic> comment) {
   return replies.whereType<Map>().map((e) => e.cast<String, dynamic>()).toList();
 }
 
+/// 子评论条数。
+///
+/// 优先取插件显式给的计数（`replyCount` 等），没有就用 `replies` 的长度。
+/// 两者都没有时返回 0，UI 据此决定是否显示「N 条评论」入口。
+int commentReplyCount(Map<String, dynamic> comment) {
+  for (final key in const ['replyCount', 'replyNum', 'subCommentCount']) {
+    final raw = comment[key];
+    final value = raw is num ? raw : num.tryParse('${raw ?? ''}');
+    if (value != null && value > 0) return value.round();
+  }
+  return commentReplies(comment).length;
+}
+
+/// 点赞数（数值形态，用于排序或判断是否显示）。
+int commentLikeCount(Map<String, dynamic> comment) {
+  final raw = comment['like'] ?? comment['likeCount'] ?? comment['likedCount'];
+  final value = raw is num ? raw : num.tryParse('${raw ?? ''}');
+  return value == null || value < 0 ? 0 : value.round();
+}
+
 /// 把评论时间戳格式化成可读文案。
 ///
 /// 官方 `createAt` 是毫秒；部分插件给秒级。用 `1e11` 作分界：

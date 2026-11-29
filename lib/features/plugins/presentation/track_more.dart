@@ -250,7 +250,12 @@ class _TrackInfoSheetState extends ConsumerState<_TrackInfoSheet> {
   }
 }
 
-/// 评论弹层（首屏 20 条，可继续加载）。
+/// 评论弹层。
+///
+/// 排版参考主流音乐 App：头像 + 昵称一行，正文一行，最下面是
+/// 「时间 · 地区」与点赞/回复按钮同一行，楼中楼用缩进块展示。
+/// 插件给了什么就显示什么——咪咕没有时间/地区，那一行就只显示赞与回复，
+/// 不会留空占位。
 Future<void> showTrackCommentsSheet(
   BuildContext context,
   WidgetRef ref,
@@ -260,7 +265,7 @@ Future<void> showTrackCommentsSheet(
     context: context,
     title: '评论',
     isScrollControlled: true,
-    body: (ctx) => SizedBox(height: 480, child: _CommentsSheet(item: item)),
+    body: (ctx) => SizedBox(height: 520, child: _CommentsSheet(item: item)),
   );
 }
 
@@ -280,6 +285,9 @@ class _CommentsSheetState extends ConsumerState<_CommentsSheet> {
   bool _end = false;
   String? _error;
 
+  /// 已展开楼中楼的评论 id 集合（默认折叠，避免刷屏）。
+  final Set<String> _expanded = {};
+
   @override
   void initState() {
     super.initState();
@@ -298,16 +306,13 @@ class _CommentsSheetState extends ConsumerState<_CommentsSheet> {
       setState(() {
         _page = next;
         _loading = false;
-        final list = res.data;
         // 以插件给的 isEnd 为准；空页也算结束，避免无意义地继续翻页。
-        if (res.isEnd || list.isEmpty) {
-          _end = true;
-        }
-        _comments.addAll(list);
-        if (list.isEmpty && _comments.isEmpty) _error = '暂无评论';
+        if (res.isEnd || res.data.isEmpty) _end = true;
+        _comments.addAll(res.data);
+        if (res.data.isEmpty && _comments.isEmpty) _error = '暂无评论';
       });
     } catch (e) {
-      // 失败必须复位 loading，否则「加载更多」按钮会一直转圈。
+      // 失败必须复位 loading，否则「加载更多」会一直转圈。
       if (!mounted) return;
       setState(() {
         _loading = false;
@@ -318,18 +323,29 @@ class _CommentsSheetState extends ConsumerState<_CommentsSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+          padding: const EdgeInsets.only(bottom: AppSpacing.xs),
           child: Row(
             children: [
               Text(
-                '${_comments.length} 条',
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                _comments.isEmpty ? '评论' : '全部评论',
+                style: const TextStyle(
+                  fontSize: AppText.rowTitle,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
+              const SizedBox(width: AppSpacing.sm),
+              if (_comments.isNotEmpty)
+                Text(
+                  '${_comments.length}',
+                  style: TextStyle(
+                    fontSize: AppText.compact,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
             ],
           ),
         ),
@@ -337,28 +353,29 @@ class _CommentsSheetState extends ConsumerState<_CommentsSheet> {
           child: _comments.isEmpty
               ? Center(
                   child: _loading
-                      ? const CircularProgressIndicator()
-                      : Text(_error ?? '暂无评论'),
-                )
-              : ListView.separated(
-                  itemCount: _comments.length + 1,
-                  separatorBuilder: (_, _) => const Divider(height: 1),
-                  itemBuilder: (context, index) {
-                    if (index == _comments.length) {
-                      if (_end) {
-                        return const Padding(
-                          padding: EdgeInsets.all(16),
-                          child: Center(child: Text('没有更多了')),
-                        );
-                      }
-                      return Center(
-                        child: TextButton(
-                          onPressed: _loading ? null : _loadMore,
-                          child: Text(_loading ? '加载中…' : '加载更多'),
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Text(
+                          _error ?? '暂无评论',
+                          style: TextStyle(color: scheme.onSurfaceVariant),
                         ),
-                      );
-                    }
-                    return _buildComment(_comments[index]);
+                )
+              : ListView.builder(
+                  itemCount: _comments.length + 1,
+                  itemBuilder: (context, index) {
+                    if (index == _comments.length) return _buildFooter();
+                    final comment = _comments[index];
+                    final id = '${comment['id'] ?? index}';
+                    return _CommentTile(
+                      comment: comment,
+                      expanded: _expanded.contains(id),
+                      onToggleReplies: () => setState(() {
+                        if (!_expanded.remove(id)) _expanded.add(id);
+                      }),
+                    );
                   },
                 ),
         ),
@@ -366,85 +383,312 @@ class _CommentsSheetState extends ConsumerState<_CommentsSheet> {
     );
   }
 
-  /// 评论行。
-  ///
-  /// 字段解析与时间格式化见 `comment_fields.dart`（按官方 `ICommentItem`）。
-  Widget _buildComment(Map<String, dynamic> comment, {int depth = 0}) {
-    final user = commentAuthor(comment);
-    final content = commentBody(comment);
+  Widget _buildFooter() {
+    if (_end) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: AppSpacing.lg),
+        child: Center(
+          child: Text(
+            _comments.isEmpty ? '' : '没有更多评论了',
+            style: TextStyle(
+              fontSize: AppText.compact,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+      child: Center(
+        child: _loading
+            ? const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : TextButton(
+                onPressed: _loadMore,
+                child: const Text('查看更多评论'),
+              ),
+      ),
+    );
+  }
+}
+
+/// 单条评论：头像 + 昵称 / 正文 / (时间·地区 · 赞 · 回复) / 楼中楼。
+///
+/// 昵称与正文采用「块状」而非 ListTile——ListTile 的 leading 高度会
+/// 把长评论挤成怪异的行高，块状布局随内容自然伸缩。
+class _CommentTile extends StatelessWidget {
+  const _CommentTile({
+    required this.comment,
+    required this.expanded,
+    required this.onToggleReplies,
+  });
+
+  final Map<String, dynamic> comment;
+  final bool expanded;
+  final VoidCallback onToggleReplies;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final author = commentAuthor(comment);
+    final body = commentBody(comment);
     final avatar = commentAvatar(comment);
     final location = commentLocation(comment);
-    final likes = commentLikes(comment);
     final time = commentTimeText(
       comment['createAt'] ?? comment['createdAt'] ?? comment['time'],
     );
+    final likes = commentLikeCount(comment);
     final replies = commentReplies(comment);
+    final replyCount = commentReplyCount(comment);
 
-    final meta = [
-      if (time.isNotEmpty) time,
-      if (location.isNotEmpty) location,
-      if (likes.isNotEmpty && likes != '0') '赞 $likes',
-    ].join(' · ');
+    // 只拼接实际存在的部分，避免出现「 ·  · 」这种空占位。
+    final meta = [time, location].where((e) => e.isNotEmpty).join(' · ');
 
-    final scheme = Theme.of(context).colorScheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        ListTile(
-          dense: true,
-          contentPadding: EdgeInsets.only(
-            left: AppSpacing.page + depth * 24.0,
-            right: AppSpacing.page,
-          ),
-          leading: avatar.isEmpty
-              ? CircleAvatar(
-                  radius: 16,
-                  backgroundColor: scheme.surfaceContainerHighest,
-                  child: Icon(
-                    Icons.person_rounded,
-                    size: 18,
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.page,
+        vertical: AppSpacing.md,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _Avatar(url: avatar),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  author,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: AppText.rowSubtitle,
                     color: scheme.onSurfaceVariant,
-                  ),
-                )
-              : ClipOval(
-                  child: SizedBox(
-                    width: 32,
-                    height: 32,
-                    child: CoverImage(url: avatar, decodeWidth: 32),
+                    fontWeight: FontWeight.w500,
                   ),
                 ),
-          title: Text(
-            user,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: AppText.rowTitle,
-              fontWeight: FontWeight.w600,
+                const SizedBox(height: 4),
+                Text(
+                  body,
+                  style: const TextStyle(
+                    fontSize: AppText.rowTitle,
+                    height: 1.45,
+                  ),
+                ),
+                if (meta.isNotEmpty || likes > 0) ...[
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      if (meta.isNotEmpty)
+                        Expanded(
+                          child: Text(
+                            meta,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: AppText.compact,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        )
+                      else
+                        const Spacer(),
+                      _CountAction(
+                        icon: Icons.thumb_up_outlined,
+                        // 0 也显示，与主流 App 一致（便于确认「确实没人赞」）。
+                        label: _compactCount(likes),
+                      ),
+                      const SizedBox(width: AppSpacing.md),
+                      _CountAction(
+                        icon: Icons.chat_bubble_outline_rounded,
+                        label: replyCount > 0 ? _compactCount(replyCount) : '',
+                      ),
+                    ],
+                  ),
+                ],
+                // 楼中楼：有回复才显示入口，点击展开。
+                if (replies.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  _ReplySection(
+                    replies: replies,
+                    expanded: expanded,
+                    onToggle: onToggleReplies,
+                  ),
+                ],
+              ],
             ),
           ),
-          subtitle: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SizedBox(height: 2),
-              Text(content, style: const TextStyle(fontSize: AppText.rowSubtitle)),
-              if (meta.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    meta,
-                    style: TextStyle(
-                      fontSize: AppText.rowSubtitle,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-            ],
-          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 圆形头像（无头像时用占位图标）。
+class _Avatar extends StatelessWidget {
+  const _Avatar({required this.url});
+
+  final String url;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    if (url.isEmpty) {
+      return CircleAvatar(
+        radius: 17,
+        backgroundColor: scheme.surfaceContainerHighest,
+        child: Icon(
+          Icons.person_rounded,
+          size: 19,
+          color: scheme.onSurfaceVariant,
         ),
-        // 楼中楼只展开一层，避免深层回复把列表撑得无边无际。
-        if (depth == 0)
-          for (final reply in replies) _buildComment(reply, depth: depth + 1),
+      );
+    }
+    return ClipOval(
+      child: SizedBox(
+        width: 34,
+        height: 34,
+        child: CoverImage(url: url, decodeWidth: 34),
+      ),
+    );
+  }
+}
+
+/// 赞 / 回复这类「图标 + 数字」的小按钮（静态展示，不提供点赞能力）。
+class _CountAction extends StatelessWidget {
+  const _CountAction({required this.icon, required this.label});
+
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 15, color: scheme.onSurfaceVariant),
+        if (label.isNotEmpty) ...[
+          const SizedBox(width: 3),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: AppText.compact,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        ],
       ],
     );
   }
+}
+
+/// 楼中楼：折叠时显示「N 条回复 ⌄」，展开后缩进展示。
+class _ReplySection extends StatelessWidget {
+  const _ReplySection({
+    required this.replies,
+    required this.expanded,
+    required this.onToggle,
+  });
+
+  final List<Map<String, dynamic>> replies;
+  final bool expanded;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    if (!expanded) {
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onToggle,
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.sm,
+            vertical: 5,
+          ),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerHighest.withValues(alpha: 0.6),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '${replies.length} 条回复',
+                style: TextStyle(
+                  fontSize: AppText.compact,
+                  color: scheme.primary,
+                ),
+              ),
+              Icon(
+                Icons.keyboard_arrow_down_rounded,
+                size: 16,
+                color: scheme.primary,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final reply in replies)
+          Container(
+            margin: const EdgeInsets.only(top: 6),
+            padding: const EdgeInsets.all(AppSpacing.sm),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: RichText(
+              text: TextSpan(
+                style: const TextStyle(
+                  fontSize: AppText.rowSubtitle,
+                  height: 1.4,
+                  color: null,
+                ),
+                children: [
+                  TextSpan(
+                    text: '${commentAuthor(reply)}：',
+                    style: TextStyle(
+                      color: scheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  TextSpan(
+                    text: commentBody(reply),
+                    style: TextStyle(color: scheme.onSurface),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: GestureDetector(
+            onTap: onToggle,
+            behavior: HitTestBehavior.opaque,
+            child: Text(
+              '收起',
+              style: TextStyle(fontSize: AppText.compact, color: scheme.primary),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 大数字压缩：12345 → 1.2万。0 显示为「0」。
+String _compactCount(int value) {
+  if (value < 10000) return '$value';
+  final wan = value / 10000;
+  return wan >= 100 ? '${wan.round()}万' : '${wan.toStringAsFixed(1)}万';
 }
