@@ -7,7 +7,6 @@ import '../../../shared/settings/open_player_on_play.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../../playback/application/player_actions.dart';
-import '../../playback/presentation/playback_providers.dart';
 import '../../playback/presentation/player_sheet.dart';
 import '../../plugins/domain/plugin_record.dart';
 import '../../plugins/domain/track_origin.dart';
@@ -154,16 +153,19 @@ class _CoverStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 条目 ≤ 2 个时只占一行，避免单行分类下方留出整行空白。
+    final rows = items.length <= 2 ? 1 : 2;
+    final columns = (items.length / rows).ceil();
     return SizedBox(
-      height: _cellHeight * 2 + AppSpacing.gridGap,
+      height: _cellHeight * rows + AppSpacing.gridGap * (rows - 1),
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: EdgeInsets.zero,
-        itemCount: (items.length / 2).ceil(),
+        itemCount: columns,
         separatorBuilder: (_, _) => const SizedBox(width: AppSpacing.gridGap),
         itemBuilder: (context, column) {
-          // 每列两行，上下排布。
-          final top = column * 2;
+          // 每列按 rows 排布（1 行或 2 行）。
+          final top = column * rows;
           final bottom = top + 1;
           return Column(
             mainAxisSize: MainAxisSize.min,
@@ -174,14 +176,16 @@ class _CoverStrip extends StatelessWidget {
                 height: _cellHeight,
                 onOpen: onOpen,
               ),
-              const SizedBox(height: AppSpacing.gridGap),
-              if (bottom < items.length)
-                _Cell(
-                  item: items[bottom],
-                  size: _coverSize,
-                  height: _cellHeight,
-                  onOpen: onOpen,
-                ),
+              if (rows > 1) ...[
+                const SizedBox(height: AppSpacing.gridGap),
+                if (bottom < items.length)
+                  _Cell(
+                    item: items[bottom],
+                    size: _coverSize,
+                    height: _cellHeight,
+                    onOpen: onOpen,
+                  ),
+              ],
             ],
           );
         },
@@ -332,21 +336,18 @@ class _SingleItemTracksState extends ConsumerState<_SingleItemTracks> {
         ),
       );
     }
+    // 最多显示三行歌曲：用全应用统一的歌行（TrackTile），超出块内滚动。
+    const visibleRows = 3;
+    const rowHeight = 56.0;
     return SizedBox(
-      height: TrackCard.height * 3 + AppSpacing.sm * 2,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
+      height: rowHeight * visibleRows,
+      child: ListView.builder(
         padding: EdgeInsets.zero,
         itemCount: tracks.length,
-        separatorBuilder: (_, _) => const SizedBox(width: AppSpacing.sm),
-        itemBuilder: (context, i) {
-          final track = tracks[i];
-          return SizedBox(
-            width: TrackCard.width,
-            height: TrackCard.height,
-            child: TrackCard(item: track, onTap: () => _play(tracks, i)),
-          );
-        },
+        itemBuilder: (context, i) => SizedBox(
+          height: rowHeight,
+          child: TrackTile(item: tracks[i], onTap: () => _play(tracks, i)),
+        ),
       ),
     );
   }
@@ -363,95 +364,21 @@ class _SingleItemTracksState extends ConsumerState<_SingleItemTracks> {
   }
 }
 
-/// 首页歌曲卡：小封面 + 歌名 + 歌手，高度固定便于三行排布。
-class TrackCard extends ConsumerWidget {
-  const TrackCard({super.key, required this.item, required this.onTap});
-
-  final Map<String, dynamic> item;
-  final VoidCallback onTap;
-
-  static const double width = 96;
-
-  /// 封面 + 间距 + 两行文字（与 _Cell 的文字高度一致）。
-  static const double height = 96 + 46;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final scheme = Theme.of(context).colorScheme;
-    final playing = ref.watch(nowPlayingProvider);
-    final isCurrent =
-        playing != null &&
-        '${playing['id'] ?? playing['title'] ?? ''}' ==
-            '${item['id'] ?? item['title'] ?? ''}' &&
-        '${playing['_pluginId'] ?? ''}' == '${item['_pluginId'] ?? ''}';
-    return InkWell(
-      onTap: onTap,
-      borderRadius: AppRadius.cardBorder,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Stack(
-            children: [
-              ClipRRect(
-                borderRadius: AppRadius.cardBorder,
-                child: SizedBox(
-                  width: width,
-                  height: width,
-                  child: CoverImage(
-                    url: trackArtwork(item),
-                    decodeWidth: width,
-                    iconSize: 24,
-                  ),
-                ),
-              ),
-              if (isCurrent)
-                const Positioned(
-                  right: 6,
-                  bottom: 6,
-                  child: Icon(
-                    Icons.graphic_eq_rounded,
-                    color: Colors.white,
-                    size: 18,
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: AppSpacing.xs + 2),
-          Text(
-            '${item['title'] ?? '未知'}',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: AppText.cardTitle,
-              fontWeight: FontWeight.w600,
-              color: isCurrent ? scheme.primary : null,
-            ),
-          ),
-          Text(
-            '${item['artist'] ?? ''}',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: AppText.compact,
-              color: scheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 // ---------------------------------------------------------------------------
 // 榜单区块数据
 // ---------------------------------------------------------------------------
 
-/// 首页榜单区块：把插件返回的所有分组摊平成一组，标题沿用「榜单」。
+/// 首页榜单区块：**按插件返回的分类分组展示**。
 ///
-/// 只有一个分组且只有一个榜单时，直接展示该榜单的歌曲。
+/// 插件 `getTopLists` 的返回是「分类 → 榜单列表」（如酷我 5 组 36 榜）。
+/// 每个分类单独占一个区块：分类名作标题、右侧「更多」进入完整榜单页，
+/// 分类内最多两行封面横向滚动；分类里只有一个榜单时直接列出它的歌曲。
 class HomeTopListSection extends ConsumerWidget {
   const HomeTopListSection({super.key});
+
+  /// 首页最多展示的分类数：插件可能返回 5+ 组，全铺开会把首页拉得很长，
+  /// 其余分类留给「更多」里的完整榜单页。
+  static const int _maxGroups = 3;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -462,14 +389,25 @@ class HomeTopListSection extends ConsumerWidget {
       loading: () => const SizedBox.shrink(),
       error: (_, _) => const SizedBox.shrink(),
       data: (list) {
-        final items = [for (final group in list) ...group.items];
-        if (items.isEmpty) return const SizedBox.shrink();
-        return HomeCoverSection(
-          title: '榜单',
-          items: items,
-          onMore: () => context.push('/toplists'),
-          onOpen: (item) => openTopList(context, plugin, item),
-          trackLoader: (item) => _loadTopListTracks(ref, plugin, item),
+        final visible = list
+            .where((g) => g.items.isNotEmpty)
+            .take(_maxGroups)
+            .toList();
+        if (visible.isEmpty) return const SizedBox.shrink();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final group in visible) ...[
+              HomeCoverSection(
+                title: group.title,
+                items: group.items,
+                onMore: () => context.push('/toplists'),
+                onOpen: (item) => openTopList(context, plugin, item),
+                trackLoader: (item) => _loadTopListTracks(ref, plugin, item),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+            ],
+          ],
         );
       },
     );
