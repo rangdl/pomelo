@@ -29,6 +29,19 @@ class PluginManagerScreen extends ConsumerStatefulWidget {
 class _PluginManagerScreenState extends ConsumerState<PluginManagerScreen> {
   bool _busy = false;
 
+  /// 网络导入弹层里的输入框控制器。
+  ///
+  /// 由页面 State 持有并统一释放：弹层关闭动画期间 TextField 仍会重建，
+  /// 在 showAppModal 返回后立刻 dispose 会抛
+  /// "A TextEditingController was used after being disposed"。
+  final TextEditingController _urlController = TextEditingController();
+
+  @override
+  void dispose() {
+    _urlController.dispose();
+    super.dispose();
+  }
+
   /// 出身筛选；null 表示全部。
   PluginOrigin? _originFilter;
 
@@ -200,8 +213,19 @@ class _PluginManagerScreenState extends ConsumerState<PluginManagerScreen> {
   }
 
   /// 从本地文件安装插件脚本（.js / .txt）。
+  ///
+  /// iOS 的文件选择器只认 UTI：只给 extensions 时会抛
+  /// "should either allow all files, or have a non-empty uniformTypeIdentifiers"。
+  /// 所以三个平台分别给对应字段——同时给也不会冲突，各平台只取自己要的。
   Future<void> _installFile() async {
-    const typeGroup = XTypeGroup(label: '插件脚本', extensions: ['js', 'txt']);
+    const typeGroup = XTypeGroup(
+      label: '插件脚本',
+      extensions: ['js', 'txt'],
+      // public.plain-text 覆盖 .txt 与无扩展名的纯文本脚本；
+      // public.source-code 覆盖 .js 等源码文件。
+      uniformTypeIdentifiers: ['public.plain-text', 'public.source-code'],
+      mimeTypes: ['text/plain', 'application/javascript'],
+    );
     XFile? file;
     try {
       file = await openFile(acceptedTypeGroups: const [typeGroup]);
@@ -227,7 +251,8 @@ class _PluginManagerScreenState extends ConsumerState<PluginManagerScreen> {
 
   /// 从网络地址导入插件脚本。
   Future<void> _installFromUrl() async {
-    final controller = TextEditingController();
+    final controller = _urlController;
+    controller.clear();
     final url = await showAppModal<String>(
       context: context,
       title: '从网络导入',
@@ -250,7 +275,7 @@ class _PluginManagerScreenState extends ConsumerState<PluginManagerScreen> {
         ),
       ],
     );
-    controller.dispose();
+    // controller 由页面 State 持有，这里不释放（见 _urlController）。
     if (url == null || url.trim().isEmpty) return;
 
     await _run(() async {

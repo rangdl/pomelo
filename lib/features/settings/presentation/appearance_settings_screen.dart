@@ -252,9 +252,12 @@ class AppearanceSettingsScreen extends ConsumerWidget {
 
   /// 选择本地字体文件并立即应用。
   Future<void> _importFont(BuildContext context, WidgetRef ref) async {
+    // iOS 的文件选择器只认 UTI，只给 extensions 会直接抛参数错误。
     const typeGroup = XTypeGroup(
       label: '字体文件',
       extensions: ['ttf', 'otf', 'ttc'],
+      uniformTypeIdentifiers: ['public.font'],
+      mimeTypes: ['font/ttf', 'font/otf', 'font/collection'],
     );
     XFile? file;
     try {

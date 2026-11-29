@@ -8,13 +8,14 @@ import '../ui/tokens.dart';
 ///
 /// - [body] 内容（接收弹层自己的 context，便于内部 `Navigator.pop(ctx, value)`）；
 /// - [actions] 用 builder 形式给出，移动端与桌面端都能正确关闭；
-/// - [isScrollControlled] 内容可能超出半屏时置 true（如长列表）。
+/// - [isScrollControlled] 已废弃：移动端弹层现在恒为 true（键盘避让需要
+///   整屏可用高度），传了也不再生效，保留参数只为不改动既有调用点。
 Future<T?> showAppModal<T>({
   required BuildContext context,
   required String title,
   WidgetBuilder? body,
   List<Widget> Function(BuildContext context)? actions,
-  bool isScrollControlled = false,
+  bool? isScrollControlled,
 }) {
   final compact = context.windowClass == WindowClass.compact;
 
@@ -34,46 +35,57 @@ Future<T?> showAppModal<T>({
     context: context,
     // 弹层要盖住外壳的迷你播放胶囊与底部导航，必须走根 Navigator。
     useRootNavigator: true,
-    isScrollControlled: isScrollControlled,
+    // 必须恒为 true：默认 false 时 sheet 最大高度只有屏幕的 9/16，
+    // 键盘再占去下半屏就一定会溢出（这就是输入框被压扁的根因）。
+    isScrollControlled: true,
     showDragHandle: true,
-    builder: (ctx) => SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          AppSpacing.xl,
-          0,
-          AppSpacing.xl,
-          AppSpacing.lg,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(bottom: AppSpacing.md),
-              child: Text(
-                title,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: AppText.heading,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            if (body != null) Flexible(child: body(ctx)),
-            if (actions != null)
+    useSafeArea: true,
+    builder: (ctx) => Padding(
+      // Flutter 的标准键盘避让：把 viewInsets.bottom（键盘高度）转成
+      // 底部 padding，弹层整体被顶到键盘上方。配合上面的
+      // isScrollControlled=true，sheet 有整屏可用高度，内容不会溢出。
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.xl,
+            0,
+            AppSpacing.xl,
+            AppSpacing.lg,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
               Padding(
-                padding: const EdgeInsets.only(top: AppSpacing.md),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    for (final (i, action) in actions(ctx).indexed) ...[
-                      if (i > 0) const SizedBox(width: AppSpacing.sm),
-                      action,
-                    ],
-                  ],
+                padding: const EdgeInsets.only(bottom: AppSpacing.md),
+                child: Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: AppText.heading,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
-          ],
+              // 弹层变高（固定高度的队列/评论列表）时允许收缩并滚动。
+              if (body != null) Flexible(child: body(ctx)),
+              if (actions != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: AppSpacing.md),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      for (final (i, action) in actions(ctx).indexed) ...[
+                        if (i > 0) const SizedBox(width: AppSpacing.sm),
+                        action,
+                      ],
+                    ],
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     ),

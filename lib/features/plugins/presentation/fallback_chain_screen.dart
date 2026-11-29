@@ -25,9 +25,23 @@ class _FallbackChainScreenState extends ConsumerState<FallbackChainScreen> {
   /// 当前 Tab 的 key；链增删时用它决定重建后停在哪一页。
   String _key = kDefaultChainKey;
 
+  /// 「添加兜底链」弹层里的输入框控制器。
+  ///
+  /// 由页面 State 持有并统一释放：弹层关闭动画期间 TextField 仍会重建，
+  /// 在 showAppModal 返回后立刻 dispose 会抛
+  /// "A TextEditingController was used after being disposed"。
+  final TextEditingController _chainController = TextEditingController();
+
+  @override
+  void dispose() {
+    _chainController.dispose();
+    super.dispose();
+  }
+
   /// 新建一条链：可从已安装插件声明的音源里选，或自定义名称。
   Future<void> _addChain(List<String> existing, List<String> availableKeys) async {
-    final controller = TextEditingController();
+    final controller = _chainController;
+    controller.clear();
     final picked = await showAppModal<String>(
       context: context,
       title: '添加兜底链',
@@ -91,7 +105,7 @@ class _FallbackChainScreenState extends ConsumerState<FallbackChainScreen> {
         ),
       ],
     );
-    controller.dispose();
+    // controller 由页面 State 持有，这里不释放（见 _chainController）。
     if (picked == null || picked.trim().isEmpty) return;
     final key = picked.trim();
     if (existing.contains(key)) {

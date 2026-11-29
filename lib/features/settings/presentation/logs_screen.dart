@@ -41,7 +41,13 @@ class _LogsScreenState extends ConsumerState<LogsScreen> {
     final location = await getSaveLocation(
       suggestedName: 'pomelo-log-${DateTime.now().millisecondsSinceEpoch}.txt',
       acceptedTypeGroups: const [
-        XTypeGroup(label: '文本文件', extensions: ['txt', 'log']),
+        // iOS 需要 UTI，只给 extensions 会抛参数错误。
+        XTypeGroup(
+          label: '文本文件',
+          extensions: ['txt', 'log'],
+          uniformTypeIdentifiers: ['public.plain-text'],
+          mimeTypes: ['text/plain'],
+        ),
       ],
     );
     if (location == null || !mounted) return;
