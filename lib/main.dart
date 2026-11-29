@@ -30,6 +30,7 @@ import 'shared/settings/playback_resilience.dart';
 import 'shared/settings/settings_store.dart';
 import 'shared/settings/theme_color.dart';
 import 'shared/settings/theme_mode.dart';
+import 'shared/settings/tls_policy.dart';
 
 const _defaultWindowSize = Size(1280, 720);
 // 最小窗口不再高于 expanded 断点（840），保证小窗口下也能走到紧凑布局。
@@ -64,6 +65,7 @@ Future<void> main() async {
       final initialThemeColor = await loadThemeColor(settingsStore);
       final initialAudioQuality = await loadAudioQuality(settingsStore);
       final initialCacheLimit = cacheLimitFromStore(settingsStore);
+      final initialTlsPolicy = tlsPolicyFromStore(settingsStore);
       final initialNavAnimation = navAnimationFromStore(settingsStore);
       final initialNavMetrics = NavBarMetrics.fromStore(settingsStore);
       final initialBreaker = CircuitBreakerConfig.fromStore(settingsStore);
@@ -93,6 +95,9 @@ Future<void> main() async {
       MediaLinkCache.instance = await MediaLinkCache.open();
       MediaProxyServer.instance = await MediaProxyServer.start();
       MediaProxyServer.instance?.maxCacheBytes = initialCacheLimit.bytes;
+      // 用户选择放宽证书校验时，启动即按该策略新建连接。
+      MediaProxyServer.instance?.allowInvalidCertificate =
+          initialTlsPolicy.allowInvalidCertificate;
       // 环境快照：用户报问题时导出的日志会带上这些，省去一轮来回追问。
       // 放在媒体服务启动之后，才能记录到实际监听的端口。
       unawaited(_recordLogEnvironment());
@@ -132,6 +137,7 @@ Future<void> main() async {
               initialAudioQuality,
             ),
             cacheLimitInitializerProvider.overrideWithValue(initialCacheLimit),
+            tlsPolicyInitializerProvider.overrideWithValue(initialTlsPolicy),
             navAnimationInitializerProvider.overrideWithValue(
               initialNavAnimation,
             ),

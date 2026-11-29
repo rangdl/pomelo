@@ -9,8 +9,10 @@ import '../../../shared/settings/lock_screen_lyric.dart';
 import '../../../shared/settings/open_player_on_play.dart';
 import '../../../shared/settings/playback_resilience.dart';
 import '../../../shared/settings/theme_mode.dart';
+import '../../../shared/settings/tls_policy.dart';
 import '../../../shared/settings/settings_store.dart';
 import '../../../shared/ui/tokens.dart';
+import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../../playback/presentation/playback_providers.dart';
 
@@ -44,6 +46,7 @@ class _PlaybackSettingsScreenState
     final openPlayerOnPlay = ref.watch(openPlayerOnPlayProvider);
     final lockLyricMode = ref.watch(lockScreenLyricModeProvider);
     final failureLimit = ref.watch(consecutiveFailureLimitProvider);
+    final tlsPolicy = ref.watch(tlsPolicyProvider);
 
     return Scaffold(
       appBar: AppBar(title: const Text('播放设置')),
@@ -115,10 +118,79 @@ class _PlaybackSettingsScreenState
                   ),
               ],
             ),
+            const SizedBox(height: AppSpacing.xl),
+            const SectionHeader('网络'),
+            GroupCard(
+              children: [
+                SettingsItem(
+                  icon: Icons.verified_user_outlined,
+                  title: '证书校验',
+                  subtitle: tlsPolicy.label,
+                  onTap: () => _pickTlsPolicy(tlsPolicy),
+                ),
+              ],
+            ),
           ],
         ),
       ),
     );
+  }
+
+  /// 选择证书校验策略。
+  ///
+  /// 部分音源 / 图床的 CDN 证书与域名不匹配，严格校验下封面会整片加载失败、
+  /// 个别音源播不了。是否放宽是安全取舍，交由用户决定，并在选择时写清代价。
+  Future<void> _pickTlsPolicy(TlsPolicy current) async {
+    final picked = await showAppModal<TlsPolicy>(
+      context: context,
+      title: '证书校验',
+      isScrollControlled: true,
+      body: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '部分音源的 CDN 证书与域名不匹配，严格校验下这些封面和音频会直接失败。'
+            '放宽后连接仍然加密，但无法防御中间人攻击，请只在你信任网络环境时开启。',
+            style: TextStyle(
+              fontSize: AppText.rowSubtitle,
+              color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.md),
+          RadioGroup<TlsPolicy>(
+            groupValue: current,
+            onChanged: (v) => Navigator.pop(ctx, v),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final policy in TlsPolicy.values)
+                  RadioListTile<TlsPolicy>(
+                    value: policy,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(policy.label),
+                    subtitle: Text(
+                      policy.description,
+                      style: TextStyle(fontSize: AppText.rowSubtitle),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+      actions: (ctx) => [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('取消'),
+        ),
+      ],
+    );
+    if (picked == null || !mounted) return;
+    await ref.read(tlsPolicyProvider.notifier).set(picked);
+    if (mounted) {
+      TopToast.show(picked == TlsPolicy.insecure ? '已放宽证书校验' : '已恢复严格校验');
+    }
   }
 
   /// 睡眠定时器副标题：显示剩余时间。

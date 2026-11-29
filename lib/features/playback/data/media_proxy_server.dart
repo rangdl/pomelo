@@ -281,6 +281,12 @@ class MediaProxyServer {
   /// 缓存上限（字节），0 表示不限制。
   int maxCacheBytes = 0;
 
+  /// 是否接受证书异常的连接（用户可在设置里开启）。
+  ///
+  /// 个别 CDN 证书与域名不匹配，严格校验下封面/音频全部失败。默认关闭；
+  /// 开启后仍加密传输，只是不校验证书链，代价是挡不住中间人。
+  bool allowInvalidCertificate = false;
+
   /// 上游判定「播放链接已过期」时的回调。
   ///
   /// 参数是曲目的 cacheId，由上层换算回 cacheKey 去淘汰链接缓存并重新取链。
@@ -293,11 +299,24 @@ class MediaProxyServer {
 
   /// 新建 HttpClient。
   ///
-  /// 不再无条件放行非法证书：那会让任何中间人都能冒充音源。个别 CDN 证书
-  /// 主机名不匹配时的音源问题，交由插件返回正确的直链/请求头解决。
-  HttpClient _newHttpClient({int timeoutSeconds = 15}) => HttpClient()
-    ..connectionTimeout = Duration(seconds: timeoutSeconds)
-    ..idleTimeout = const Duration(seconds: 15);
+  /// 默认严格校验证书。用户可在设置里选择放宽（`allowInvalidCertificate`）：
+  /// 部分音源 CDN 证书与域名不匹配，不放宽会表现为封面全空、个别音源播不了。
+  /// 这是安全取舍，所以做成开关而不是宿主写死，并在设置页写清代价。
+  HttpClient _newHttpClient({int timeoutSeconds = 15}) {
+    final client = HttpClient()
+      ..connectionTimeout = Duration(seconds: timeoutSeconds)
+      ..idleTimeout = const Duration(seconds: 15);
+    if (allowInvalidCertificate) {
+      client.badCertificateCallback = (cert, host, port) {
+        debugPrint(
+          '[pomelo] 已放行证书异常 host=$host port=$port '
+          'subject=${cert.subject}',
+        );
+        return true;
+      };
+    }
+    return client;
+  }
 
   /// 当前缓存占用（音频 / 封面）。
   Future<MediaCacheUsage> usage() async {
