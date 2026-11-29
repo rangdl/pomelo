@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../../shared/layout/window_class.dart';
 import '../../../shared/ui/tokens.dart';
@@ -84,8 +85,42 @@ class SettingsScreen extends StatelessWidget {
               ),
             ],
           ),
+          const _VersionFooter(),
         ],
       ),
+    );
+  }
+}
+
+/// 页面最底部的版本号。
+class _VersionFooter extends StatelessWidget {
+  const _VersionFooter();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return FutureBuilder<PackageInfo>(
+      future: PackageInfo.fromPlatform(),
+      builder: (context, snap) {
+        final info = snap.data;
+        if (info == null) return const SizedBox(height: AppSpacing.xl);
+        // 只显示「版本号（构建号）」，与安装包一致。
+        final version = info.buildNumber.isEmpty
+            ? info.version
+            : '${info.version} (${info.buildNumber})';
+        return Padding(
+          padding: const EdgeInsets.only(top: AppSpacing.lg),
+          child: Center(
+            child: Text(
+              '柚子音乐 $version',
+              style: TextStyle(
+                fontSize: AppText.compact,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
