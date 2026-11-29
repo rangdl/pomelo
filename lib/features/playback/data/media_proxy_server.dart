@@ -933,12 +933,30 @@ class MediaProxyServer {
       return;
     }
 
+    // 负缓存：刚失败的地址短时间内不再重试。
+    //
+    // 列表/播放页会对同一张封面反复发请求，证书不匹配这类失败在短时间内
+    // 不可能自愈；不拦住的话日志会被同一条错误刷屏，真正的问题反而被淹没。
+    final failedAt = _coverFailures[entry.cacheId];
+    if (failedAt != null &&
+        DateTime.now().difference(failedAt) < _coverFailureTtl) {
+      _respondNotFound(request);
+      return;
+    }
+
     final client = _newHttpClient();
     try {
       final upstreamRequest = await client.getUrl(Uri.parse(entry.url));
       _applyHeaders(upstreamRequest, entry.headers);
       final upstream = await upstreamRequest.close();
       if (upstream.statusCode != HttpStatus.ok) {
+        _coverFailures[entry.cacheId] = DateTime.now();
+        // 带上「哪个地址、哪个主机、什么状态」——没有这些信息，用户报
+        // 「封面加载失败」时根本无从复现，只能翻几百行同样的报错。
+        debugPrint(
+          '[pomelo] 封面下载失败 status=${upstream.statusCode} '
+          'host=${_hostOf(entry.url)} url=${_short(entry.url)}',
+        );
         _respondNotFound(request);
         return;
       }
@@ -952,6 +970,15 @@ class MediaProxyServer {
         await file.parent.create(recursive: true);
         await file.writeAsBytes(bytes, flush: true);
         unawaited(enforceLimit());
+      } else {
+        // 拿到了 200 却不是图片：多半是防盗链返回的 HTML 或空响应。
+        // 这类情况同样记入负缓存，并在日志里给出判断依据。
+        _coverFailures[entry.cacheId] = DateTime.now();
+        debugPrint(
+          '[pomelo] 封面内容不可用 host=${_hostOf(entry.url)} '
+          'bytes=${bytes.length} contentType=${contentType.isEmpty ? '未知' : contentType} '
+          'url=${_short(entry.url)}',
+        );
       }
 
       final response = request.response;
@@ -970,12 +997,49 @@ class MediaProxyServer {
       response.add(bytes);
       await response.close();
     } catch (e) {
-      debugPrint('[pomelo] 代理封面失败: $e');
+      _coverFailures[entry.cacheId] = DateTime.now();
+      // 分开描述错误类型：证书问题要去换 https 源或放行该 CDN，
+      // 超时/解析失败则是另一回事，混在一句 "$e" 里没法区分。
+      debugPrint(
+        '[pomelo] 封面下载异常 host=${_hostOf(entry.url)} '
+        'kind=${_describeError(e)} url=${_short(entry.url)}',
+      );
       _respondNotFound(request);
     } finally {
       client.close(force: true);
     }
   }
+
+  /// 封面下载失败的记录（cacheId → 失败时间）。
+  final Map<String, DateTime> _coverFailures = {};
+
+  /// 失败后多久允许重试。
+  static const Duration _coverFailureTtl = Duration(minutes: 10);
+
+  /// 取 URL 的主机名，失败时原样返回，日志里至少要能看出打到哪个域。
+  String _hostOf(String url) {
+    final uri = Uri.tryParse(url);
+    return uri?.host.isNotEmpty == true ? uri!.host : url;
+  }
+
+  /// URL 太长会把日志行撑得很宽，截断保留能定位的部分。
+  String _short(String url, {int max = 120}) =>
+      url.length <= max ? url : '${url.substring(0, max)}…';
+
+  /// 把异常归类成一句可读的原因，便于在日志里快速判断方向。
+  String _describeError(Object error) {
+    final text = error.toString();
+    if (text.contains('CERTIFICATE_VERIFY_FAILED') ||
+        text.contains('HandshakeException')) {
+      return 'TLS证书校验失败';
+    }
+    if (error is TimeoutException) return '读取超时';
+    if (error is SocketException) return '连接失败';
+    if (text.contains('HttpException')) return 'HTTP协议错误';
+    if (error is FormatException) return '地址格式错误';
+    return error.runtimeType.toString();
+  }
+
 
   /// 从磁盘文件响应，支持 Range 断点。
   Future<void> _serveFile(

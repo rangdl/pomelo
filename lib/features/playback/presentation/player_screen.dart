@@ -200,42 +200,51 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
               ),
             ),
             _FavoriteButton(item: item),
-            IconButton(
-              tooltip: '刷新播放链接',
-              // 取链进行中禁用，避免重复触发。
-              onPressed: stage.isBusy
-                  ? null
-                  : () => ref.read(playerActionsProvider).refreshCurrent(),
-              // 图标与加载圈同尺寸：切换时按钮宽度不变，右侧两个图标不会跳动。
-              icon: SizedBox(
-                width: 26,
-                height: 26,
-                child: Center(
-                  child: stage.isBusy
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white70,
-                          ),
-                        )
-                      : const Icon(
-                          Icons.refresh_rounded,
-                          color: Colors.white,
-                          size: 26,
-                        ),
-                ),
-              ),
-            ),
-            IconButton(
-              tooltip: '播放队列',
-              onPressed: () => _showQueue(queue, queueIndex),
+            // 更多操作：刷新播放链接等低频操作收进这里，
+            // 歌名行只保留收藏与队列两个高频入口。
+            PopupMenuButton<String>(
+              tooltip: '更多',
               icon: const Icon(
-                Icons.queue_music_rounded,
+                Icons.more_vert_rounded,
                 color: Colors.white,
                 size: 26,
               ),
+              onSelected: (value) {
+                switch (value) {
+                  case 'refresh':
+                    ref.read(playerActionsProvider).refreshCurrent();
+                  case 'queue':
+                    _showQueue(queue, queueIndex);
+                }
+              },
+              itemBuilder: (ctx) => [
+                PopupMenuItem(
+                  value: 'refresh',
+                  // 取链进行中禁用，避免重复触发。
+                  enabled: !stage.isBusy,
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.refresh_rounded,
+                        size: 20,
+                        color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: AppSpacing.md),
+                      Text(stage.isBusy ? '正在获取播放链接…' : '刷新播放链接'),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'queue',
+                  child: Row(
+                    children: [
+                      Icon(Icons.queue_music_rounded, size: 20),
+                      SizedBox(width: AppSpacing.md),
+                      Text('播放队列'),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -694,16 +703,9 @@ class _LyricScrollViewState extends ConsumerState<_LyricScrollView> {
   Widget build(BuildContext context) {
     final asyncLyrics = ref.watch(lyricLinesProvider);
     return asyncLyrics.when(
-      loading: () => const Center(
-        child: SizedBox(
-          width: 20,
-          height: 20,
-          child: CircularProgressIndicator(
-            strokeWidth: 2,
-            color: Colors.white38,
-          ),
-        ),
-      ),
+      // 加载中留空即可：歌词区本来就居中对齐，突然冒出一个转圈的圆圈
+      // 比什么都不显示更打断注意力，而且通常几百毫秒就过去了。
+      loading: () => const SizedBox.shrink(),
       error: (e, s) => const Center(
         child: Text('歌词加载失败', style: TextStyle(color: Colors.white38)),
       ),
