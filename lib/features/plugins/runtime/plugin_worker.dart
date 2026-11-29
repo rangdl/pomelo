@@ -1,3 +1,4 @@
+import '../../../shared/logging/app_logger.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show gzip, zlib;
@@ -406,7 +407,11 @@ $source
       // 顶层代码抛异常时模块可能已导出部分方法，静默成功会掩盖问题。
       final loadError = _evalRaw('globalThis.__lx_loadError || null');
       if (loadError is String && loadError.isNotEmpty) {
-        debugPrint('[pomelo] 插件 $scriptName 加载时有异常: $loadError');
+        AppLogger.instance.error(
+          LogModule.plugin,
+          '插件加载时有异常',
+          fields: {'script': scriptName, 'reason': elide(loadError, max: 200)},
+        );
       }
       final platform = _pickString(reflect['platform']) ?? _platform;
       _platform = platform;

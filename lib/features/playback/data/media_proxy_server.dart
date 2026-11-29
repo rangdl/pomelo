@@ -7,6 +7,8 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../../shared/logging/app_logger.dart';
+
 /// 是否为可直接下载的远端 http(s) 地址。
 ///
 /// 插件有时把封面写成 `data:image/svg+xml;base64,…`（占位图）或本地路径，
@@ -95,7 +97,12 @@ class MediaLinkCache {
         );
       });
     } catch (e) {
-      debugPrint('[pomelo] 读取播放链接缓存失败: $e');
+      AppLogger.instance.warn(
+        LogModule.storage,
+        '读取播放链接缓存失败',
+        fields: {'kind': describeError(e)},
+        exception: e,
+      );
     }
   }
 
@@ -130,7 +137,12 @@ class MediaLinkCache {
     try {
       if (await _file.exists()) await _file.delete();
     } catch (e) {
-      debugPrint('[pomelo] 清除播放链接缓存失败: $e');
+      AppLogger.instance.warn(
+        LogModule.storage,
+        '清除播放链接缓存失败',
+        fields: {'kind': describeError(e)},
+        exception: e,
+      );
     }
   }
 
@@ -148,7 +160,12 @@ class MediaLinkCache {
       };
       await _file.writeAsString(jsonEncode(payload));
     } catch (e) {
-      debugPrint('[pomelo] 保存播放链接缓存失败: $e');
+      AppLogger.instance.warn(
+        LogModule.storage,
+        '保存播放链接缓存失败',
+        fields: {'kind': describeError(e)},
+        exception: e,
+      );
     }
   }
 }
@@ -308,9 +325,10 @@ class MediaProxyServer {
       ..idleTimeout = const Duration(seconds: 15);
     if (allowInvalidCertificate) {
       client.badCertificateCallback = (cert, host, port) {
-        debugPrint(
-          '[pomelo] 已放行证书异常 host=$host port=$port '
-          'subject=${cert.subject}',
+        AppLogger.instance.warn(
+          LogModule.proxy,
+          '已放行证书异常的连接',
+          fields: {'host': host, 'port': '$port', 'subject': cert.subject},
         );
         return true;
       };
@@ -353,7 +371,12 @@ class MediaProxyServer {
     try {
       if (await dir.exists()) await dir.delete(recursive: true);
     } catch (e) {
-      debugPrint('[pomelo] 清理缓存目录失败: $e');
+      AppLogger.instance.warn(
+        LogModule.storage,
+        '清理缓存目录失败',
+        fields: {'kind': describeError(e)},
+        exception: e,
+      );
     }
   }
 
@@ -402,7 +425,12 @@ class MediaProxyServer {
         }
       }
     } catch (e) {
-      debugPrint('[pomelo] 清理缓存上限失败: $e');
+      AppLogger.instance.warn(
+        LogModule.storage,
+        '清理缓存上限失败',
+        fields: {'kind': describeError(e)},
+        exception: e,
+      );
     }
   }
 
@@ -423,12 +451,26 @@ class MediaProxyServer {
       final proxy = MediaProxyServer._(server, root, secret);
       server.listen(
         proxy._handle,
-        onError: (Object error) => debugPrint('[pomelo] 媒体服务异常: $error'),
+        onError: (Object error) => AppLogger.instance.error(
+          LogModule.proxy,
+          '媒体服务异常',
+          fields: {'kind': describeError(error)},
+          exception: error,
+        ),
       );
-      debugPrint('[pomelo] 媒体服务已启动: ${proxy.baseUrl}');
+      AppLogger.instance.info(
+        LogModule.proxy,
+        '媒体服务已启动',
+        fields: {'port': '${server.port}'},
+      );
       return proxy;
     } catch (e) {
-      debugPrint('[pomelo] 媒体服务启动失败，回退直连: $e');
+      AppLogger.instance.error(
+        LogModule.proxy,
+        '媒体服务启动失败，回退直连',
+        fields: {'kind': describeError(e)},
+        exception: e,
+      );
       return null;
     }
   }
@@ -560,7 +602,12 @@ class MediaProxyServer {
     try {
       if (await file.exists()) await file.delete();
     } catch (e) {
-      debugPrint('[pomelo] 清除音频缓存失败: $e');
+      AppLogger.instance.warn(
+        LogModule.storage,
+        '清除音频缓存失败',
+        fields: {'kind': describeError(e)},
+        exception: e,
+      );
     }
   }
 
@@ -581,7 +628,11 @@ class MediaProxyServer {
       await file.parent.create(recursive: true);
       await file.writeAsBytes(bytes, flush: true);
     } catch (e) {
-      debugPrint('[pomelo] 预取封面失败: $e');
+      AppLogger.instance.debug(
+        LogModule.proxy,
+        '预取封面失败',
+        fields: {'host': hostOf(remoteUrl), 'kind': describeError(e)},
+      );
     } finally {
       client.close(force: true);
     }
@@ -625,7 +676,12 @@ class MediaProxyServer {
         _respondNotFound(request);
       }
     } catch (e) {
-      debugPrint('[pomelo] 媒体请求处理失败: $e');
+      AppLogger.instance.error(
+        LogModule.proxy,
+        '媒体请求处理失败',
+        fields: {'kind': describeError(e)},
+        exception: e,
+      );
       try {
         request.response.statusCode = HttpStatus.internalServerError;
         await request.response.close();
@@ -747,7 +803,12 @@ class MediaProxyServer {
       }
       return source;
     } catch (e) {
-      debugPrint('[pomelo] 代理取链失败: $e');
+      AppLogger.instance.error(
+        LogModule.proxy,
+        '代理取链失败',
+        fields: {'kind': describeError(e)},
+        exception: e,
+      );
       return null;
     }
   }
@@ -814,7 +875,11 @@ class MediaProxyServer {
       // 链接过期（签名失效）时上游不会给内容：交给调用方重取链接。
       if (_isLinkExpired(upstream.statusCode)) {
         await upstream.drain<void>();
-        debugPrint('[pomelo] 播放链接已过期(${upstream.statusCode})');
+        AppLogger.instance.warn(
+          LogModule.proxy,
+          '播放链接已过期，准备重新取链',
+          fields: {'status': '${upstream.statusCode}'},
+        );
         onLinkExpired?.call(entry.cacheId);
         if (entry.cacheKey != null) {
           onResolveProgress?.call(entry.cacheKey!, const LinkExpiredProgress());
@@ -916,12 +981,22 @@ class MediaProxyServer {
             }
             unawaited(enforceLimit());
           } catch (e) {
-            debugPrint('[pomelo] 归档音频缓存失败: $e');
+            AppLogger.instance.warn(
+              LogModule.storage,
+              '归档音频缓存失败',
+              fields: {'kind': describeError(e)},
+              exception: e,
+            );
           }
         }
       }
     } catch (e) {
-      debugPrint('[pomelo] 代理音频失败: $e');
+      AppLogger.instance.error(
+        LogModule.proxy,
+        '代理音频失败',
+        fields: {'host': hostOf(entry.url.isEmpty ? '' : entry.url), 'kind': describeError(e)},
+        exception: e,
+      );
       try {
         await sink?.close();
       } catch (_) {
@@ -972,9 +1047,14 @@ class MediaProxyServer {
         _coverFailures[entry.cacheId] = DateTime.now();
         // 带上「哪个地址、哪个主机、什么状态」——没有这些信息，用户报
         // 「封面加载失败」时根本无从复现，只能翻几百行同样的报错。
-        debugPrint(
-          '[pomelo] 封面下载失败 status=${upstream.statusCode} '
-          'host=${_hostOf(entry.url)} url=${_short(entry.url)}',
+        AppLogger.instance.warn(
+          LogModule.proxy,
+          '封面下载失败',
+          fields: {
+            'status': '${upstream.statusCode}',
+            'host': _hostOf(entry.url),
+            'url': _short(entry.url),
+          },
         );
         _respondNotFound(request);
         return;
@@ -993,10 +1073,15 @@ class MediaProxyServer {
         // 拿到了 200 却不是图片：多半是防盗链返回的 HTML 或空响应。
         // 这类情况同样记入负缓存，并在日志里给出判断依据。
         _coverFailures[entry.cacheId] = DateTime.now();
-        debugPrint(
-          '[pomelo] 封面内容不可用 host=${_hostOf(entry.url)} '
-          'bytes=${bytes.length} contentType=${contentType.isEmpty ? '未知' : contentType} '
-          'url=${_short(entry.url)}',
+        AppLogger.instance.warn(
+          LogModule.proxy,
+          '封面内容不可用（返回的不是图片）',
+          fields: {
+            'host': _hostOf(entry.url),
+            'bytes': '${bytes.length}',
+            'contentType': contentType.isEmpty ? '未知' : contentType,
+            'url': _short(entry.url),
+          },
         );
       }
 
@@ -1019,9 +1104,15 @@ class MediaProxyServer {
       _coverFailures[entry.cacheId] = DateTime.now();
       // 分开描述错误类型：证书问题要去换 https 源或放行该 CDN，
       // 超时/解析失败则是另一回事，混在一句 "$e" 里没法区分。
-      debugPrint(
-        '[pomelo] 封面下载异常 host=${_hostOf(entry.url)} '
-        'kind=${_describeError(e)} url=${_short(entry.url)}',
+      AppLogger.instance.warn(
+        LogModule.proxy,
+        '封面下载异常',
+        fields: {
+          'host': _hostOf(entry.url),
+          'kind': _describeError(e),
+          'url': _short(entry.url),
+        },
+        exception: e,
       );
       _respondNotFound(request);
     } finally {

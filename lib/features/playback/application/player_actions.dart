@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show consolidateHttpClientResponseBytes;
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/logging/app_logger.dart';
@@ -168,10 +167,19 @@ class PlayerActions {
         prepared = await proxy.prepareStream(cacheKey).timeout(_prepareTimeout);
       } on TimeoutException {
         timedOut = true;
-        debugPrint('[pomelo] 预解析超时，继续尝试打开');
+        AppLogger.instance.warn(
+          LogModule.resolve,
+          '预解析超时，仍尝试打开',
+          fields: {'track': _trackLabel(item), 'timeout': '${_prepareTimeout.inSeconds}s'},
+        );
       } catch (e) {
         timedOut = true;
-        debugPrint('[pomelo] 预解析异常，继续尝试打开: $e');
+        AppLogger.instance.warn(
+          LogModule.resolve,
+          '预解析异常，仍尝试打开',
+          fields: {'track': _trackLabel(item), 'kind': describeError(e)},
+          exception: e,
+        );
       }
       if (generation != _playGeneration) return;
       // 明确取链失败（不是超时）：别让播放器去等一条注定 404 的地址。
@@ -248,6 +256,17 @@ class PlayerActions {
       } catch (e2) {
         if (generation != _playGeneration) return;
         _markPlaybackFailed();
+        AppLogger.instance.error(
+          LogModule.resolve,
+          '强制刷新后仍取链失败，放弃本次播放',
+          fields: {
+            'track': _trackLabel(item),
+            'plugin': '${item['_pluginId'] ?? '未知'}',
+            'kind': describeError(e2),
+          },
+          exception: e2,
+          trace: trace,
+        );
         _toast('播放失败: ${item['title'] ?? ''}（$e2）');
         if (auto) _onAutoPlayResolveFailed();
         return;
@@ -393,7 +412,12 @@ class PlayerActions {
       // 延迟读取，避免引入硬循环依赖；失败静默。
       _ref.read(historyProvider.notifier).record(item);
     } catch (e) {
-      debugPrint('[pomelo] 记录播放历史失败: $e');
+      AppLogger.instance.warn(
+        LogModule.playback,
+        '记录播放历史失败',
+        fields: {'kind': describeError(e)},
+        exception: e,
+      );
     }
   }
 
@@ -461,7 +485,12 @@ class PlayerActions {
           return lyric;
         }
       } catch (e) {
-        debugPrint('[pomelo] 歌词获取失败(${plugin.platform}): $e');
+        AppLogger.instance.warn(
+          LogModule.lyric,
+          '插件获取歌词失败',
+          fields: {'plugin': plugin.platform, 'kind': describeError(e)},
+          exception: e,
+        );
       }
     }
 
@@ -481,7 +510,12 @@ class PlayerActions {
       final rt = await _ref.read(pluginRuntimeProvider(plugin.id).future);
       return await rt.getMusicInfo(stripTrackOrigin(item));
     } catch (e) {
-      debugPrint('[pomelo] 获取歌曲详情失败: $e');
+      AppLogger.instance.warn(
+        LogModule.plugin,
+        '获取歌曲详情失败',
+        fields: {'kind': describeError(e)},
+        exception: e,
+      );
       return null;
     }
   }
@@ -512,7 +546,12 @@ class PlayerActions {
         sort: sort,
       );
     } catch (e) {
-      debugPrint('[pomelo] 获取评论失败: $e');
+      AppLogger.instance.warn(
+        LogModule.plugin,
+        '获取评论失败',
+        fields: {'kind': describeError(e)},
+        exception: e,
+      );
       return empty;
     }
   }
@@ -541,7 +580,12 @@ class PlayerActions {
           }
         }
       } catch (e) {
-        debugPrint('[pomelo] ${plugin.platform} 导入失败: $e');
+        AppLogger.instance.warn(
+          LogModule.plugin,
+          '导入分享链接失败',
+          fields: {'plugin': plugin.platform, 'kind': describeError(e)},
+          exception: e,
+        );
       }
     }
     return const [];
@@ -557,7 +601,12 @@ class PlayerActions {
       final tags = await rt.getRecommendSheetTags();
       return [for (final t in tags) tagItemOrigin(t, plugin)];
     } catch (e) {
-      debugPrint('[pomelo] 获取推荐歌单标签失败: $e');
+      AppLogger.instance.warn(
+        LogModule.plugin,
+        '获取推荐歌单标签失败',
+        fields: {'plugin': plugin.platform, 'kind': describeError(e)},
+        exception: e,
+      );
       return const [];
     }
   }
@@ -695,7 +744,12 @@ class PlayerActions {
         client.close();
       }
     } catch (e) {
-      debugPrint('[pomelo] 下载歌词失败: $e');
+      AppLogger.instance.warn(
+        LogModule.lyric,
+        '下载歌词失败',
+        fields: {'host': hostOf(value), 'kind': describeError(e)},
+        exception: e,
+      );
       return '';
     }
   }
@@ -744,7 +798,11 @@ class PlayerActions {
       final art = '${item['artwork'] ?? ''}';
       if (art.isNotEmpty) await proxy.prefetchCover(art);
     } catch (e) {
-      debugPrint('[pomelo] 预取下一首失败: $e');
+      AppLogger.instance.debug(
+        LogModule.playback,
+        '预取下一首失败',
+        fields: {'kind': describeError(e)},
+      );
     }
   }
 
@@ -884,7 +942,11 @@ class PlayerActions {
 
     // 0 表示不自动跳下一首：停在这一首即可（playItem 已经报告失败）。
     if (limit == 0) {
-      debugPrint('[pomelo] 连续失败上限为 0，停止自动切歌');
+      AppLogger.instance.info(
+        LogModule.playback,
+        '连续失败上限为 0，停止自动切歌',
+        fields: {'limit': '0'},
+      );
       return;
     }
     if (_consecutiveResolveFailures >= limit) {
@@ -892,7 +954,11 @@ class PlayerActions {
       final player = _ref.read(audioPlayerProvider);
       player.pause();
       _toast('连续 $limit 首取链失败，已停止播放');
-      debugPrint('[pomelo] 连续取链失败达到上限 $limit，停止播放');
+      AppLogger.instance.error(
+        LogModule.playback,
+        '连续取链失败达到上限，停止播放',
+        fields: {'limit': '$limit'},
+      );
       return;
     }
     // 还没到上限：顺延到下一首，避免队列卡死在放不了的歌上。
@@ -928,6 +994,21 @@ class PlayerActions {
       // 确实卡住：先提示，再等一段时间才跳下一首。
       // 留出这段间隔，一是让用户看清失败原因，二是给仍在重试的链接一个机会
       // （iOS 上偶发 Too many open files 会在几秒后自愈）。
+      //
+      // 这里必须落日志：用户看到的是 toast，关掉就没了；日志是事后唯一线索。
+      final nowPlaying = _ref.read(nowPlayingProvider);
+      AppLogger.instance.error(
+        LogModule.playback,
+        '播放失败，稍后自动跳下一首',
+        fields: {
+          'track': _trackLabel(nowPlaying ?? const {}),
+          'plugin': '${nowPlaying?['_pluginId'] ?? '未知'}',
+          'kind': describeError(message),
+          'reason': elide(message, max: 160),
+          'position': '${nowPos.inSeconds}s',
+          'retryAfter': '${_failSkipDelay.inSeconds}s',
+        },
+      );
       _toast('播放失败: $message，${_failSkipDelay.inSeconds} 秒后跳下一首');
       final items = _ref.read(playQueueProvider);
       if (items.length <= 1) return;
@@ -1004,9 +1085,18 @@ class PlayerActions {
           return false;
         }
       } on TimeoutException {
-        debugPrint('[pomelo] 刷新时预解析超时，继续尝试打开');
+        AppLogger.instance.warn(
+          LogModule.resolve,
+          '刷新时预解析超时，仍尝试打开',
+          fields: {'track': _trackLabel(item)},
+        );
       } catch (e) {
-        debugPrint('[pomelo] 刷新时预解析异常: $e');
+        AppLogger.instance.warn(
+          LogModule.resolve,
+          '刷新时预解析异常',
+          fields: {'track': _trackLabel(item), 'kind': describeError(e)},
+          exception: e,
+        );
       }
       if (generation != _playGeneration) return false;
       source = ResolvedSource(
@@ -1086,7 +1176,12 @@ class PlayerActions {
         owner?.disableLinkCache != true,
       );
     } catch (e) {
-      debugPrint('[pomelo] 代理取链最终失败: $e');
+      AppLogger.instance.error(
+        LogModule.resolve,
+        '代理取链最终失败',
+        fields: {'track': _trackLabel(item), 'kind': describeError(e)},
+        exception: e,
+      );
       onProgress(const ResolvingProgress());
       return null;
     }
@@ -1184,7 +1279,11 @@ class PlayerActions {
     // 1) 来源插件自带取链（用户可对该插件勾选「禁用取链」直接走兜底）。
     if (owner != null && owner.enabled && owner.canProvideMediaSource) {
       if (owner.disableResolve) {
-        debugPrint('[pomelo] 来源插件已禁用取链，直接走兜底: ${owner.platform}');
+        AppLogger.instance.info(
+          LogModule.resolve,
+          '来源插件已禁用取链，直接走兜底',
+          fields: {'track': _trackLabel(item), 'plugin': owner.platform},
+        );
       } else {
         onStage?.call(PlaybackStage.resolving);
         try {
@@ -1226,7 +1325,11 @@ class PlayerActions {
           // 与 MusicFree 一致：插件取链失败时，条目自带的直链仍然可用。
           final direct = _directSource(item, quality);
           if (direct != null) {
-            debugPrint('[pomelo] 插件取链失败，回退条目自带直链');
+            AppLogger.instance.info(
+              LogModule.resolve,
+              '插件取链失败，回退条目自带直链',
+              fields: {'track': _trackLabel(item), 'plugin': owner.platform},
+            );
             _remember(cacheKey, direct, cacheable: cacheable);
             return direct;
           }
@@ -1237,7 +1340,11 @@ class PlayerActions {
       // 直接使用曲目自带的 url / qualities[quality].url。
       final direct = _directSource(item, quality);
       if (direct != null) {
-        debugPrint('[pomelo] 使用条目自带直链: ${item['title']}');
+        AppLogger.instance.info(
+          LogModule.resolve,
+          '使用条目自带直链',
+          fields: {'track': _trackLabel(item)},
+        );
         _remember(cacheKey, direct, cacheable: cacheable);
         return direct;
       }
@@ -1273,9 +1380,15 @@ class PlayerActions {
               sourceKey: key,
             );
             breaker.recordSuccess(BreakerKey(candidate.id, key));
-            debugPrint(
-              '[pomelo] 兜底成功 plugin=${candidate.platform} '
-              'source=$key url=${source.url}',
+            AppLogger.instance.info(
+              LogModule.resolve,
+              '兜底取链成功',
+              fields: {
+                'track': _trackLabel(item),
+                'plugin': candidate.platform,
+                'sourceKey': key,
+                'host': hostOf(source.url),
+              },
             );
             _remember(cacheKey, source, cacheable: cacheable);
             return source;
@@ -1412,7 +1525,11 @@ class PlayerActions {
     try {
       return await retry();
     } catch (e) {
-      debugPrint('[pomelo] 取链失败，150ms 后重试一次: $e');
+      AppLogger.instance.debug(
+        LogModule.resolve,
+        '取链失败，150ms 后重试一次',
+        fields: {'kind': describeError(e)},
+      );
     }
     await Future<void>.delayed(const Duration(milliseconds: 150));
     return retry();

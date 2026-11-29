@@ -1,8 +1,8 @@
+import '../logging/app_logger.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 
 /// JSON 文件存储：原子写入 + 串行 + 损坏回退。
 ///
@@ -60,7 +60,12 @@ class JsonFileStore {
       if (raw.trim().isEmpty) return null;
       return jsonDecode(raw);
     } catch (e) {
-      debugPrint('[pomelo] 读取 ${f.path} 失败: $e');
+      AppLogger.instance.warn(
+        LogModule.storage,
+        '读取数据文件失败',
+        fields: {'file': f.uri.pathSegments.last, 'kind': describeError(e)},
+        exception: e,
+      );
       return null;
     }
   }
@@ -82,7 +87,12 @@ class JsonFileStore {
       }
       await _temp.rename(file.path);
     } catch (e) {
-      debugPrint('[pomelo] 写入 ${file.path} 失败: $e');
+      AppLogger.instance.error(
+        LogModule.storage,
+        '写入数据文件失败',
+        fields: {'file': file.uri.pathSegments.last, 'kind': describeError(e)},
+        exception: e,
+      );
       try {
         if (await _temp.exists()) await _temp.delete();
       } catch (_) {

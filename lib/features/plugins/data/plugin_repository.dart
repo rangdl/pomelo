@@ -1,3 +1,4 @@
+import '../../../shared/logging/app_logger.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -73,7 +74,12 @@ class PluginRepository {
         ..clear()
         ..addAll(parsed);
     } catch (e) {
-      if (kDebugMode) debugPrint('读取插件列表失败: $e');
+      AppLogger.instance.warn(
+        LogModule.plugin,
+        '读取插件列表失败',
+        fields: {'kind': describeError(e)},
+        exception: e,
+      );
     }
   }
 

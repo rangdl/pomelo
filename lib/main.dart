@@ -45,11 +45,14 @@ Future<void> main() async {
   runZonedGuarded(
     () async {
       WidgetsFlutterBinding.ensureInitialized();
-      // 日志最先初始化：之后所有错误（含已有 debugPrint 分支）都能落盘。
+      // 日志最先初始化：之后所有模块的 AppLogger 调用都能落盘。
       await AppLogger.instance.init();
       // 同一时间只允许一个播放器实例，避免两个进程抢音频设备与缓存文件。
       if (!await _acquireSingleInstance()) {
-        debugPrint('[pomelo] 已有一个实例在运行，退出本次启动');
+        AppLogger.instance.warn(
+          LogModule.app,
+          '已有一个实例在运行，退出本次启动',
+        );
         exit(0);
       }
       MediaKit.ensureInitialized();
@@ -196,10 +199,15 @@ Future<void> _recordLogEnvironment() async {
           .map((p) => '${p.platform}(${p.version})')
           .join(', '),
     });
-    debugPrint('[pomelo] 日志环境已采集，导出的日志会附带这些信息');
+    AppLogger.instance.debug(LogModule.app, '日志环境快照已采集');
   } catch (e) {
     // 环境采集失败不影响启动。
-    debugPrint('[pomelo] 采集日志环境失败: $e');
+    AppLogger.instance.warn(
+      LogModule.app,
+      '采集日志环境失败',
+      fields: {'kind': describeError(e)},
+      exception: e,
+    );
   }
 }
 

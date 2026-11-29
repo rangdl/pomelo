@@ -271,10 +271,12 @@ class AppLogger {
   );
 
   void _append(LogRecord record) {
-    if (record.level.severity < minLevel.severity) return;
-
-    // 内存列表：同键合并，保证界面/读取都不会被刷屏。
+    // 内存缓冲**全量保留**（含 debug）：日志页的级别筛选才有意义——
+    // 否则选「全部」也看不到 debug，用户会以为那些模块根本没有日志。
+    // 落盘仍按 minLevel 过滤，控制文件增长。
     _remember(record);
+
+    if (record.level.severity < minLevel.severity) return;
 
     final file = _file;
     if (file == null) return; // 未初始化：控制台已由 debugPrint 输出。

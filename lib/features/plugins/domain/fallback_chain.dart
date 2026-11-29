@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../shared/logging/app_logger.dart';
 import '../../../shared/settings/playback_resilience.dart';
 import '../../../shared/settings/settings_store.dart';
 
@@ -206,9 +207,14 @@ class CircuitBreaker {
     if (s.failures >= _config.failureThreshold) {
       final t = now ?? DateTime.now();
       s.openUntil = t.add(_config.cooldown);
-      debugPrint(
-        '[pomelo] 熔断 ${key.id}：连续失败 ${s.failures} 次，'
-        '冷却至 ${s.openUntil}',
+      AppLogger.instance.warn(
+        LogModule.plugin,
+        '插件已熔断',
+        fields: {
+          'plugin': key.id,
+          'failures': '${s.failures}',
+          'cooldownUntil': '${s.openUntil}',
+        },
       );
     }
     revision.value++;

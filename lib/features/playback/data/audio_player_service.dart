@@ -5,6 +5,7 @@ import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 
+import '../../../shared/logging/app_logger.dart';
 import '../../../shared/settings/lock_screen_lyric.dart';
 
 /// 基于 media_kit + audio_service 的播放器封装。
@@ -36,7 +37,11 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
       // 平台未初始化完成时设置会失败，静默忽略即可：这些只是容错参数，
       // 拿不到也不会影响正常播放。
       platform.setProperty(key, value).catchError((Object e) {
-        if (kDebugMode) debugPrint('[pomelo] 设置 mpv 属性 $key 失败: $e');
+        AppLogger.instance.debug(
+          LogModule.playback,
+          '设置 mpv 属性失败',
+          fields: {'key': key, 'kind': describeError(e)},
+        );
       });
     }
 
@@ -51,8 +56,16 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
       // 这些属性名写错时 mpv 会静默失败，读回来确认一次，免得「以为调大了」。
       for (final key in const ['network-timeout', 'cache-secs']) {
         platform.getProperty(key).then(
-          (v) => debugPrint('[pomelo] mpv $key = $v'),
-          onError: (Object e) => debugPrint('[pomelo] 读取 mpv $key 失败: $e'),
+          (v) => AppLogger.instance.debug(
+            LogModule.playback,
+            'mpv 属性已生效',
+            fields: {'key': key, 'value': v},
+          ),
+          onError: (Object e) => AppLogger.instance.debug(
+            LogModule.playback,
+            '读取 mpv 属性失败',
+            fields: {'key': key, 'kind': describeError(e)},
+          ),
         );
       }
     }
@@ -99,7 +112,12 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
         if (_player.state.playing) _player.pause();
       });
     } catch (e) {
-      if (kDebugMode) debugPrint('[pomelo] audio session 初始化失败: $e');
+      AppLogger.instance.warn(
+        LogModule.playback,
+        '音频会话初始化失败',
+        fields: {'kind': describeError(e)},
+        exception: e,
+      );
     }
   }
 
@@ -108,7 +126,11 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
     try {
       await _session?.setActive(true);
     } catch (e) {
-      if (kDebugMode) debugPrint('[pomelo] 申请音频焦点失败: $e');
+      AppLogger.instance.debug(
+        LogModule.playback,
+        '申请音频焦点失败',
+        fields: {'kind': describeError(e)},
+      );
     }
   }
 
@@ -117,7 +139,11 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
     try {
       await _session?.setActive(false);
     } catch (e) {
-      if (kDebugMode) debugPrint('[pomelo] 释放音频焦点失败: $e');
+      AppLogger.instance.debug(
+        LogModule.playback,
+        '释放音频焦点失败',
+        fields: {'kind': describeError(e)},
+      );
     }
   }
 
@@ -351,7 +377,12 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
       clearResumeState();
     } catch (e) {
       _loadedId = null;
-      if (kDebugMode) debugPrint('media_kit open 失败: $e');
+      AppLogger.instance.error(
+        LogModule.playback,
+        '引擎打开媒体失败',
+        fields: {'kind': describeError(e), 'url': elide(url, max: 100)},
+        exception: e,
+      );
       rethrow;
     }
   }
