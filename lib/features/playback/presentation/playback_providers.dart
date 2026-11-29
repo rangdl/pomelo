@@ -180,7 +180,9 @@ class PlaybackStageNotifier extends Notifier<PlaybackStage> {
   ///
   /// 取链进度来自代理的异步回调，任何一条路径漏了复位都会让文案常驻、
   /// 刷新按钮一直转圈。这里统一兜底：超过该时间没有任何新进度就回到空闲。
-  static const Duration _busyTimeout = Duration(seconds: 45);
+  /// 必须**大于**取链那边的预解析超时（60 秒），否则慢音源还在解析时文案
+  /// 就先消失了，用户会以为流程已经结束。
+  static const Duration _busyTimeout = Duration(seconds: 75);
 
   /// 失败文案的展示时长。
   static const Duration _failedTimeout = Duration(seconds: 4);

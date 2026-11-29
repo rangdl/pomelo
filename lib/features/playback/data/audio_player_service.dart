@@ -18,8 +18,44 @@ import '../../../shared/settings/lock_screen_lyric.dart';
 /// Service 与 MediaSession，让切后台 / 锁屏后音乐继续播放并可被系统控制。
 class AudioPlayerService extends BaseAudioHandler with SeekHandler {
   AudioPlayerService() : _player = Player() {
+    _tuneNetwork();
     _wireStreams();
     _setupAudioSession();
+  }
+
+  /// 放宽 mpv 的网络容忍度。
+  ///
+  /// 默认 `network-timeout` 只有 5 秒，直播式的音频流一旦某个分片慢了就被
+  /// 判定为断开、整首歌回到失败态。音源 CDN 抖动、跨境线路慢都很常见，
+  /// 这里调大：宁可多等几秒，也不要正在放的歌被打断。
+  void _tuneNetwork() {
+    final platform = _player.platform;
+    // 只有原生后端（libmpv）有这些属性；Web 后端没有，直接跳过。
+    if (platform is! NativePlayer) return;
+    void apply(String key, String value) {
+      // 平台未初始化完成时设置会失败，静默忽略即可：这些只是容错参数，
+      // 拿不到也不会影响正常播放。
+      platform.setProperty(key, value).catchError((Object e) {
+        if (kDebugMode) debugPrint('[pomelo] 设置 mpv 属性 $key 失败: $e');
+      });
+    }
+
+    // 网络读取超时（秒）：默认 5，改为 60，容忍慢速分片与跨境线路。
+    apply('network-timeout', '60');
+    // 读缓冲（秒）：缓冲 30 秒音频再开始播，网络抖动时不容易中断。
+    apply('cache-secs', '30');
+    // 允许向前/向后缓冲整个文件的后台读取，削峰。
+    apply('demuxer-max-bytes', '32MiB');
+    apply('demuxer-readahead-secs', '30');
+    if (kDebugMode) {
+      // 这些属性名写错时 mpv 会静默失败，读回来确认一次，免得「以为调大了」。
+      for (final key in const ['network-timeout', 'cache-secs']) {
+        platform.getProperty(key).then(
+          (v) => debugPrint('[pomelo] mpv $key = $v'),
+          onError: (Object e) => debugPrint('[pomelo] 读取 mpv $key 失败: $e'),
+        );
+      }
+    }
   }
 
   final Player _player;

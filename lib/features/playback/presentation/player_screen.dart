@@ -32,7 +32,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   double? _dragValue;
 
   /// 状态文案行的固定高度：无论有没有文案都占这么多，布局不会跳动。
-  static const double _stageLineHeight = 18;
+  /// 高度取得和下面的间距相当，空闲时这段留白就当作歌名与进度条的间隔，
+  /// 不会凭空多出一截空白。
+  static const double _stageLineHeight = 16;
 
   @override
   Widget build(BuildContext context) {
@@ -240,17 +242,18 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         // 状态行：永远占固定高度（有文案左对齐显示，无文案留空）。
         // 用固定高度而不是 AnimatedSize：文案长短、有无都不改变布局，
         // 歌名行与进度条之间的间距保持不变，UI 结构不会被撑变形。
+        // 下面不再额外加 gap：这一行本身就充当歌名与进度条之间的间隔，
+        // 空闲时那 16 的高度就是间距，不会多出一截空白。
         SizedBox(
           height: _stageLineHeight,
           child: stage == PlaybackStage.idle
               ? null
               : Align(
-                  alignment: Alignment.centerRight,
+                  alignment: Alignment.centerLeft,
                   child: Text(
                     stage.label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.right,
                     style: const TextStyle(
                       fontSize: AppText.rowSubtitle,
                       color: Colors.white70,
@@ -258,7 +261,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                   ),
                 ),
         ),
-        gap,
         // 进度条。
         _ProgressBar(
           playerPosition: player.positionStream,
