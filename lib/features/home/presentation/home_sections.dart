@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../shared/layout/window_class.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/settings/open_player_on_play.dart';
 import '../../../shared/widgets/top_toast.dart';
@@ -138,7 +139,7 @@ class HomeCoverSection extends StatelessWidget {
   }
 }
 
-/// 多个条目：横向滚动，固定两行。
+/// 多个条目：**不横向滚动**，按当前窗口铺成最多两行网格，多余的进「更多」。
 class _CoverStrip extends StatelessWidget {
   const _CoverStrip({required this.items, required this.onOpen});
 
@@ -151,44 +152,31 @@ class _CoverStrip extends StatelessWidget {
   static const double _textHeight = 46;
   static const double _cellHeight = _coverSize + _textHeight;
 
+  /// 最多铺两行；一行能放几个由窗口分级决定，放不下的去「更多」。
+  static const int _maxRows = 2;
+
   @override
   Widget build(BuildContext context) {
-    // 条目 ≤ 2 个时只占一行，避免单行分类下方留出整行空白。
-    final rows = items.length <= 2 ? 1 : 2;
-    final columns = (items.length / rows).ceil();
-    return SizedBox(
-      height: _cellHeight * rows + AppSpacing.gridGap * (rows - 1),
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: EdgeInsets.zero,
-        itemCount: columns,
-        separatorBuilder: (_, _) => const SizedBox(width: AppSpacing.gridGap),
-        itemBuilder: (context, column) {
-          // 每列按 rows 排布（1 行或 2 行）。
-          final top = column * rows;
-          final bottom = top + 1;
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _Cell(
-                item: items[top],
-                size: _coverSize,
-                height: _cellHeight,
-                onOpen: onOpen,
-              ),
-              if (rows > 1) ...[
-                const SizedBox(height: AppSpacing.gridGap),
-                if (bottom < items.length)
-                  _Cell(
-                    item: items[bottom],
-                    size: _coverSize,
-                    height: _cellHeight,
-                    onOpen: onOpen,
-                  ),
-              ],
-            ],
-          );
-        },
+    final columns = mediaGridColumns(context.windowClass);
+    final capacity = columns * _maxRows;
+    final visible = items.take(capacity).toList();
+    return GridView.builder(
+      shrinkWrap: true,
+      // 首页整体竖向滚动，这里不自己滚：铺满两行即可。
+      physics: const NeverScrollableScrollPhysics(),
+      padding: EdgeInsets.zero,
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: columns,
+        mainAxisSpacing: AppSpacing.gridGap,
+        crossAxisSpacing: AppSpacing.gridGap,
+        childAspectRatio: _coverSize / (_cellHeight + 8),
+      ),
+      itemCount: visible.length,
+      itemBuilder: (context, i) => _Cell(
+        item: visible[i],
+        size: _coverSize,
+        height: _cellHeight,
+        onOpen: onOpen,
       ),
     );
   }
@@ -271,7 +259,10 @@ class _Cell extends StatelessWidget {
   }
 }
 
-/// 只有一个条目：直接列出里面的歌曲（横向滚动，最多三行）。
+/// 只有一个条目：把这个榜单/歌单里的歌曲横向铺开。
+///
+/// 与多条目分类相反：这里是**横向滚动**、竖向最多三行；卡片做得窄一些，
+/// 一屏能横向看到更多首，竖向不滚。
 class _SingleItemTracks extends ConsumerStatefulWidget {
   const _SingleItemTracks({required this.item, required this.loader});
 
@@ -336,18 +327,37 @@ class _SingleItemTracksState extends ConsumerState<_SingleItemTracks> {
         ),
       );
     }
-    // 最多显示三行歌曲：用全应用统一的歌行（TrackTile），超出块内滚动。
-    const visibleRows = 3;
-    const rowHeight = 56.0;
+    // 横向滚动、竖向最多三行：每列 3 首，超出往右滚；竖向不滚。
+    const rows = 3;
+    const cardWidth = 104.0;
+    const cardHeight = 46.0;
+    final columns = (tracks.length / rows).ceil();
     return SizedBox(
-      height: rowHeight * visibleRows,
+      height: cardHeight * rows,
       child: ListView.builder(
+        scrollDirection: Axis.horizontal,
         padding: EdgeInsets.zero,
-        itemCount: tracks.length,
-        itemBuilder: (context, i) => SizedBox(
-          height: rowHeight,
-          child: TrackTile(item: tracks[i], onTap: () => _play(tracks, i)),
-        ),
+        itemCount: columns,
+        itemBuilder: (context, column) {
+          final start = column * rows;
+          return SizedBox(
+            width: cardWidth,
+            child: Column(
+              children: [
+                for (var r = 0; r < rows; r++) ...[
+                  if (start + r < tracks.length)
+                    SizedBox(
+                      height: cardHeight,
+                      child: _TrackCell(
+                        item: tracks[start + r],
+                        onTap: () => _play(tracks, start + r),
+                      ),
+                    ),
+                ],
+              ],
+            ),
+          );
+        },
       ),
     );
   }
@@ -361,6 +371,54 @@ class _SingleItemTracksState extends ConsumerState<_SingleItemTracks> {
     } catch (e) {
       if (mounted) TopToast.error('播放失败: $e');
     }
+  }
+}
+
+/// 窄版歌曲格：小封面 + 单行歌名（横向三行排布时用，比 TrackTile 窄）。
+class _TrackCell extends StatelessWidget {
+  const _TrackCell({required this.item, required this.onTap});
+
+  final Map<String, dynamic> item;
+  final VoidCallback onTap;
+
+  static const double _cover = 32;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: AppRadius.badgeBorder,
+      child: Row(
+        children: [
+          ClipRRect(
+            borderRadius: AppRadius.badgeBorder,
+            child: SizedBox(
+              width: _cover,
+              height: _cover,
+              child: CoverImage(
+                url: trackArtwork(item),
+                decodeWidth: _cover,
+                iconSize: 16,
+              ),
+            ),
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Text(
+              '${item['title'] ?? '未知'}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: AppText.rowSubtitle,
+                fontWeight: FontWeight.w600,
+                color: scheme.onSurface,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 
