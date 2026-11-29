@@ -115,7 +115,8 @@ class PlayerActions {
     final generation = ++_playGeneration;
     // 点击即切换图标：取链还没开始就把 UI 先置为「播放中」，避免不跟手。
     _ref.read(playbackIntentProvider.notifier).setOptimistic(true);
-    _ref.read(playbackStageProvider.notifier).set(PlaybackStage.resolving);
+    // 先显示「加载缓存」：代理会优先查本地文件，命中则这一句就是全部过程。
+    _ref.read(playbackStageProvider.notifier).set(PlaybackStage.loadingCache);
     final repo = await _ref.read(pluginRepositoryProvider.future);
     if (generation != _playGeneration) return;
     final player = _ref.read(audioPlayerProvider);
@@ -123,18 +124,69 @@ class PlayerActions {
     // 同步通知栏的队列位置（高亮当前曲）。
     player.updateQueueIndex(_ref.read(playQueueProvider.notifier).index);
 
+    final cacheKey = _mediaKey(item);
+    final proxy = MediaProxyServer.instance;
+
+    // 代理可用时：只登记曲目、把虚拟地址交给播放器。
+    // 「本地文件 → 链接缓存 → 取链 → 兜底」全部由代理在该请求内完成，
+    // 播放器拿到的永远是一条本地地址，因此重播、预取都只需这一条路径。
+    if (proxy != null && _canProxyTrack(item)) {
+      final url = proxy.registerTrack(
+        cacheKey,
+        item: item,
+        quality: _ref.read(audioQualityProvider).musicFreeValue,
+      );
+      try {
+        await _openAndVerify(
+          item,
+          ResolvedSource(url),
+          refetch: null,
+        );
+        if (generation != _playGeneration) return;
+        _ref.read(playbackStageProvider.notifier).reset();
+        _recordHistory(item);
+        _consecutiveResolveFailures = 0;
+        unawaited(prefetchNext());
+        final art = '${item['artwork'] ?? ''}';
+        if (art.isNotEmpty) unawaited(proxy.prefetchCover(art));
+        return;
+      } catch (e) {
+        if (generation != _playGeneration) return;
+        // 本地缓存或链接失效：清掉后重放一次，代理会重新取链。
+        MediaLinkCache.instance?.remove(cacheKey);
+        await proxy.evictAudio(cacheKey);
+        if (generation != _playGeneration) return;
+        try {
+          final retryUrl = proxy.registerTrack(
+            cacheKey,
+            item: item,
+            quality: _ref.read(audioQualityProvider).musicFreeValue,
+          );
+          await _openSource(item, ResolvedSource(retryUrl));
+          if (generation != _playGeneration) return;
+          _ref.read(playbackStageProvider.notifier).reset();
+          _recordHistory(item);
+          unawaited(prefetchNext());
+          return;
+        } catch (e2) {
+          if (generation != _playGeneration) return;
+          _reportPlayFailure(item, '$e2');
+          return;
+        }
+      }
+    }
+
+    // 代理未启动（启动失败）：回退到「先取链再直连」的老路径。
     void reportStage(PlaybackStage stage) {
       if (generation != _playGeneration) return;
       _ref.read(playbackStageProvider.notifier).set(stage);
     }
 
-    final cacheKey = _mediaKey(item);
     ResolvedSource source;
     try {
       source = await _resolveUrl(repo, item, onStage: reportStage);
     } catch (e) {
       if (generation != _playGeneration) return;
-      // 取链失败：可能命中了已失效的缓存链接，淘汰后重试一次。
       MediaLinkCache.instance?.remove(cacheKey);
       try {
         source = await _resolveUrl(
@@ -145,8 +197,6 @@ class PlayerActions {
         );
       } catch (e2) {
         if (generation != _playGeneration) return;
-        // 取链失败说明「这首放不了」，不是播放器的瞬时错误：直接反馈一次，
-        // 不进入 3 秒探测 + 自动跳下一首的流程，否则一首失败会连环跳完整队列。
         _markPlaybackFailed();
         _toast('播放失败: ${item['title'] ?? ''}（$e2）');
         if (auto) _onAutoPlayResolveFailed();
@@ -165,18 +215,10 @@ class PlayerActions {
       if (generation != _playGeneration) return;
       _ref.read(playbackStageProvider.notifier).reset();
       _recordHistory(item);
-      // 真正播起来了：连续失败计数清零。
       _consecutiveResolveFailures = 0;
-      // 预取下一首的音源，切歌时无需再等取链。
       unawaited(prefetchNext());
-      final art = '${item['artwork'] ?? ''}';
-      final proxy = MediaProxyServer.instance;
-      if (proxy != null && art.isNotEmpty && _canProxy(source.url)) {
-        unawaited(proxy.prefetchCover(art));
-      }
     } catch (e) {
       if (generation != _playGeneration) return;
-      // 播放失败可能是「签名过期」或「之前的音频缓存是残片」：清掉后重试一次。
       MediaLinkCache.instance?.remove(cacheKey);
       await MediaProxyServer.instance?.evictAudio(cacheKey);
       if (generation != _playGeneration) return;
@@ -198,6 +240,12 @@ class PlayerActions {
         _reportPlayFailure(item, '$e2');
       }
     }
+  }
+
+  /// 该曲目是否走本地代理（有插件 id 或音源 key 才能兜底解析）。
+  bool _canProxyTrack(Map<String, dynamic> item) {
+    final owner = '${item['_pluginId'] ?? ''}';
+    return owner.isNotEmpty;
   }
 
   /// 打开媒体并确认引擎真的拿到了它（时长已解析）。
@@ -245,7 +293,13 @@ class PlayerActions {
     ResolvedSource source,
   ) async {
     final player = _ref.read(audioPlayerProvider);
-    final proxy = _canProxy(source.url) ? MediaProxyServer.instance : null;
+    final proxyServer = MediaProxyServer.instance;
+    // 虚拟路径（127.0.0.1 的 /stream/ 地址）已经由代理托管，不能再套一层。
+    final alreadyProxied =
+        proxyServer != null && source.url.startsWith(proxyServer.baseUrl);
+    final proxy = (!alreadyProxied && _canProxy(source.url))
+        ? proxyServer
+        : null;
     // 有本地服务就让播放器只连 127.0.0.1：取链、防盗链头、边播边存都在服务端。
     final streamUrl = proxy == null
         ? source.url
@@ -572,16 +626,20 @@ class PlayerActions {
       next = 0;
     }
     final item = items[next];
+    final proxy = MediaProxyServer.instance;
+    if (proxy == null) return;
     try {
-      final repo = await _ref.read(pluginRepositoryProvider.future);
-      final source = await _resolveUrl(repo, item);
-      // 同时登记到本地服务，切歌时地址已就绪。
-      final proxy = _canProxy(source.url) ? MediaProxyServer.instance : null;
-      proxy?.streamUrl(_mediaKey(item), source.url, source.headers);
-      final art = '${item['artwork'] ?? ''}';
-      if (proxy != null && art.isNotEmpty) {
-        await proxy.prefetchCover(art);
+      // 只需登记：切歌时播放器请求那条虚拟地址，代理自己决定用本地缓存、
+      // 链接缓存还是现取链——预取与正式播放走同一条路径。
+      if (_canProxyTrack(item)) {
+        proxy.registerTrack(
+          _mediaKey(item),
+          item: item,
+          quality: _ref.read(audioQualityProvider).musicFreeValue,
+        );
       }
+      final art = '${item['artwork'] ?? ''}';
+      if (art.isNotEmpty) await proxy.prefetchCover(art);
     } catch (e) {
       debugPrint('[pomelo] 预取下一首失败: $e');
     }
@@ -857,6 +915,67 @@ class PlayerActions {
     TopToast.show(message);
   }
 
+  // ---------------------------------------------------------------------------
+  // 本地代理回调：取链与兜底下沉到代理层后，由这里提供实现
+  // ---------------------------------------------------------------------------
+
+  /// 代理需要取链时调用：复用 [_resolveUrl]，把阶段/插件名回报给代理。
+  Future<ProxiedSource?> resolveForProxy(
+    Map<String, dynamic> item,
+    String quality, {
+    required void Function(MediaResolveProgress progress) onProgress,
+  }) async {
+    final repo = await _ref.read(pluginRepositoryProvider.future);
+    try {
+      final source = await _resolveUrl(
+        repo,
+        item,
+        onPlugin: (name, index, total) => onProgress(
+          ResolvingProgress(pluginName: name, index: index, total: total),
+        ),
+      );
+      return ProxiedSource(source.url, source.headers);
+    } catch (e) {
+      debugPrint('[pomelo] 代理取链最终失败: $e');
+      onProgress(const ResolvingProgress());
+      return null;
+    }
+  }
+
+  /// 代理上报取链进度 → 转成播放阶段文案。
+  void _reportResolveProgress(String cacheKey, MediaResolveProgress progress) {
+    switch (progress) {
+      case LinkExpiredProgress():
+        _ref
+            .read(playbackStageProvider.notifier)
+            .set(PlaybackStage.linkExpired);
+      case ResolvingProgress(:final pluginName, :final index, :final total):
+        if (pluginName == null) {
+          _ref.read(playbackStageProvider.notifier).set(PlaybackStage.resolving);
+        } else {
+          _ref
+              .read(playbackStageProvider.notifier)
+              .set(
+                FallbackStage(
+                  pluginName: pluginName,
+                  index: index ?? 1,
+                  total: total ?? 1,
+                ),
+              );
+        }
+    }
+  }
+
+  /// 代理发现播放链接已过期：淘汰缓存，让播放器重新请求（代理会重新取链）。
+  void _handleLinkExpired(String cacheId) {
+    final item = _ref.read(nowPlayingProvider);
+    if (item == null) return;
+    final key = _mediaKey(item);
+    MediaLinkCache.instance?.remove(key);
+    _ref.read(playbackStageProvider.notifier).set(PlaybackStage.linkExpired);
+    debugPrint('[pomelo] 播放链接过期，已淘汰缓存: $cacheId');
+  }
+
   /// 解析播放地址：**先来源插件自带取链 → 失败再按音源 key 找其它插件兜底**。
   ///
   /// 兜底只在目标插件开启了「允许被兜底调用」时参与；全部失败统一报
@@ -866,6 +985,7 @@ class PlayerActions {
     Map<String, dynamic> item, {
     bool forceRefresh = false,
     void Function(PlaybackStage stage)? onStage,
+    void Function(String pluginName, int index, int total)? onPlugin,
   }) async {
     final ownerId = item['_pluginId'] as String?;
     final quality = _ref.read(audioQualityProvider);
@@ -891,6 +1011,7 @@ class PlayerActions {
       if (owner.disableResolve) {
         debugPrint('[pomelo] 来源插件已禁用取链，直接走兜底: ${owner.platform}');
       } else {
+        onStage?.call(PlaybackStage.resolving);
         try {
           final source = await _resolveWith(owner, payload, quality);
           if (sourceKeyForBreaker != null) {
@@ -931,8 +1052,9 @@ class PlayerActions {
           .toList(growable: false);
       if (candidates.isNotEmpty) {
         // 主插件已失败（或被禁用），接下来换插件兜底：同步进度文案。
-        onStage?.call(PlaybackStage.fallback);
-        for (final candidate in candidates) {
+        onStage?.call(const FallbackStage(pluginName: ''));
+        for (final (i, candidate) in candidates.indexed) {
+          onPlugin?.call(candidate.platform, i + 1, candidates.length);
           try {
             final source = await _resolveWith(
               candidate,
@@ -1059,5 +1181,14 @@ final playerActionsProvider = Provider<PlayerActions>((ref) {
   player.skipCallback = (next) {
     actions.skip(next: next);
   };
+
+  // 把「取链 + 兜底」注入本地代理：播放器只拿虚拟路径，代理自己决定
+  // 用本地缓存、链接缓存还是现取链。
+  final proxy = MediaProxyServer.instance;
+  if (proxy != null) {
+    proxy.trackResolver = actions.resolveForProxy;
+    proxy.onResolveProgress = actions._reportResolveProgress;
+    proxy.onLinkExpired = actions._handleLinkExpired;
+  }
   return actions;
 });

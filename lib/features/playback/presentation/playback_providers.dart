@@ -100,28 +100,77 @@ final audioPlayerProvider = Provider<AudioPlayerService>((ref) {
 // ---------------------------------------------------------------------------
 
 /// 当前播放所处的阶段，用于在播放控件上展示取链进度。
-enum PlaybackStage {
+sealed class PlaybackStage {
+  const PlaybackStage();
+
   /// 空闲：没有进行中的取链流程。
-  idle,
+  static const PlaybackStage idle = IdleStage();
 
   /// 正在向来源插件获取播放链接。
-  resolving,
+  static const PlaybackStage resolving = ResolvingStage();
 
-  /// 来源插件取链失败，正在尝试其它插件兜底。
-  fallback,
+  /// 缓存的播放链接已过期，正在重新获取。
+  static const PlaybackStage linkExpired = LinkExpiredStage();
+
+  /// 正在加载本地缓存的音频文件。
+  static const PlaybackStage loadingCache = LoadingCacheStage();
 
   /// 取链失败（含兜底），本次播放已放弃。
-  failed,
+  static const PlaybackStage failed = FailedStage();
+
+  /// 展示在播放控件上的文案；[idle] 为空，表示不占用该行。
+  String get label;
+
+  /// 是否处于「正在取链」的忙碌态（含缓存过期重取与兜底）。
+  bool get isBusy => this is! IdleStage && this is! FailedStage;
 }
 
-extension PlaybackStageLabel on PlaybackStage {
-  /// 展示在播放控件上的文案；[idle] 为空，表示不占用该行。
-  String get label => switch (this) {
-    PlaybackStage.idle => '',
-    PlaybackStage.resolving => '获取播放链接…',
-    PlaybackStage.fallback => '走兜底流程…',
-    PlaybackStage.failed => '获取播放链接失败',
-  };
+class IdleStage extends PlaybackStage {
+  const IdleStage();
+  @override
+  String get label => '';
+}
+
+class ResolvingStage extends PlaybackStage {
+  const ResolvingStage();
+  @override
+  String get label => '获取播放链接…';
+}
+
+class LinkExpiredStage extends PlaybackStage {
+  const LinkExpiredStage();
+  @override
+  String get label => '播放链接过期，正在重新获取…';
+}
+
+class LoadingCacheStage extends PlaybackStage {
+  const LoadingCacheStage();
+  @override
+  String get label => '正在加载缓存…';
+}
+
+class FailedStage extends PlaybackStage {
+  const FailedStage();
+  @override
+  String get label => '获取播放链接失败';
+}
+
+/// 正在走兜底：带上当前尝试的插件名与进度。
+class FallbackStage extends PlaybackStage {
+  const FallbackStage({
+    required this.pluginName,
+    this.index = 1,
+    this.total = 1,
+  });
+
+  final String pluginName;
+  final int index;
+  final int total;
+
+  @override
+  String get label => total > 1
+      ? '兜底流程启动，当前尝试 $pluginName（$index/$total）'
+      : '兜底流程启动，当前尝试 $pluginName';
 }
 
 class PlaybackStageNotifier extends Notifier<PlaybackStage> {

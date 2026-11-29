@@ -199,13 +199,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
               tooltip: '刷新播放链接',
               // 取链进行中禁用，避免重复触发。
               onPressed:
-                  stage == PlaybackStage.resolving ||
-                      stage == PlaybackStage.fallback
+                  stage.isBusy
                   ? null
                   : () => ref.read(playerActionsProvider).refreshCurrent(),
               icon:
-                  stage == PlaybackStage.resolving ||
-                      stage == PlaybackStage.fallback
+                  stage.isBusy
                   ? const SizedBox(
                       width: 18,
                       height: 18,

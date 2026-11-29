@@ -48,17 +48,17 @@ class CachedMediaLink {
   final DateTime savedAt;
 }
 
-/// 播放链接的短时缓存（内存 + 磁盘）。
+/// 播放链接缓存（内存 + 磁盘）。
 ///
-/// 音源返回的播放地址通常带签名、几分钟后就失效，所以 TTL 取 10 分钟：
-/// 切歌、预取下一首、重播同一首都直接命中，避免反复请求音源。
+/// **不设过期时间**：音源返回的地址虽然带签名会失效，但本地代理每次播放都会
+/// 真正去请求一次；请求失败（401/403/404/410 或超时）才判定「链接过期」并
+/// 重新取链。这样正常重播完全不碰音源接口，失效时也能立刻发现而不是干等 TTL。
 class MediaLinkCache {
   MediaLinkCache._(this._file);
 
   /// 由 main() 启动时注入；未初始化时为 null（单测/纯逻辑场景）。
   static MediaLinkCache? instance;
 
-  static const Duration ttl = Duration(minutes: 10);
   static const String _fileName = 'media_links.json';
 
   final File _file;
@@ -80,20 +80,18 @@ class MediaLinkCache {
       if (!await _file.exists()) return;
       final data = jsonDecode(await _file.readAsString());
       if (data is! Map) return;
-      final now = DateTime.now();
       data.forEach((key, value) {
         if (value is! Map) return;
         final url = value['url'];
         if (url is! String || url.isEmpty) return;
-        final savedAt = DateTime.tryParse('${value['savedAt'] ?? ''}');
-        if (savedAt == null || now.difference(savedAt) > ttl) return;
         final headers = value['headers'];
         _items['$key'] = CachedMediaLink(
           url: url,
           headers: headers is Map
               ? {for (final e in headers.entries) '${e.key}': '${e.value}'}
               : null,
-          savedAt: savedAt,
+          savedAt: DateTime.tryParse('${value['savedAt'] ?? ''}') ??
+              DateTime.now(),
         );
       });
     } catch (e) {
@@ -101,15 +99,7 @@ class MediaLinkCache {
     }
   }
 
-  CachedMediaLink? get(String key) {
-    final item = _items[key];
-    if (item == null) return null;
-    if (DateTime.now().difference(item.savedAt) > ttl) {
-      _items.remove(key);
-      return null;
-    }
-    return item;
-  }
+  CachedMediaLink? get(String key) => _items[key];
 
   void put(String key, String url, Map<String, String>? headers) {
     _items[key] = CachedMediaLink(
@@ -148,15 +138,13 @@ class MediaLinkCache {
     if (!_dirty) return;
     _dirty = false;
     try {
-      final now = DateTime.now();
       final payload = <String, dynamic>{
         for (final entry in _items.entries)
-          if (now.difference(entry.value.savedAt) <= ttl)
-            entry.key: {
-              'url': entry.value.url,
-              if (entry.value.headers != null) 'headers': entry.value.headers,
-              'savedAt': entry.value.savedAt.toIso8601String(),
-            },
+          entry.key: {
+            'url': entry.value.url,
+            if (entry.value.headers != null) 'headers': entry.value.headers,
+            'savedAt': entry.value.savedAt.toIso8601String(),
+          },
       };
       await _file.writeAsString(jsonEncode(payload));
     } catch (e) {
@@ -167,8 +155,14 @@ class MediaLinkCache {
 
 /// 一个登记在本地服务里的远端资源。
 class _RemoteEntry {
-  _RemoteEntry({required this.url, required this.cacheId, this.headers})
-    : lastUsed = DateTime.now();
+  _RemoteEntry({
+    required this.url,
+    required this.cacheId,
+    this.headers,
+    this.contentType,
+    this.localOnly = false,
+    this.cacheKey,
+  }) : lastUsed = DateTime.now();
 
   final String url;
 
@@ -176,8 +170,71 @@ class _RemoteEntry {
   final String cacheId;
   final Map<String, String>? headers;
 
+  /// 已知的 MIME（来自缓存时的上游响应）；仅在纯本地命中时使用。
+  final String? contentType;
+
+  /// 只从本地读，绝不回源（已完整落盘的音频）。
+  final bool localOnly;
+
+  /// 曲目缓存键（新式虚拟路径才有，用于淘汰链接缓存 / 上报进度）。
+  final String? cacheKey;
+
   /// 最近一次被请求的时间（LRU 淘汰用）。
   DateTime lastUsed;
+}
+
+/// 代理端反查到的曲目：只带取链需要的最小信息。
+class _TrackRef {
+  const _TrackRef({required this.item, required this.quality});
+
+  final Map<String, dynamic> item;
+  final String quality;
+}
+
+/// 一次取链结果（代理只关心「能播的地址 + 必要的请求头」）。
+class ProxiedSource {
+  const ProxiedSource(this.url, [this.headers]);
+
+  final String url;
+  final Map<String, String>? headers;
+}
+
+/// 缓存命中情况，用于 UI 显示「加载缓存」之类的文案。
+enum MediaCacheHit {
+  /// 音频文件已完整落盘，直接本地播放。
+  file,
+
+  /// 命中播放链接缓存，正在向上游请求。
+  link,
+}
+
+/// 代理取链解析器：把「取链 + 兜底」下沉到代理层时由上层注入。
+///
+/// [onProgress] 用于上报阶段文案（如「兜底流程启动，当前尝试 XXX」）。
+typedef MediaTrackResolver =
+    Future<ProxiedSource?> Function(
+      Map<String, dynamic> item,
+      String quality, {
+      required void Function(MediaResolveProgress progress) onProgress,
+    });
+
+/// 取链过程中的进度，供 UI 展示。
+sealed class MediaResolveProgress {
+  const MediaResolveProgress();
+}
+
+/// 上游判定链接过期，准备重新取链。
+class LinkExpiredProgress extends MediaResolveProgress {
+  const LinkExpiredProgress();
+}
+
+/// 正在尝试某个插件取链（兜底时带上插件名）。
+class ResolvingProgress extends MediaResolveProgress {
+  const ResolvingProgress({this.pluginName, this.index, this.total});
+
+  final String? pluginName;
+  final int? index;
+  final int? total;
 }
 
 /// 本地媒体代理服务。
@@ -220,6 +277,11 @@ class MediaProxyServer {
 
   /// 缓存上限（字节），0 表示不限制。
   int maxCacheBytes = 0;
+
+  /// 上游判定「播放链接已过期」时的回调。
+  ///
+  /// 参数是曲目的 cacheId，由上层换算回 cacheKey 去淘汰链接缓存并重新取链。
+  void Function(String cacheId)? onLinkExpired;
 
   Directory get _audioDir =>
       Directory('${_root.path}${Platform.pathSeparator}audio');
@@ -294,7 +356,7 @@ class MediaProxyServer {
       for (final dir in [_audioDir, _coverDir]) {
         if (!await dir.exists()) continue;
         await for (final entity in dir.list(recursive: true)) {
-          if (entity is! File || entity.path.endsWith('.part')) continue;
+          if (entity is! File || entity.path.endsWith('.downloading')) continue;
           try {
             final length = await entity.length();
             final modified = await entity.lastModified();
@@ -362,6 +424,84 @@ class MediaProxyServer {
     );
     _pruneEntries();
     return '$baseUrl/$_secret/stream/$token';
+  }
+
+  /// 登记一首歌，返回稳定的本地播放地址。
+  ///
+  /// 地址只由 cacheKey 决定，与远端 URL 无关：播放器拿到的永远是一条
+  /// 虚拟路径，真正的「查缓存 → 查链接 → 取链 → 兜底」都在代理内部完成，
+  /// 由 [trackResolver] 负责。
+  String registerTrack(
+    String cacheKey, {
+    required Map<String, dynamic> item,
+    required String quality,
+  }) {
+    _tracks[cacheKey] = _TrackRef(item: item, quality: quality);
+    final token = _hash(cacheKey);
+    _tokenToKey[token] = cacheKey;
+    final cacheId = _hash('audio:$cacheKey');
+    // 已完整落盘就立刻登记成「纯本地」，连链接都不用查。
+    _entries[token] = _RemoteEntry(
+      url: '',
+      cacheId: cacheId,
+      localOnly: _hasContentSync(_audioFile(cacheId)),
+      cacheKey: cacheKey,
+    );
+    _pruneEntries();
+    return '$baseUrl/$_secret/stream/$token';
+  }
+
+  /// 待解析的曲目信息（由 [registerTrack] 登记，取链时反查）。
+  final Map<String, _TrackRef> _tracks = {};
+
+  /// token → cacheKey，供 `/stream/<token>` 反查曲目。
+  final Map<String, String> _tokenToKey = {};
+
+  String? _keyOf(String token) => _tokenToKey[token];
+
+  /// 取链解析器：由上层注入（复用插件的取链与兜底逻辑）。
+  MediaTrackResolver? trackResolver;
+
+  /// 缓存命中情况回调（用于 UI 上报「加载缓存」等文案）。
+  void Function(String cacheKey, MediaCacheHit hit)? onCacheHit;
+
+  /// 为「已完整落盘的音频」登记一个不依赖远端地址的本地地址。
+  ///
+  /// 远端链接通常几分钟就失效；音频文件却按「曲目+音质」稳定存在磁盘上。
+  /// 重播同一首歌时若还要求插件重新取链，既慢又可能失败（这正是
+  /// 「播过的歌再播还走兜底」的原因）。命中本地文件时用这个入口，
+  /// 完全跳过取链。
+  ///
+  /// 返回 null 表示本地没有可用缓存（或代理未启动），调用方应正常取链。
+  String? localStreamUrl(String cacheKey) {
+    final cacheId = _hash('audio:$cacheKey');
+    if (!_hasContentSync(_audioFile(cacheId))) return null;
+    final token = _hash('local:$cacheKey');
+    // 本地命中不需要远端地址与请求头，只在文件真的存在时登记。
+    _entries[token] = _RemoteEntry(
+      url: '',
+      cacheId: cacheId,
+      contentType: null,
+      localOnly: true,
+    );
+    _pruneEntries();
+    return '$baseUrl/$_secret/local/$token';
+  }
+
+  File _audioFile(String cacheId) => File(
+    '${_audioDir.path}${Platform.pathSeparator}$cacheId.audio',
+  );
+
+  /// 同步判断本地音频缓存是否可用（调用方在播放前同步决策）。
+  ///
+  /// 只做 stat，不读内容：这里要的是「能不能直接播」，几个 KB 的残片
+  /// 交给 [_serveAudio] 的 minBytes 判断即可。
+  bool _hasContentSync(File file) {
+    try {
+      return file.existsSync() && file.lengthSync() >= _minAudioBytes;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// 登记封面并返回本地地址（同一远端地址复用同一缓存文件）。
@@ -450,7 +590,10 @@ class MediaProxyServer {
       _entries.remove(token);
       _entries[token] = entry;
       if (segments[1] == 'stream') {
-        await _serveAudio(request, entry);
+        await _serveAudio(request, entry, cacheKey: _keyOf(token));
+      } else if (segments[1] == 'local') {
+        // 纯本地命中：远端地址已失效也不影响，直接读磁盘。
+        await _serveAudio(request, entry, localOnly: true);
       } else if (segments[1] == 'cover') {
         await _serveCover(request, entry);
       } else {
@@ -467,28 +610,116 @@ class MediaProxyServer {
     }
   }
 
-  Future<void> _serveAudio(HttpRequest request, _RemoteEntry entry) async {
-    final file = File(
-      '${_root.path}${Platform.pathSeparator}audio'
-      '${Platform.pathSeparator}${entry.cacheId}.audio',
-    );
+  /// 处理音频请求：本地文件 → 链接缓存 → 取链/兜底，全部在这一层完成。
+  ///
+  /// [cacheKey] 非空表示是新式虚拟路径（播放器只知道这一条地址），
+  /// 代理需要自己决定用缓存还是向音源取链。
+  Future<void> _serveAudio(
+    HttpRequest request,
+    _RemoteEntry entry, {
+    bool localOnly = false,
+    String? cacheKey,
+  }) async {
+    final file = _audioFile(entry.cacheId);
+    // 1) 已完整落盘的音频：直接读盘，不碰网络也不取链。
     if (await _hasContent(file, minBytes: _minAudioBytes)) {
+      onCacheHit?.call(cacheKey ?? '', MediaCacheHit.file);
       await _serveFile(request, file, contentType: _guessAudioType(entry.url));
       return;
     }
-    await _proxyAudio(request, entry, file);
+    if (localOnly) {
+      // 纯本地登记却找不到文件（被容量淘汰等）：让播放器走重新取链。
+      _respondNotFound(request);
+      return;
+    }
+
+    // 2) 有播放链接缓存就直接用（不过期，失效由上游状态码判定）。
+    var remoteUrl = entry.url;
+    var headers = entry.headers;
+    final cached = cacheKey == null
+        ? null
+        : MediaLinkCache.instance?.get(cacheKey);
+    if (cached != null) {
+      remoteUrl = cached.url;
+      headers = cached.headers;
+      if (cacheKey != null) {
+        onCacheHit?.call(cacheKey, MediaCacheHit.link);
+      }
+    }
+
+    // 3) 没有缓存链接：向音源取链（含兜底）。
+    if (remoteUrl.isEmpty) {
+      final resolved = await _resolveRemote(cacheKey);
+      if (resolved == null) {
+        _respondNotFound(request);
+        return;
+      }
+      remoteUrl = resolved.url;
+      headers = resolved.headers;
+    }
+
+    var resolvedEntry = _RemoteEntry(
+      url: remoteUrl,
+      cacheId: entry.cacheId,
+      headers: headers,
+    );
+    final expired = await _proxyAudio(request, resolvedEntry, file);
+    // 链接过期：就地淘汰缓存并重新取链（可能走兜底），对播放器透明。
+    if (expired && cacheKey != null) {
+      MediaLinkCache.instance?.remove(cacheKey);
+      final retried = await _resolveRemote(cacheKey);
+      if (retried == null) return;
+      resolvedEntry = _RemoteEntry(
+        url: retried.url,
+        cacheId: entry.cacheId,
+        headers: retried.headers,
+      );
+      await _proxyAudio(request, resolvedEntry, file);
+    }
   }
 
-  /// 把远端音频边转发给播放器边写盘。
-  Future<void> _proxyAudio(
+  /// 通过上层注入的解析器取链；返回 null 表示彻底失败。
+  Future<ProxiedSource?> _resolveRemote(String? cacheKey) async {
+    if (cacheKey == null) return null;
+    final track = _tracks[cacheKey];
+    final resolver = trackResolver;
+    if (track == null || resolver == null) return null;
+    try {
+      final source = await resolver(
+        track.item,
+        track.quality,
+        onProgress: (progress) => onResolveProgress?.call(cacheKey, progress),
+      );
+      if (source == null) return null;
+      MediaLinkCache.instance?.put(cacheKey, source.url, source.headers);
+      return source;
+    } catch (e) {
+      debugPrint('[pomelo] 代理取链失败: $e');
+      return null;
+    }
+  }
+
+  /// 取链进度回调（UI 用它显示「正在取链 / 兜底」文案）。
+  void Function(String cacheKey, MediaResolveProgress progress)?
+  onResolveProgress;
+
+  /// 把远端音频边转发给播放器边写盘（支持断点续传）。
+  ///
+  /// 未完成的下载统一写 `<cacheId>.downloading`，全部收完才 rename 成
+  /// `<cacheId>.audio`：查缓存只认后者，因此半截文件永远不会被当成可播资源。
+  Future<bool> _proxyAudio(
     HttpRequest request,
     _RemoteEntry entry,
     File cacheFile,
   ) async {
     final client = _newHttpClient();
     IOSink? sink;
-    File? part;
+    final part = File('${cacheFile.path}.downloading');
+    var resumable = false;
     try {
+      // 有残片就尝试偏移续传；上游不支持（回 200 全量）时会重新从头写。
+      var resumeFrom = await _hasContent(part) ? await part.length() : 0;
+
       final upstreamRequest = await client.getUrl(Uri.parse(entry.url));
       _applyHeaders(upstreamRequest, entry.headers);
       final rawRange = request.headers.value(HttpHeaders.rangeHeader)?.trim();
@@ -497,40 +728,81 @@ class MediaProxyServer {
       final fullFromStart = rawRange == null || rawRange == 'bytes=0-';
       if (!fullFromStart) {
         upstreamRequest.headers.set(HttpHeaders.rangeHeader, rawRange);
+      } else if (resumeFrom > 0) {
+        upstreamRequest.headers.set(
+          HttpHeaders.rangeHeader,
+          'bytes=$resumeFrom-',
+        );
       }
       final upstream = await upstreamRequest.close();
 
-      final response = request.response;
-      response.statusCode = upstream.statusCode;
-      response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
-      response.headers.set(
-        HttpHeaders.contentTypeHeader,
-        upstream.headers.contentType?.toString() ?? _guessAudioType(entry.url),
-      );
-      final contentRange = upstream.headers.value(
-        HttpHeaders.contentRangeHeader,
-      );
-      if (contentRange != null) {
-        response.headers.set(HttpHeaders.contentRangeHeader, contentRange);
+      // 链接过期（签名失效）时上游不会给内容：交给调用方重取链接。
+      if (_isLinkExpired(upstream.statusCode)) {
+        await upstream.drain<void>();
+        debugPrint('[pomelo] 播放链接已过期(${upstream.statusCode})');
+        onLinkExpired?.call(entry.cacheId);
+        if (entry.cacheKey != null) {
+          onResolveProgress?.call(entry.cacheKey!, const LinkExpiredProgress());
+        }
+        // 残片可能来自旧链接，续传没有意义，丢弃。
+        try {
+          if (await part.exists()) await part.delete();
+        } catch (_) {
+          // 忽略。
+        }
+        // 不关闭响应：交给调用方重新取链后再写。
+        return true;
       }
+
+      // 上游不认续传（回 200 全量）时只能重下。
+      if (resumeFrom > 0 && upstream.statusCode != HttpStatus.partialContent) {
+        resumeFrom = 0;
+        try {
+          if (await part.exists()) await part.delete();
+        } catch (_) {
+          // 忽略。
+        }
+      }
+      resumable = resumeFrom > 0 && upstream.statusCode == HttpStatus.partialContent;
+
+      final response = request.response;
       final length = upstream.contentLength;
-      if (length >= 0) response.headers.contentLength = length;
+      response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+      final contentTypeHeader =
+          upstream.headers.contentType?.toString() ?? _guessAudioType(entry.url);
+      response.headers.set(HttpHeaders.contentTypeHeader, contentTypeHeader);
+
+      if (resumable) {
+        // 从断点续传时告诉播放器真实的总长度与起点。
+        final total = length >= 0 ? resumeFrom + length : -1;
+        response.statusCode = HttpStatus.ok;
+        if (total >= 0) {
+          response.headers.contentLength = total;
+        }
+        // 播放器从 0 请求，需要把已有的残片先补上。
+        await response.addStream(part.openRead(0, resumeFrom));
+      } else {
+        response.statusCode = upstream.statusCode;
+        final contentRange = upstream.headers.value(
+          HttpHeaders.contentRangeHeader,
+        );
+        if (contentRange != null) {
+          response.headers.set(HttpHeaders.contentRangeHeader, contentRange);
+        }
+        if (length >= 0) response.headers.contentLength = length;
+      }
 
       // 只有「完整 200、长度已知且看起来确实是音频」才落盘；
       // 拖动产生的区间请求、错误页（text/html 等）一律只透传不缓存。
-      final contentType = upstream.headers.contentType?.mimeType ?? '';
+      final mime = upstream.headers.contentType?.mimeType ?? '';
       final cacheable =
           fullFromStart &&
           upstream.statusCode == HttpStatus.ok &&
           length >= _minAudioBytes &&
-          _looksLikeAudio(contentType);
+          _looksLikeAudio(mime);
       if (cacheable) {
         await cacheFile.parent.create(recursive: true);
-        // 每次请求用独立的 .part，避免并发写同一临时文件。
-        part = File(
-          '${cacheFile.path}.${DateTime.now().microsecondsSinceEpoch}.part',
-        );
-        sink = part.openWrite();
+        sink = part.openWrite(mode: resumable ? FileMode.append : FileMode.write);
       }
 
       // 客户端中途断开（拖动、切歌）时，尽快停止拉取上游。
@@ -552,23 +824,22 @@ class MediaProxyServer {
       sink = null;
       if (!clientGone) await response.close();
 
-      if (part != null) {
-        final usable = !clientGone && received >= _minAudioBytes;
-        if (!usable) {
-          // 传输不完整：丢弃残片，避免下次播放读到半个文件。
+      if (cacheable) {
+        // 客户端中途断开（拖动/切歌）不代表下载失败：残片留着下次续传。
+        final finished =
+            !clientGone && (length < 0 || received >= length || resumable);
+        if (finished) {
           try {
-            await part.delete();
-          } catch (_) {
-            // 忽略。
+            if (await cacheFile.exists()) {
+              await part.delete();
+            } else {
+              await part.rename(cacheFile.path);
+            }
+            unawaited(enforceLimit());
+          } catch (e) {
+            debugPrint('[pomelo] 归档音频缓存失败: $e');
           }
-        } else if (await cacheFile.exists()) {
-          await part.delete();
-        } else {
-          await part.rename(cacheFile.path);
         }
-        part = null;
-        // 新增缓存后检查上限，超了就按最久未使用淘汰。
-        unawaited(enforceLimit());
       }
     } catch (e) {
       debugPrint('[pomelo] 代理音频失败: $e');
@@ -576,13 +847,6 @@ class MediaProxyServer {
         await sink?.close();
       } catch (_) {
         // 忽略。
-      }
-      if (part != null) {
-        try {
-          if (await part.exists()) await part.delete();
-        } catch (_) {
-          // 忽略。
-        }
       }
       try {
         await request.response.close();
@@ -592,7 +856,15 @@ class MediaProxyServer {
     } finally {
       client.close();
     }
+    return false;
   }
+
+  /// 这些状态码通常意味着「URL 签名失效」，需要重新向音源取链。
+  static bool _isLinkExpired(int statusCode) =>
+      statusCode == HttpStatus.unauthorized ||
+      statusCode == HttpStatus.forbidden ||
+      statusCode == HttpStatus.notFound ||
+      statusCode == HttpStatus.gone;
 
   Future<void> _serveCover(HttpRequest request, _RemoteEntry entry) async {
     final file = _coverFile(entry.cacheId);
