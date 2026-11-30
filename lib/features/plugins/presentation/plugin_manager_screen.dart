@@ -340,7 +340,7 @@ class _PluginManagerScreenState extends ConsumerState<PluginManagerScreen> {
         ? loaded.sources.map((s) => s.name).join(' · ')
         : loaded.sourceKeys.join(' · ');
     final format = loaded.isPm
-        ? 'PM V1'
+        ? 'PM'
         : (loaded.isLxCompat ? 'LX' : 'MusicFree');
     final lines = <(String, String)>[
       ('格式', format),
@@ -788,17 +788,25 @@ class _PluginCard extends StatelessWidget {
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      Container(
-                        width: 36,
-                        height: 36,
-                        decoration: BoxDecoration(
-                          color: AppIconBadge.background(scheme),
-                          borderRadius: AppRadius.badgeBorder,
-                        ),
-                        child: Icon(
-                          Icons.extension_rounded,
-                          size: 20,
-                          color: AppIconBadge.foreground(scheme),
+                      // 图标本身就是排序手柄：长按拖动调整优先级，
+                      // 省掉右侧单独一列手柄占用的横向空间。
+                      ReorderableDragStartListener(
+                        index: index,
+                        child: Tooltip(
+                          message: '拖动调整顺序',
+                          child: Container(
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: AppIconBadge.background(scheme),
+                              borderRadius: AppRadius.badgeBorder,
+                            ),
+                            child: Icon(
+                              Icons.drag_indicator_rounded,
+                              size: 20,
+                              color: AppIconBadge.foreground(scheme),
+                            ),
+                          ),
                         ),
                       ),
                       const SizedBox(width: AppSpacing.md),
@@ -907,18 +915,6 @@ class _PluginCard extends StatelessWidget {
                   const PopupMenuItem(value: 'delete', child: Text('删除插件')),
                 ],
               ),
-              ReorderableDragStartListener(
-                index: index,
-                child: SizedBox(
-                  width: 40,
-                  height: 40,
-                  child: Icon(
-                    Icons.drag_indicator_rounded,
-                    size: 20,
-                    color: muted,
-                  ),
-                ),
-              ),
             ],
           ),
           if (plugin.hasUpdate)
@@ -946,21 +942,6 @@ class _PluginCard extends StatelessWidget {
                 ],
               ),
             ),
-          if (plugin.canProvideMediaSource) ...[
-            const SizedBox(height: AppSpacing.xs),
-            _SwitchRow(
-              label: '允许兜底取链',
-              subtitle: '本插件失败时可用其他插件补齐链接',
-              value: plugin.allowFallback,
-              onChanged: busy ? null : onToggleFallback,
-            ),
-            _SwitchRow(
-              label: '插件自行解析链接',
-              subtitle: '关闭后由 pomelo 统一解析',
-              value: !plugin.disableResolve,
-              onChanged: busy ? null : (v) => onToggleResolve(!v),
-            ),
-          ],
           if (!plugin.enabled)
             Padding(
               padding: const EdgeInsets.only(top: AppSpacing.xs),
@@ -971,61 +952,6 @@ class _PluginCard extends StatelessWidget {
             ),
         ],
       ),
-    );
-  }
-}
-
-/// 轻量开关行:文字在左、Switch 在右,替代原来的 FilterChip。
-class _SwitchRow extends StatelessWidget {
-  const _SwitchRow({
-    required this.label,
-    required this.subtitle,
-    required this.value,
-    required this.onChanged,
-  });
-
-  final String label;
-  final String subtitle;
-  final bool value;
-  final ValueChanged<bool>? onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                label,
-                style: const TextStyle(
-                  fontSize: AppText.rowSubtitle,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              Text(
-                subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: AppText.compact,
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-        ),
-        SizedBox(
-          width: 44,
-          height: 36,
-          child: FittedBox(
-            fit: BoxFit.contain,
-            child: Switch(value: value, onChanged: onChanged),
-          ),
-        ),
-      ],
     );
   }
 }

@@ -105,7 +105,7 @@ class PlayerActions {
   bool _searchHasMore = false;
   bool get searchHasMore => _searchHasMore;
 
-  /// 同一次返回内按 identity 去重；只有 PM v1 条目带 `_identity`。
+  /// 同一次返回内按 identity 去重；只有 PM 条目带 `_identity`。
   static List<Map<String, dynamic>> _dedupeTracks(
     List<Map<String, dynamic>> items,
   ) {

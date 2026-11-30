@@ -1,7 +1,7 @@
 /**
  * 这个文件不再是可用的插件模板。
  *
- * Pomelo 自有插件格式（PM v1）的规范见 docs/plugin-format.md，
+ * Pomelo 自有插件格式（PM）的规范见 docs/plugin-format.md，
  * 可运行的模板项目见 modules/pomelo-plugin（TypeScript + esbuild）。
  *
  * 快速开始：

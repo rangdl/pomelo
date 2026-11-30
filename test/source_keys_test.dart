@@ -109,7 +109,7 @@ void main() {
     });
   });
 
-  group('PM v1 identity', () {
+  group('PM identity', () {
     PluginRecord pmPlugin({String id = 'pm.a', String idSpace = 'shared'}) {
       return PluginRecord(
         id: id,

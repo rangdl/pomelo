@@ -47,34 +47,34 @@ class PluginLoadResult {
   /// 插件格式：`pm` / `musicfree` / `lx`。
   final String format;
 
-  /// 是否 PM v1 插件。
+  /// 是否 PM 插件。
   final bool isPm;
 
-  /// PM v1 声明的 id；其它格式为空。
+  /// PM 声明的 id；其它格式为空。
   final String id;
 
-  /// PM v1 API 版本。
+  /// PM API 版本。
   final int? apiVersion;
 
-  /// PM v1 最低宿主版本。
+  /// PM 最低宿主版本。
   final String? minHostVersion;
 
-  /// PM v1 声明实现的能力。
+  /// PM 声明实现的能力。
   final List<String> capabilities;
 
-  /// PM v1 声明的音源。
+  /// PM 声明的音源。
   final List<PluginSource> sources;
 
-  /// PM v1 设置表单 schema。
+  /// PM 设置表单 schema。
   final List<Map<String, dynamic>> settingsSchema;
 
-  /// PM v1 登录方式声明（`login.methods`）。
+  /// PM 登录方式声明（`login.methods`）。
   final List<Map<String, dynamic>> loginMethods;
 
   final String? homepage;
   final String? icon;
 
-  /// PM v1 的 update 声明（`{url, changelogUrl?}`）。
+  /// PM 的 update 声明（`{url, changelogUrl?}`）。
   final Map<dynamic, dynamic>? update;
 
   /// 非致命提示。
@@ -144,7 +144,7 @@ class PomeloPluginRuntime {
   /// 当前插件格式：`pm` / `musicfree` / `lx`。
   String format = 'musicfree';
 
-  /// PM v1 插件的声明 id。
+  /// PM 插件的声明 id。
   String pluginId = '';
 
   bool get isPm => format == 'pm';
@@ -464,7 +464,7 @@ class PomeloPluginRuntime {
     return {'isEnd': true, 'data': const []};
   }
 
-  /// 把 PM v1 的 `Page<T>` 转成宿主内部沿用的 `{isEnd, data}`。
+  /// 把 PM 的 `Page<T>` 转成宿主内部沿用的 `{isEnd, data}`。
   ({List<Map<String, dynamic>> data, bool isEnd}) _pmPage(dynamic result) {
     if (result is Map) {
       final items = result['items'];
@@ -779,7 +779,7 @@ class PomeloPluginRuntime {
     return const [];
   }
 
-  /// PM v1：`{pinned: Tag[], groups: [{title, tags: Tag[]}]}` → 带 `_group` 的平铺列表。
+  /// PM：`{pinned: Tag[], groups: [{title, tags: Tag[]}]}` → 带 `_group` 的平铺列表。
   static List<Map<String, dynamic>> _flattenPmSheetTags(dynamic result) {
     if (result is! Map) return _flattenSheetTags(result);
     final tags = <Map<String, dynamic>>[];

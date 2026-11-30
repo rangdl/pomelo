@@ -84,7 +84,7 @@ void main() {
 
   test('类型包含 pm / musicfree / lx，旧的 official 按 id 归类', () {
     expect(PluginOrigin.values.map((o) => o.label), [
-      'PM V1',
+      'PM',
       'MusicFree',
       'LX',
     ]);

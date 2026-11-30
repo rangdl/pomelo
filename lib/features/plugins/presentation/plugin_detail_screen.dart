@@ -217,7 +217,7 @@ class _PluginDetailScreenState extends ConsumerState<PluginDetailScreen> {
     }
   }
 
-  /// 按 PM v1 的 settings schema 渲染设置表单。
+  /// 按 PM 的 settings schema 渲染设置表单。
   Future<void> _editSettings(PluginRecord plugin) async {
     final schema = plugin.settingsSchema;
     if (schema.isEmpty) return;
@@ -450,21 +450,35 @@ class _PluginDetailScreenState extends ConsumerState<PluginDetailScreen> {
                   subtitle: plugin.version.isEmpty ? '未知' : plugin.version,
                   showChevron: false,
                 ),
+                // 顺序：先看插件自报什么，再看用户覆盖成什么——
+                // 「声明 → 覆盖」符合阅读习惯，改动前把覆盖放在前面容易误读成默认值。
+                // PM 插件用 sources[].name 展示（比 sourceKeys 的 key 更准确），
+                // 所以此时不再重复显示「脚本自报音源」。
+                if (plugin.isPm && plugin.sources.isNotEmpty)
+                  SettingsItem(
+                    icon: Icons.graphic_eq_rounded,
+                    title: '插件声明的音源',
+                    subtitle: plugin.sources
+                        .map((s) => '${s.name}（${s.key}）')
+                        .join('、'),
+                    showChevron: false,
+                  )
+                else
+                  SettingsItem(
+                    icon: Icons.extension_rounded,
+                    title: '脚本自报音源',
+                    subtitle: plugin.sourceKeys.isEmpty
+                        ? '无'
+                        : plugin.sourceKeys.join(' · '),
+                    showChevron: false,
+                  ),
                 SettingsItem(
                   icon: Icons.tag_rounded,
                   title: '音源标识',
                   subtitle: effective.isEmpty
                       ? '未识别'
-                      : effective.map(sourceKeyLabel).join(' · '),
+                      : '${effective.map(sourceKeyLabel).join(' · ')}（覆盖上面）',
                   onTap: _busy ? null : () => _editSourceKeys(plugin),
-                ),
-                SettingsItem(
-                  icon: Icons.extension_rounded,
-                  title: '脚本自报音源',
-                  subtitle: plugin.sourceKeys.isEmpty
-                      ? '无'
-                      : plugin.sourceKeys.join(' · '),
-                  showChevron: false,
                 ),
                 if (plugin.userVariableDefs.isNotEmpty)
                   SettingsItem(
@@ -474,14 +488,6 @@ class _PluginDetailScreenState extends ConsumerState<PluginDetailScreen> {
                         ? '未设置（使用插件默认值）'
                         : '已设置 ${plugin.userVariables.length} 项',
                     onTap: _busy ? null : () => _editUserVariables(plugin),
-                  ),
-                if (plugin.isPm && plugin.sources.isNotEmpty)
-                  SettingsItem(
-                    icon: Icons.graphic_eq_rounded,
-                    title: '音源',
-                    subtitle: plugin.sources
-                        .map((s) => '${s.name}（${s.key}）')
-                        .join('、'),
                   ),
                 if (plugin.isPm && plugin.settingsSchema.isNotEmpty)
                   SettingsItem(

@@ -372,7 +372,7 @@ class _WorkerEngine {
     // MusicFree 原始插件依赖 require("axios"/"he")，由兼容层在运行时注册。
     _js.evaluate(MusicfreeCompat.bootstrap);
     _js.evaluate(LxCompat.bridge);
-    // PM v1 的全局命名空间：必须在插件源码执行前注入。
+    // PM 的全局命名空间：必须在插件源码执行前注入。
     _js.evaluate(
       PmCompat.prelude(
         pluginId: name,
@@ -407,7 +407,7 @@ $source
     _js.evaluate(MusicfreeCompat.normalizeExports);
     _loaded = true;
 
-    // ---- PM v1 -----------------------------------------------------------
+    // ---- PM -----------------------------------------------------------
     final pmRaw = _evalRaw(PmCompat.reflect);
     if (pmRaw is Map) {
       final count = pmRaw['count'] is int ? pmRaw['count'] as int : 0;
@@ -497,7 +497,7 @@ $source
         'initialized': true,
         'initError': null,
         'warning': pmRaw['moduleExportsTouched'] == true
-            ? 'PM v1 插件同时写入了 module.exports，已按 PM 处理'
+            ? 'PM 插件同时写入了 module.exports，已按 PM 处理'
             : null,
       };
     }
@@ -800,7 +800,7 @@ $source
     throw StateError('调用 $method 超时');
   }
 
-  /// PM v1 调用：`fn(ctx, params)`，错误码随异常一起回传。
+  /// PM 调用：`fn(ctx, params)`，错误码随异常一起回传。
   Future<dynamic> _invokePm(
     String method,
     List<dynamic> args,

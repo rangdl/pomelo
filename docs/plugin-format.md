@@ -6,7 +6,7 @@
 
 ## 1. 概述
 
-Pomelo 插件格式 v1（下称 PM v1）是 Pomelo 自有的单文件插件格式。设计原则：
+Pomelo 插件格式 v1（下称 PM）是 Pomelo 自有的单文件插件格式。设计原则：
 
 1. **单文件交付**：构建产物只有一个 `.js`，直接安装，无 zip、无 manifest 文件、无资源目录。
 2. **纯自有结构**：不出现 `platform`、`sourceKeys`、`qualitys`、`musicList`、`isEnd` 等 MusicFree 兼容字段。
@@ -440,13 +440,13 @@ private 源：identity = pluginId  + ':' + sourceKey + ':' + id
 
 ```text
 执行脚本后：
-1. 捕获到 pm.definePlugin → PM v1
+1. 捕获到 pm.definePlugin → PM
 2. 否则 module.exports 含函数 → MusicFree 兼容（走 docs/compat/musicfree.md）
 3. 否则出现 lx.send('inited') → LX（走 docs/compat/lx.md）
 4. 都不满足 → 报错
 ```
 
-三条路径完全独立，PM v1 不为兼容做任何妥协。
+三条路径完全独立，PM 不为兼容做任何妥协。
 
 ### 9.2 记录模型
 
@@ -520,7 +520,7 @@ await build({
 | lib/features/plugins/data/plugin_repository.dart | 校验后落库；`update.url` 检查更新；v1 不做平台名推断 |
 | lib/features/plugins/domain/track_origin.dart + source_keys.dart | 按 identity 规则打标记；删除 v1 的平台推断，保留 legacy 推断不动 |
 | 搜索聚合 / play_queue / 收藏 | 去重 key 换成第 8 节 identity 函数（单一工具方法） |
-| lib/features/plugins/presentation/plugin_manager_screen.dart | `PM V1` / `MusicFree` / `LX` 徽章；安装预览弹窗；详情页展示 sources/capabilities/homepage；设置表单按 schema 渲染 |
+| lib/features/plugins/presentation/plugin_manager_screen.dart | `PM` / `MusicFree` / `LX` 徽章；安装预览弹窗；详情页展示 sources/capabilities/homepage；设置表单按 schema 渲染 |
 | lib/features/playback/application/player_actions.dart | 按 `error.code` 分流兜底；owner-first 逻辑沿用 |
 | lib/features/home/presentation/home_sections.dart | 榜单按 `TopListGroup` 分组渲染；新增「为你推荐」区块消费可选方法 `getRecommend` |
 | lib/features/plugins/presentation/toplists_screen.dart | 榜单页按分组渲染 |
@@ -554,12 +554,12 @@ modules/pomelo-plugin/
 
 | 类型 | 识别 | 处理 |
 |---|---|---|
-| PM v1 | 捕获到 `pm.definePlugin` | 本规范 |
+| PM | 捕获到 `pm.definePlugin` | 本规范 |
 | MusicFree | 无 `pm.definePlugin`，`module.exports` 有函数 | docs/compat/musicfree.md，原样保留 |
 | LX | `lx.send('inited')` | docs/compat/lx.md，原样保留 |
 
 - 现有 13 个自有插件与 LX 脚本不迁移、不受影响。
-- legacy 兼容层中的平台名推断逻辑保持不动；PM v1 不引入任何平台相关内容。
+- legacy 兼容层中的平台名推断逻辑保持不动；PM 不引入任何平台相关内容。
 - 三轨长期并存，统一落在同一 `PluginRecord` 模型。
 
 ## 14. 验收标准

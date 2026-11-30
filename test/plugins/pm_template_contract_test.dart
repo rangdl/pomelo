@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pomelo/features/plugins/domain/plugin_definition.dart';
 import 'package:pomelo/features/plugins/runtime/pomelo_plugin_runtime.dart';
 
-/// PM v1 模板契约测试：用真实运行时加载 `modules/pomelo-plugin/dist/plugin.js`。
+/// PM 模板契约测试：用真实运行时加载 `modules/pomelo-plugin/dist/plugin.js`。
 ///
 /// 前置条件：先在 modules/pomelo-plugin 下执行 `npm run build`。
 /// CI 顺序：`npm ci → npm run build → flutter test`。
@@ -50,7 +50,7 @@ void main() {
   tearDownAll(() => server.close(force: true));
 
   test(
-    'PM v1 模板：声明解析、搜索、取链、歌词',
+    'PM 模板：声明解析、搜索、取链、歌词',
     () async {
     final source = File(
       'modules/pomelo-plugin/dist/plugin.js',

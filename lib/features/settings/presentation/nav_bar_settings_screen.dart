@@ -55,11 +55,17 @@ class _NavBarSettingsScreenState extends ConsumerState<NavBarSettingsScreen> {
             const SectionHeader('导航切换动画'),
             GroupCard(
               children: [
-                SettingsItem(
+                SettingsSelect<NavAnimationStyle>(
                   icon: Icons.animation_rounded,
                   title: '动画风格',
-                  subtitle: style.label,
-                  onTap: () => _pickStyle(style),
+                  current: style,
+                  description: '选完可用上方预览的「重放动画」查看效果。',
+                  options: [
+                    for (final s in NavAnimationStyle.values)
+                      SelectionOption(value: s, label: s.label),
+                  ],
+                  onChanged: (v) =>
+                      ref.read(navAnimationProvider.notifier).set(v),
                 ),
               ],
             ),
@@ -182,21 +188,6 @@ class _NavBarSettingsScreenState extends ConsumerState<NavBarSettingsScreen> {
     );
   }
 
-  Future<void> _pickStyle(NavAnimationStyle current) async {
-    final picked = await showSelectionSheet<NavAnimationStyle>(
-      context: context,
-      title: '动画风格',
-      current: current,
-      description: '选完可用上方预览的「重放动画」查看效果。',
-      options: [
-        for (final style in NavAnimationStyle.values)
-          SelectionOption(value: style, label: style.label),
-      ],
-    );
-    if (picked != null) {
-      await ref.read(navAnimationProvider.notifier).set(picked);
-    }
-  }
 }
 
 /// 带标题与数值的滑杆行。

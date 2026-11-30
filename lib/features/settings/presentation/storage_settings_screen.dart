@@ -63,11 +63,18 @@ class _StorageSettingsScreenState extends ConsumerState<StorageSettingsScreen> {
                     error: (_, _) => '统计失败',
                   ),
                 ),
-                SettingsItem(
+                SettingsSelect<CacheLimitOption>(
                   icon: Icons.data_usage_rounded,
                   title: '缓存上限',
-                  subtitle: cacheLimit.label,
-                  onTap: () => _pickCacheLimit(cacheLimit),
+                  current: cacheLimit,
+                  options: [
+                    for (final o in CacheLimitOption.values)
+                      SelectionOption(value: o, label: o.label),
+                  ],
+                  onChanged: (v) async {
+                    await ref.read(cacheLimitProvider.notifier).set(v);
+                    ref.invalidate(cacheUsageProvider);
+                  },
                 ),
                 SettingsItem(
                   icon: Icons.folder_open_rounded,
@@ -179,22 +186,6 @@ class _StorageSettingsScreenState extends ConsumerState<StorageSettingsScreen> {
         ),
       ],
     );
-  }
-
-  Future<void> _pickCacheLimit(CacheLimitOption current) async {
-    final picked = await showSelectionSheet<CacheLimitOption>(
-      context: context,
-      title: '缓存上限',
-      current: current,
-      options: [
-        for (final option in CacheLimitOption.values)
-          SelectionOption(value: option, label: option.label),
-      ],
-    );
-    if (picked != null) {
-      await ref.read(cacheLimitProvider.notifier).set(picked);
-      ref.invalidate(cacheUsageProvider);
-    }
   }
 
   /// 清理缓存:先二次确认,再按行统计 loading。

@@ -12,7 +12,6 @@ import '../../../shared/settings/theme_mode.dart';
 import '../../../shared/settings/tls_policy.dart';
 import '../../../shared/settings/settings_store.dart';
 import '../../../shared/ui/tokens.dart';
-import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../../playback/presentation/playback_providers.dart';
 
@@ -62,11 +61,17 @@ class _PlaybackSettingsScreenState
             const SectionHeader('播放'),
             GroupCard(
               children: [
-                SettingsItem(
+                // 4 档 → 移动端底部 sheet / 桌面端下拉。
+                SettingsSelect<AudioQuality>(
                   icon: Icons.graphic_eq_rounded,
                   title: '默认音质',
-                  subtitle: quality.label,
-                  onTap: () => _pickQuality(quality),
+                  current: quality,
+                  options: [
+                    for (final q in AudioQuality.values)
+                      SelectionOption(value: q, label: q.label),
+                  ],
+                  onChanged: (v) =>
+                      ref.read(audioQualityProvider.notifier).set(v),
                 ),
                 SettingsItem(
                   icon: Icons.volume_up_rounded,
@@ -100,21 +105,33 @@ class _PlaybackSettingsScreenState
                       .read(openPlayerOnPlayProvider.notifier)
                       .set(!openPlayerOnPlay),
                 ),
-                SettingsItem(
+                // 11 档 → 移动端底部 sheet / 桌面端下拉。
+                SettingsSelect<int>(
                   icon: Icons.skip_next_rounded,
                   title: '连续失败停止',
-                  subtitle: failureLimit.value == 0
-                      ? '取链失败即暂停，不跳下一首'
-                      : '顺序播放连续 ${failureLimit.value} 首取链失败后停止',
-                  onTap: () => _pickFailureLimit(failureLimit.value),
+                  current: failureLimit.value,
+                  description: '只在顺序播放自动切歌时计数，手动点播不受影响。',
+                  options: [
+                    for (var i = 0; i <= 10; i++)
+                      SelectionOption(
+                        value: i,
+                        label: i == 0 ? '失败即暂停' : '连续 $i 首后停止',
+                      ),
+                  ],
+                  onChanged: (v) =>
+                      ref.read(consecutiveFailureLimitProvider.notifier).set(v),
                 ),
                 // 仅 iOS：控制中心 / 锁屏媒体卡是否显示歌词及所在位置。
+                // 3 个选项 → 点击轮询，不再弹层。
                 if (Platform.isIOS)
-                  SettingsItem(
+                  CycleSettingItem<LockScreenLyricMode>(
                     icon: Icons.lyrics_rounded,
                     title: '控制中心显示歌词',
-                    subtitle: lockLyricMode.label,
-                    onTap: () => _pickLockLyricMode(lockLyricMode),
+                    values: LockScreenLyricMode.values,
+                    current: lockLyricMode,
+                    labelOf: (v) => v.label,
+                    onChanged: (v) =>
+                        ref.read(lockScreenLyricModeProvider.notifier).set(v),
                   ),
               ],
             ),
@@ -122,11 +139,16 @@ class _PlaybackSettingsScreenState
             const SectionHeader('网络'),
             GroupCard(
               children: [
-                SettingsItem(
+                // 2 个选项 → 点击轮询。
+                CycleSettingItem<TlsPolicy>(
                   icon: Icons.verified_user_outlined,
                   title: '证书校验',
-                  subtitle: tlsPolicy.label,
-                  onTap: () => _pickTlsPolicy(tlsPolicy),
+                  values: TlsPolicy.values,
+                  current: tlsPolicy,
+                  labelOf: (v) => v.label,
+                  subtitleOf: (v) => v.description,
+                  onChanged: (v) =>
+                      ref.read(tlsPolicyProvider.notifier).set(v),
                 ),
               ],
             ),
@@ -134,63 +156,6 @@ class _PlaybackSettingsScreenState
         ),
       ),
     );
-  }
-
-  /// 选择证书校验策略。
-  ///
-  /// 部分音源 / 图床的 CDN 证书与域名不匹配，严格校验下封面会整片加载失败、
-  /// 个别音源播不了。是否放宽是安全取舍，交由用户决定，并在选择时写清代价。
-  Future<void> _pickTlsPolicy(TlsPolicy current) async {
-    final picked = await showAppModal<TlsPolicy>(
-      context: context,
-      title: '证书校验',
-      isScrollControlled: true,
-      body: (ctx) => Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '部分音源的 CDN 证书与域名不匹配，严格校验下这些封面和音频会直接失败。'
-            '放宽后连接仍然加密，但无法防御中间人攻击，请只在你信任网络环境时开启。',
-            style: TextStyle(
-              fontSize: AppText.rowSubtitle,
-              color: Theme.of(ctx).colorScheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: AppSpacing.md),
-          RadioGroup<TlsPolicy>(
-            groupValue: current,
-            onChanged: (v) => Navigator.pop(ctx, v),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final policy in TlsPolicy.values)
-                  RadioListTile<TlsPolicy>(
-                    value: policy,
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(policy.label),
-                    subtitle: Text(
-                      policy.description,
-                      style: TextStyle(fontSize: AppText.rowSubtitle),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ],
-      ),
-      actions: (ctx) => [
-        TextButton(
-          onPressed: () => Navigator.pop(ctx),
-          child: const Text('取消'),
-        ),
-      ],
-    );
-    if (picked == null || !mounted) return;
-    await ref.read(tlsPolicyProvider.notifier).set(picked);
-    if (mounted) {
-      TopToast.show(picked == TlsPolicy.insecure ? '已放宽证书校验' : '已恢复严格校验');
-    }
   }
 
   /// 睡眠定时器副标题：显示剩余时间。
@@ -280,50 +245,4 @@ class _PlaybackSettingsScreenState
     }
   }
 
-  /// 顺序播放连续取链失败多少首后停止（0 = 不跳下一首）。
-  Future<void> _pickFailureLimit(int current) async {
-    final picked = await showSelectionSheet<int>(
-      context: context,
-      title: '连续失败停止',
-      current: current,
-      description: '只在顺序播放自动切歌时计数，手动点播不受影响。',
-      options: [
-        for (var i = 0; i <= 10; i++)
-          SelectionOption(value: i, label: i == 0 ? '0 首（失败即暂停）' : '$i 首'),
-      ],
-    );
-    if (picked != null) {
-      await ref.read(consecutiveFailureLimitProvider.notifier).set(picked);
-    }
-  }
-
-  Future<void> _pickLockLyricMode(LockScreenLyricMode current) async {
-    final picked = await showSelectionSheet<LockScreenLyricMode>(
-      context: context,
-      title: '控制中心显示歌词',
-      current: current,
-      options: [
-        for (final m in LockScreenLyricMode.values)
-          SelectionOption(value: m, label: m.label),
-      ],
-    );
-    if (picked != null) {
-      await ref.read(lockScreenLyricModeProvider.notifier).set(picked);
-    }
-  }
-
-  Future<void> _pickQuality(AudioQuality current) async {
-    final picked = await showSelectionSheet<AudioQuality>(
-      context: context,
-      title: '默认音质',
-      current: current,
-      options: [
-        for (final q in AudioQuality.values)
-          SelectionOption(value: q, label: q.label),
-      ],
-    );
-    if (picked != null) {
-      await ref.read(audioQualityProvider.notifier).set(picked);
-    }
-  }
 }

@@ -95,9 +95,9 @@ final pluginRuntimeProvider =
         await rt.loadPlugin(
           plugin.source,
           name: plugin.platform,
-          // PM v1 用类型化 settings；其它格式沿用字符串变量注入。
+          // PM 用类型化 settings；其它格式沿用字符串变量注入。
           userVariables: plugin.isPm ? plugin.settings : plugin.userVariables,
-          // PM v1 登录凭证由宿主托管，注入插件 `ctx.auth`。
+          // PM 登录凭证由宿主托管，注入插件 `ctx.auth`。
           auth: plugin.isPm ? plugin.authCredentials : null,
         );
       } catch (_) {

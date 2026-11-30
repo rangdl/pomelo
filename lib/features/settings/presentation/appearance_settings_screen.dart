@@ -40,11 +40,15 @@ class AppearanceSettingsScreen extends ConsumerWidget {
             const SectionHeader('外观'),
             GroupCard(
               children: [
-                SettingsItem(
+                // 3 个选项 → 点击轮询。
+                CycleSettingItem<ThemeModeOption>(
                   icon: Icons.dark_mode_rounded,
                   title: '主题模式',
-                  subtitle: themeMode.label,
-                  onTap: () => _pickThemeMode(context, ref, themeMode),
+                  values: ThemeModeOption.values,
+                  current: themeMode,
+                  labelOf: (v) => v.label,
+                  onChanged: (v) =>
+                      ref.read(themeModeOptionProvider.notifier).set(v),
                 ),
                 SettingsItem(
                   icon: Icons.palette_rounded,
@@ -87,11 +91,15 @@ class AppearanceSettingsScreen extends ConsumerWidget {
             const SectionHeader('首页'),
             GroupCard(
               children: [
-                SettingsItem(
+                // 2 个选项 → 点击轮询。
+                CycleSettingItem<HomeSectionOrder>(
                   icon: Icons.view_agenda_rounded,
                   title: '首页区块顺序',
-                  subtitle: homeOrder.label,
-                  onTap: () => _pickHomeOrder(context, ref, homeOrder),
+                  values: HomeSectionOrder.values,
+                  current: homeOrder,
+                  labelOf: (v) => v.label,
+                  onChanged: (v) =>
+                      ref.read(homeSectionOrderProvider.notifier).set(v),
                 ),
               ],
             ),
@@ -99,45 +107,6 @@ class AppearanceSettingsScreen extends ConsumerWidget {
         ),
       ),
     );
-  }
-
-  /// 首页推荐歌单与榜单的上下顺序。
-  Future<void> _pickHomeOrder(
-    BuildContext context,
-    WidgetRef ref,
-    HomeSectionOrder current,
-  ) async {
-    final picked = await showSelectionSheet<HomeSectionOrder>(
-      context: context,
-      title: '首页区块顺序',
-      current: current,
-      options: [
-        for (final order in HomeSectionOrder.values)
-          SelectionOption(value: order, label: order.label),
-      ],
-    );
-    if (picked != null) {
-      await ref.read(homeSectionOrderProvider.notifier).set(picked);
-    }
-  }
-
-  Future<void> _pickThemeMode(
-    BuildContext context,
-    WidgetRef ref,
-    ThemeModeOption current,
-  ) async {
-    final picked = await showSelectionSheet<ThemeModeOption>(
-      context: context,
-      title: '主题模式',
-      current: current,
-      options: [
-        for (final mode in ThemeModeOption.values)
-          SelectionOption(value: mode, label: mode.label),
-      ],
-    );
-    if (picked != null) {
-      await ref.read(themeModeOptionProvider.notifier).set(picked);
-    }
   }
 
   /// 主题色选择弹层:色板网格,选中项打勾。

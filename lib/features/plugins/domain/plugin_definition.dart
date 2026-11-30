@@ -1,7 +1,7 @@
 import '../runtime/pomelo_plugin_runtime.dart';
 import 'plugin_source.dart';
 
-/// PM v1 支持的 API 版本。
+/// PM 支持的 API 版本。
 const int kPmApiVersion = 1;
 
 /// 14 个方法名，与 docs/plugin-format.md 第 6 节一致。
@@ -39,7 +39,7 @@ const List<String> kPmSearchTypes = ['music', 'sheet', 'artist', 'album'];
 final RegExp _idPattern = RegExp(r'^pm\.[a-z0-9]+(\.[a-z0-9-]+)*$');
 final RegExp _versionPattern = RegExp(r'^\d+\.\d+\.\d+$');
 
-/// 校验并承载 PM v1 插件声明。
+/// 校验并承载 PM 插件声明。
 ///
 /// 校验顺序与规范第 4.3 节一致，任一步失败抛 [StateError]，文案直接展示给用户。
 class PomeloDefinition {

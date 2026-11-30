@@ -127,12 +127,12 @@ StatefulShellRoute.indexedStack        # 一级导航壳(3 个入口)
 - fetch polyfill 依赖 `rootBundle`,只能在主 isolate 读取,启动时作为参数传给 worker。
 - 插件实例闲置 10 分钟自动回收(`plugin_providers.dart`),避免用过的插件常驻一份引擎。
 - 插件内 `sendMessage('pluginLog' / 'lxLog')` 走独立日志通道,不占用调用结果。
-- PM v1 插件由 `pm_compat.dart` 注入全局 `pm` 并登记声明,worker 以 `fn(ctx, params)` 调用;声明解析与校验在 `PomeloDefinition`(`features/plugins/domain/plugin_definition.dart`)。
+- PM 插件由 `pm_compat.dart` 注入全局 `pm` 并登记声明,worker 以 `fn(ctx, params)` 调用;声明解析与校验在 `PomeloDefinition`(`features/plugins/domain/plugin_definition.dart`)。
 - LX 脚本由兼容层(`lx_compat.dart`)包装成与自有格式同形的 `getMediaSource` 导出,宿主不区分插件出身。
 
 ### 6.1 插件格式与兼容文档
 
-PM v1 为自有格式,规范见 [docs/plugin-format.md](docs/plugin-format.md),模板项目在 `modules/pomelo-plugin`。其它平台的兼容实现分别维护在独立文档中,新增平台时在 `docs/compat/` 下增加对应文件:
+PM 为自有格式,规范见 [docs/plugin-format.md](docs/plugin-format.md),模板项目在 `modules/pomelo-plugin`。其它平台的兼容实现分别维护在独立文档中,新增平台时在 `docs/compat/` 下增加对应文件:
 
 - MusicFree 插件:[docs/compat/musicfree.md](docs/compat/musicfree.md)
 - LX 音源脚本:[docs/compat/lx.md](docs/compat/lx.md)

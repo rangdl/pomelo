@@ -34,7 +34,7 @@ Map<String, dynamic> tagTrackOrigin(
   };
 }
 
-/// PM v1 的曲目身份：shared 源跨插件合并，private 源只在本插件内唯一。
+/// PM 的曲目身份：shared 源跨插件合并，private 源只在本插件内唯一。
 ///
 /// 非 PM 插件返回 null，保持老格式的去重 key 完全不变。
 String? _pmIdentity(

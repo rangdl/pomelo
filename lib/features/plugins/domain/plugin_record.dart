@@ -28,7 +28,7 @@ const List<String> kDefaultSearchTypes = ['music', 'sheet', 'artist', 'album'];
 /// 的来源，与类型无关。
 enum PluginOrigin {
   /// Pomelo 自有格式（pm.definePlugin）。
-  pm('PM V1'),
+  pm('PM'),
 
   /// MusicFree 格式插件（module.exports）。
   musicfree('MusicFree'),
@@ -171,30 +171,30 @@ class PluginRecord {
   /// 插件声明的变量定义（`[{key, name, hint}]`），用于渲染设置表单。
   List<Map<String, dynamic>> userVariableDefs;
 
-  // ---- PM v1 -------------------------------------------------------------
+  // ---- PM -------------------------------------------------------------
 
   /// 安装探测写入的格式；老数据为空。
   PluginFormat? format;
 
-  /// PM v1 API 版本。
+  /// PM API 版本。
   int? apiVersion;
 
-  /// PM v1 最低宿主版本。
+  /// PM 最低宿主版本。
   String? minHostVersion;
 
-  /// PM v1 声明实现的能力。
+  /// PM 声明实现的能力。
   List<String> capabilities;
 
-  /// PM v1 音源声明。
+  /// PM 音源声明。
   List<PluginSource> sources;
 
-  /// PM v1 设置表单 schema。
+  /// PM 设置表单 schema。
   List<Map<String, dynamic>> settingsSchema;
 
-  /// PM v1 用户设置值（按 schema 类型存储）。
+  /// PM 用户设置值（按 schema 类型存储）。
   Map<String, dynamic> settings;
 
-  /// PM v1 登录方式声明（`login.methods`）。
+  /// PM 登录方式声明（`login.methods`）。
   List<Map<String, dynamic>> loginMethods;
 
   /// 宿主托管的登录凭证：`{ credentials, profile, loggedAt }`；未登录为 null。
@@ -219,7 +219,7 @@ class PluginRecord {
   String? icon;
   String? changelogUrl;
 
-  /// 是否 PM v1 插件。
+  /// 是否 PM 插件。
   bool get isPm => format == PluginFormat.pm;
 
   /// 取音源声明；PM 用 [sources]，后续可扩展其它格式。

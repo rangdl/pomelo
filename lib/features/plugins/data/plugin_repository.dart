@@ -152,7 +152,7 @@ class PluginRepository {
     }
     if (platform.isEmpty) platform = fallbackName ?? 'unknown';
 
-    // PM v1：先按规范校验声明，失败不落库。
+    // PM：先按规范校验声明，失败不落库。
     PomeloDefinition? definition;
     if (loaded.isPm) {
       definition = PomeloDefinition.from(
@@ -511,7 +511,7 @@ class PluginRepository {
     await _save();
   }
 
-  /// 保存 PM v1 设置值（按 schema 校验转型后落库）。
+  /// 保存 PM 设置值（按 schema 校验转型后落库）。
   Future<void> setSettings(String id, Map<String, dynamic> values) async {
     final p = _plugins.firstWhere((e) => e.id == id);
     p.settings = PomeloDefinition.sanitizeSettings(p.settingsSchema, values);
