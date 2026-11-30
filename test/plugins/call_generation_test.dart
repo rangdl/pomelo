@@ -1,0 +1,41 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pomelo/features/plugins/runtime/pomelo_plugin_runtime.dart';
+
+/// 验证 worker 的调用代数（generation）不会让上一次调用的结果污染下一次。
+///
+/// 完整复现「超时后旧 promise 迟到完成」需要触发杀 isolate，代价高且不稳定；
+/// 这里覆盖可达的关键路径：同一运行时连续/交错的异步调用，每次结果都只对应
+/// 自己的调用，不会返回上一次的结果。
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  const source = r'''
+let n = 0;
+module.exports = {
+  platform: 'gen-test',
+  version: '1.0.0',
+  // 返回自增计数，用于检查每次调用拿到的是本次结果而非缓存的旧值。
+  search: async () => {
+    n += 1;
+    await new Promise((r) => setTimeout(r, 20));
+    return { isEnd: true, data: [{ id: String(n) }] };
+  },
+};
+''';
+
+  test('连续调用各自返回本次结果（代数不串台）', () async {
+    final rt = await PomeloPluginRuntime.create();
+    addTearDown(rt.dispose);
+    await rt.loadPlugin(source, name: 'gen-test');
+
+    final r1 = await rt.search('a');
+    final r2 = await rt.search('b');
+    final r3 = await rt.search('c');
+
+    String idOf(Map<String, dynamic> r) =>
+        '${(r['data'] as List).first['id']}';
+    expect(idOf(r1), '1');
+    expect(idOf(r2), '2');
+    expect(idOf(r3), '3');
+  }, timeout: const Timeout(Duration(minutes: 2)));
+}

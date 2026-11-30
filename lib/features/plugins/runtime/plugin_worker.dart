@@ -35,6 +35,9 @@ class PluginCallException implements Exception {
 class PluginHost {
   PluginHost._(this._isolate, this._commands, this._inbox);
 
+  /// dispose 握手的保留请求 id（与正常调用 id 从 1 起递增永不冲突）。
+  static const int _disposeAckId = -1;
+
   final Isolate _isolate;
   final SendPort _commands;
   final ReceivePort _inbox;
@@ -43,8 +46,15 @@ class PluginHost {
   int _nextId = 1;
   bool _closed = false;
 
-  /// 插件日志回调（`[plugin]` / `[lx]`）。
-  void Function(String tag, String message)? onLog;
+  /// dispose 握手用的 Completer（worker 释放完 native 内存后 complete）。
+  Completer<void>? _disposeAck;
+
+  /// 运行时已关闭（正常 dispose 或异常退出/超时）时的回调；上层据此决定
+  /// 是否重建实例。区分「主动 dispose」由上层自己判断（它先置 disposed）。
+  void Function()? onClosed;
+
+  /// 插件日志回调（`[plugin]` / `[lx]`）。[level] 为 `info/warn/error`。
+  void Function(String tag, String message, {String level})? onLog;
 
   /// 启动 worker 并完成握手。
   static Future<PluginHost> spawn({
@@ -85,11 +95,18 @@ class PluginHost {
       if (message is! Map) return;
       final map = message.cast<dynamic, dynamic>();
       if (map['type'] == 'log') {
-        host?.onLog?.call('${map['tag']}', '${map['message']}');
+        final level = map['level'] is String ? map['level'] as String : 'info';
+        host?.onLog?.call('${map['tag']}', '${map['message']}', level: level);
         return;
       }
       final id = map['id'];
       if (id is! int) return;
+      // dispose 握手回执（保留 id -1）：worker 已释放 native 内存，唤醒 close()。
+      if (id == _disposeAckId) {
+        final ack = host?._disposeAck;
+        if (ack != null && !ack.isCompleted) ack.complete();
+        return;
+      }
       final completer = host?._pending.remove(id);
       if (completer == null || completer.isCompleted) return;
       if (map['ok'] == true) {
@@ -148,6 +165,8 @@ class PluginHost {
       if (!completer.isCompleted) completer.completeError(error);
     }
     _pending.clear();
+    // 异常退出：通知上层重建实例，别让运行时停在「假死」态。
+    _onClosedOnce();
   }
 
   /// 调用 worker 内的一个方法，超时即终止整个运行时（插件死循环无法从外部
@@ -171,8 +190,15 @@ class PluginHost {
     }
   }
 
-  /// 关闭运行时：先尝试优雅释放，再强行结束 Isolate。
-  Future<void> close() async {
+  /// 关闭运行时：先优雅释放 native 内存，限时等不到再强行结束 Isolate。
+  ///
+  /// QuickJS 的 JSRuntime/JSContext 是 FFI malloc 出来的 native 内存；
+  /// `isolate.kill` 只终止 Dart isolate、不会回收它。必须先让 worker 执行
+  /// `dispose`（走 `_js.dispose()` → `jsFreeRuntime`），否则每次闲置回收、
+  /// 安装探测、加载失败都会泄漏一个引擎实例（上限 64MB）。
+  ///
+  /// [grace] 是等待 worker 回执的上限；超时（worker 卡死/已死）则直接 kill。
+  Future<void> close({Duration grace = const Duration(seconds: 2)}) async {
     if (_closed) return;
     _closed = true;
     for (final completer in _pending.values) {
@@ -181,6 +207,22 @@ class PluginHost {
       }
     }
     _pending.clear();
+
+    // 尝试让 worker 释放 native 内存（死循环的 isolate 收不到消息也无妨，限时）。
+    final ack = Completer<void>();
+    _disposeAck = ack;
+    try {
+      _commands.send({'id': _disposeAckId, 'method': 'dispose', 'args': <dynamic>[]});
+    } catch (_) {
+      // 端口已断：跳过等待。
+    }
+    try {
+      await ack.future.timeout(grace);
+    } catch (_) {
+      // 超时或异常：继续强杀。
+    }
+    _disposeAck = null;
+
     try {
       _inbox.close();
     } catch (_) {
@@ -190,6 +232,19 @@ class PluginHost {
       _isolate.kill(priority: Isolate.immediate);
     } catch (_) {
       // 忽略。
+    }
+    _onClosedOnce();
+  }
+
+  /// 保证 onClosed 只回调一次（正常关闭与异常退出两条路径可能都触发）。
+  void _onClosedOnce() {
+    final cb = onClosed;
+    if (cb == null) return;
+    onClosed = null;
+    try {
+      cb();
+    } catch (_) {
+      // 回调异常不影响关闭流程。
     }
   }
 }
@@ -259,6 +314,9 @@ class _WorkerEngine {
   final SendPort reply;
   final QuickJsRuntime2 _js;
 
+  /// 调用代数计数器：防止超时仍在跑的旧调用「迟到完成」污染新调用结果。
+  int _invokeGen = 0;
+
   /// 宿主版本与平台标识，供插件 `env.appVersion` / `process.platform` 读取。
   final String appVersion;
   final String os;
@@ -278,14 +336,27 @@ class _WorkerEngine {
   String _author = '';
   String _description = '';
 
-  void _log(String tag, dynamic args) {
+  void _log(String tag, dynamic args, {String level = 'info'}) {
     if (kDebugMode) debugPrint('[$tag] $args');
-    reply.send({'type': 'log', 'tag': tag, 'message': '$args'});
+    reply.send({
+      'type': 'log',
+      'tag': tag,
+      'message': '$args',
+      'level': level,
+    });
+  }
+
+  /// 执行一段「注入代码」并在出错时抛出（这些段出错通常说明兼容层/加载流程
+  /// 本身就坏了，静默继续只会让插件行为不可预期）。
+  void _evalChecked(String code, {required String what}) {
+    final r = _js.evaluate(code);
+    if (r.isError) {
+      throw StateError('注入代码执行失败($what): ${r.stringResult}');
+    }
   }
 
   Future<dynamic> handle(String method, List<dynamic> args) async {
-    switch (method) {
-      case 'load':
+    switch (method) {      case 'load':
         return _load(
           '${args[0]}',
           name: args.length > 1 ? '${args[1]}' : 'plugin',
@@ -354,7 +425,7 @@ class _WorkerEngine {
     initError = null;
     _format = '';
 
-    _js.evaluate(
+    _evalChecked(
       LxCompat.prelude(
         id: name,
         name: scriptName,
@@ -368,12 +439,13 @@ class _WorkerEngine {
         appVersion: appVersion,
         os: os,
       ),
+      what: 'lx.prelude',
     );
     // MusicFree 原始插件依赖 require("axios"/"he")，由兼容层在运行时注册。
-    _js.evaluate(MusicfreeCompat.bootstrap);
-    _js.evaluate(LxCompat.bridge);
+    _evalChecked(MusicfreeCompat.bootstrap, what: 'musicfree.bootstrap');
+    _evalChecked(LxCompat.bridge, what: 'lx.bridge');
     // PM 的全局命名空间：必须在插件源码执行前注入。
-    _js.evaluate(
+    _evalChecked(
       PmCompat.prelude(
         pluginId: name,
         settings: userVariables,
@@ -381,6 +453,7 @@ class _WorkerEngine {
         hostVersion: appVersion,
         platform: os,
       ),
+      what: 'pm.prelude',
     );
 
     // 不用 "use strict"：部分 LX 脚本依赖非严格模式的隐式全局赋值。
@@ -404,7 +477,7 @@ $source
       throw StateError('插件加载失败: ${result.stringResult}');
     }
     // parcel 打包插件只导出 default，铺平后才能被宿主按顶层方法读取。
-    _js.evaluate(MusicfreeCompat.normalizeExports);
+    _evalChecked(MusicfreeCompat.normalizeExports, what: 'musicfree.normalizeExports');
     _loaded = true;
 
     // ---- PM -----------------------------------------------------------
@@ -562,10 +635,12 @@ $source
       // 顶层代码抛异常时模块可能已导出部分方法，静默成功会掩盖问题。
       final loadError = _evalRaw('globalThis.__lx_loadError || null');
       if (loadError is String && loadError.isNotEmpty) {
-        AppLogger.instance.error(
-          LogModule.plugin,
-          '插件加载时有异常',
-          fields: {'script': scriptName, 'reason': elide(loadError, max: 200)},
+        // worker isolate 里的 AppLogger 未初始化（_dir/_file 为空，写不进文件）；
+        // 经 log 端口回主 isolate 落盘。
+        _log(
+          'lx',
+          '插件加载时有异常[$scriptName]: ${elide(loadError, max: 200)}',
+          level: 'error',
         );
       }
       final platform = _pickString(reflect['platform']) ?? _platform;
@@ -689,7 +764,9 @@ $source
         _js.executePendingJob();
         return _finalizeLx();
       }
-      await Future<void>.delayed(const Duration(milliseconds: 10));
+      // 轮询间隔放宽到 20ms：`executePendingJob` 才是推进初始化的关键，
+      // 但 10ms 一下意义不大且空转更频繁；20ms 在响应速度与 CPU 占用间平衡。
+      await Future<void>.delayed(const Duration(milliseconds: 20));
     }
     initError = '初始化超时';
     return false;
@@ -715,13 +792,14 @@ $source
     updateAlert = _evalRaw(
       'globalThis.__lx_updateAlert || null',
     ) as Map<String, dynamic>?;
-    _js.evaluate(
+    _evalChecked(
       LxCompat.createVirtualExports(
         platform: _platform,
         version: _version,
         author: _author,
         description: _description,
       ),
+      what: 'lx.createVirtualExports',
     );
     initialized = true;
     return true;
@@ -756,6 +834,9 @@ $source
     if (!_loaded) throw StateError('插件尚未加载');
     if (_format == 'pm') return _invokePm(method, args, timeout);
     final argsJson = jsonEncode(args);
+    // 调用代数：每次调用 +1，IIFE 捕获本次代数，完成时代数不符则丢弃写入。
+    // 防止上一次超时仍在跑的 async 调用「迟到完成」污染本次结果。
+    final gen = ++_invokeGen;
     _js.evaluate('''
       globalThis.__lastResult = undefined;
       globalThis.__lastError = undefined;
@@ -763,25 +844,29 @@ $source
         try {
           var fn = __pluginModule.exports && __pluginModule.exports['$method'];
           if (typeof fn !== 'function') {
-            __lastResult = { __unsupported: true };
+            if (globalThis.__invokeGen === $gen) __lastResult = { __unsupported: true };
             return;
           }
           var a = JSON.parse(${jsonEncode(argsJson)});
           var r = await fn.apply(__pluginModule.exports, a);
+          if (globalThis.__invokeGen !== $gen) return;
           __lastResult = (r === undefined ? null : r);
         } catch (e) {
+          if (globalThis.__invokeGen !== $gen) return;
           __lastError = (e && e.message) ? e.message : String(e);
         }
       })();
     ''');
+    _js.evaluate('globalThis.__invokeGen = $gen;');
 
     // 轮询只查轻量标志位：结果可能上百条，每轮序列化大 JSON 会拖慢执行。
     final deadline = DateTime.now().add(timeout);
     while (DateTime.now().isBefore(deadline)) {
       _js.executePendingJob();
       final done = _js.evaluate(
+        '(globalThis.__invokeGen === $gen && '
         '(globalThis.__lastResult !== undefined || '
-        'globalThis.__lastError !== undefined) ? "1" : "0"',
+        'globalThis.__lastError !== undefined)) ? "1" : "0"',
       );
       if (done.stringResult.contains('1')) {
         final state = _js.evaluate(
@@ -811,24 +896,28 @@ $source
         ? args[1] as String
         : null;
     final paramsLiteral = jsonEncode(jsonEncode(params));
+    final gen = ++_invokeGen;
     _js.evaluate('''
       globalThis.__pm_result = undefined;
       globalThis.__pm_error = undefined;
       globalThis.__pm_unsupported = false;
+      globalThis.__pmGen = $gen;
       (async function () {
         try {
           var s = globalThis.__pm_state;
           var c = s && s.defs && s.defs.length === 1 ? s.defs[0] : null;
           var fn = c ? c['$method'] : null;
           if (typeof fn !== 'function') {
-            globalThis.__pm_unsupported = true;
+            if (globalThis.__pmGen === $gen) globalThis.__pm_unsupported = true;
             return;
           }
           var params = JSON.parse($paramsLiteral);
           var ctx = globalThis.__pm_makeCtx(${jsonEncode(sourceKey)});
           var r = await fn(ctx, params);
+          if (globalThis.__pmGen !== $gen) return;
           globalThis.__pm_result = (r === undefined ? null : r);
         } catch (e) {
+          if (globalThis.__pmGen !== $gen) return;
           var hasCode = !!(e && e.code);
           globalThis.__pm_error = {
             message: (e && e.message) ? e.message : String(e),
@@ -843,9 +932,10 @@ $source
     while (DateTime.now().isBefore(deadline)) {
       _js.executePendingJob();
       final done = _js.evaluate(
+        '(globalThis.__pmGen === $gen && '
         '(globalThis.__pm_result !== undefined || '
         'globalThis.__pm_error !== undefined || '
-        'globalThis.__pm_unsupported === true) ? "1" : "0"',
+        'globalThis.__pm_unsupported === true)) ? "1" : "0"',
       );
       if (done.stringResult.contains('1')) {
         if (_js.evaluate('globalThis.__pm_unsupported === true').stringResult ==
@@ -888,36 +978,52 @@ $source
   ) async {
     if (!initialized) throw StateError('该插件不是 LX 音源脚本，未初始化');
 
+    final gen = ++_invokeGen;
     _js.evaluate('''
       globalThis.__lx_result = undefined;
       globalThis.__lx_resultError = undefined;
       globalThis.__lx_requestInFlight = true;
+      globalThis.__lxGen = $gen;
       (function() {
         var handler = __lx_requestHandler;
         if (typeof handler !== 'function') {
-          __lx_resultError = 'request handler is not defined';
-          __lx_requestInFlight = false;
+          if (globalThis.__lxGen === $gen) {
+            __lx_resultError = 'request handler is not defined';
+            __lx_requestInFlight = false;
+          }
           return;
         }
         Promise.resolve()
           .then(function() {
             return handler({ source: ${jsonEncode(source)}, action: ${jsonEncode(action)}, info: ${jsonEncode(info)} });
           })
-          .then(function(r) { __lx_result = r; __lx_requestInFlight = false; })
-          .catch(function(e) { __lx_resultError = (e && e.message) || String(e); __lx_requestInFlight = false; });
+          .then(function(r) {
+            if (globalThis.__lxGen !== $gen) return;
+            __lx_result = r; __lx_requestInFlight = false;
+          })
+          .catch(function(e) {
+            if (globalThis.__lxGen !== $gen) return;
+            __lx_resultError = (e && e.message) || String(e); __lx_requestInFlight = false;
+          });
       })();
     ''');
 
     final deadline = DateTime.now().add(timeout);
     while (DateTime.now().isBefore(deadline)) {
       _js.executePendingJob();
-      final state = _js.evaluate(
-        'JSON.stringify({ done: globalThis.__lx_requestInFlight === false, '
-        'r: globalThis.__lx_result === undefined ? null : globalThis.__lx_result, '
-        'e: globalThis.__lx_resultError || null })',
+      // 先查轻量标志位（代数一致才算本次的 done），done 后再一次性取结果，
+      // 避免每 5ms 就把可能很大的歌词对象 JSON.stringify 一遍。
+      final done = _js.evaluate(
+        '(globalThis.__lxGen === $gen && globalThis.__lx_requestInFlight === false)'
+        ' ? "1" : "0"',
       );
-      final map = jsonDecode(state.stringResult) as Map<String, dynamic>;
-      if (map['done'] == true) {
+      if (done.stringResult.contains('1')) {
+        final state = _js.evaluate(
+          'JSON.stringify({ done: true, '
+          'r: globalThis.__lx_result === undefined ? null : globalThis.__lx_result, '
+          'e: globalThis.__lx_resultError || null })',
+        );
+        final map = jsonDecode(state.stringResult) as Map<String, dynamic>;
         if (map['e'] != null) throw StateError('LX 请求失败: ${map['e']}');
         return map['r'];
       }

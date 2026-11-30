@@ -39,7 +39,19 @@ class PluginRepository {
 
   List<PluginRecord> get plugins => List.unmodifiable(_plugins);
 
-  static Future<PluginRepository> open() async {
+  /// 进程级单例（多次 open 共享同一份内存副本）。
+  ///
+  /// 之前 main()、_recordLogEnvironment、provider 各 open 一份，任一实例 save
+  /// 都整文件覆盖：旧实例 save 可能把新状态写回覆盖掉。这里统一成单例，
+  /// 写永远只有一份来源。备份恢复后配合 `resetInstance` 让下次 open 重读磁盘。
+  static Future<PluginRepository>? _instance;
+
+  static Future<PluginRepository> open() => _instance ??= _open();
+
+  /// 丢弃当前单例（备份恢复改写 plugins.json 后调用，下次 open 会重读磁盘）。
+  static void resetInstance() => _instance = null;
+
+  static Future<PluginRepository> _open() async {
     final dir = await getApplicationSupportDirectory();
     final pluginDir = Directory('${dir.path}/plugins');
     if (!await pluginDir.exists()) await pluginDir.create(recursive: true);
@@ -383,27 +395,31 @@ class PluginRepository {
 
   /// 忽略更新提示（清除 updateLog 角标）。
   Future<void> clearUpdateLog(String id) async {
-    final p = _plugins.firstWhere((e) => e.id == id);
+    final p = _findById(id);
+    if (p == null) return _warnMissing(id, 'clearUpdateLog');
     p.updateLog = null;
     await _save();
   }
 
   Future<void> setEnabled(String id, bool enabled) async {
-    final p = _plugins.firstWhere((e) => e.id == id);
+    final p = _findById(id);
+    if (p == null) return _warnMissing(id, 'setEnabled');
     p.enabled = enabled;
     await _save();
   }
 
   /// 是否允许其它插件缺音源时调用本插件。
   Future<void> setAllowFallback(String id, bool allow) async {
-    final p = _plugins.firstWhere((e) => e.id == id);
+    final p = _findById(id);
+    if (p == null) return _warnMissing(id, 'setAllowFallback');
     p.allowFallback = allow;
     await _save();
   }
 
   /// 禁用/恢复本插件自身取链（禁用后直接走同音源兜底）。
   Future<void> setDisableResolve(String id, bool disabled) async {
-    final p = _plugins.firstWhere((e) => e.id == id);
+    final p = _findById(id);
+    if (p == null) return _warnMissing(id, 'setDisableResolve');
     p.disableResolve = disabled;
     await _save();
   }
@@ -492,7 +508,8 @@ class PluginRepository {
 
   /// 更新用户手动指定的音源 key（传 null/空 表示恢复自动推断）。
   Future<void> setUserSourceKeys(String id, List<String>? keys) async {
-    final p = _plugins.firstWhere((e) => e.id == id);
+    final p = _findById(id);
+    if (p == null) return _warnMissing(id, 'setUserSourceKeys');
     p.userSourceKeys = (keys == null || keys.isEmpty) ? null : keys;
     await _save();
   }
@@ -502,7 +519,8 @@ class PluginRepository {
   /// 只保留非空值：清空某项等同恢复插件默认行为，避免把空串注入脚本
   /// 覆盖掉插件自身写的默认值。
   Future<void> setUserVariables(String id, Map<String, String> values) async {
-    final p = _plugins.firstWhere((e) => e.id == id);
+    final p = _findById(id);
+    if (p == null) return _warnMissing(id, 'setUserVariables');
     p.userVariables = {
       for (final entry in values.entries)
         if (entry.key.trim().isNotEmpty && entry.value.trim().isNotEmpty)
@@ -513,7 +531,8 @@ class PluginRepository {
 
   /// 保存 PM 设置值（按 schema 校验转型后落库）。
   Future<void> setSettings(String id, Map<String, dynamic> values) async {
-    final p = _plugins.firstWhere((e) => e.id == id);
+    final p = _findById(id);
+    if (p == null) return _warnMissing(id, 'setSettings');
     p.settings = PomeloDefinition.sanitizeSettings(p.settingsSchema, values);
     await _save();
   }
@@ -524,7 +543,8 @@ class PluginRepository {
     required Map<String, dynamic> credentials,
     Map<String, dynamic>? profile,
   }) async {
-    final p = _plugins.firstWhere((e) => e.id == id);
+    final p = _findById(id);
+    if (p == null) return _warnMissing(id, 'setAuth');
     p.auth = {
       'credentials': credentials,
       'profile': profile ?? const <String, dynamic>{},
@@ -535,8 +555,24 @@ class PluginRepository {
 
   /// 退出登录：清除凭证。
   Future<void> clearAuth(String id) async {
-    final p = _plugins.firstWhere((e) => e.id == id);
+    final p = _findById(id);
+    if (p == null) return _warnMissing(id, 'clearAuth');
     p.auth = null;
     await _save();
+  }
+
+  /// 按 id 查插件；不存在返回 null（并发删除/恢复备份后调用方不应崩）。
+  PluginRecord? _findById(String id) {
+    final i = _plugins.indexWhere((e) => e.id == id);
+    return i >= 0 ? _plugins[i] : null;
+  }
+
+  /// 记录一次「插件已不存在」的告警（多为扫码登录回调与删除/备份恢复并发）。
+  void _warnMissing(String id, String op) {
+    AppLogger.instance.warn(
+      LogModule.plugin,
+      '插件已不存在，忽略本次操作',
+      fields: {'id': id, 'op': op},
+    );
   }
 }

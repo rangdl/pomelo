@@ -146,8 +146,15 @@ DynamicLibrary _openTestLib() {
       return DynamicLibrary.open(File(p).absolute.path);
     }
   }
-  // Last-resort: fall through to a system loader path.
-  return DynamicLibrary.open(libName);
+  // 找不到原生库：给出可操作的指引，而不是把裸 dlopen 错误抛给测试者
+  // （否则只会看到 "cannot open shared object file"，不知道要做什么）。
+  throw StateError(
+    '测试环境缺少 QuickJS 原生库（$libName）。请先构建：\n'
+    '  cd modules/quickjs_engine/native && cmake -B build && cmake --build build\n'
+    '然后设置环境变量后重跑：\n'
+    '  export LIBQUICKJSC_TEST_PATH=\$PWD/modules/quickjs_engine/native/build/$libName\n'
+    '或直接使用 scripts/run_real_scripts_test.sh（会自动完成构建与设置）。',
+  );
 }
 
 final DynamicLibrary _qjsLib = Platform.environment['FLUTTER_TEST'] == 'true'

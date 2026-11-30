@@ -199,7 +199,7 @@ class PomeloPluginRuntime {
   static Future<PomeloPluginRuntime> create({
     int stackSize = 1024 * 1024,
     int? memoryLimit = 64 * 1024 * 1024,
-    void Function(String tag, String message)? onLog,
+    void Function(String tag, String message, {String level})? onLog,
   }) async {
     final polyfill = await rootBundle.loadString(
       'packages/quickjs_engine/assets/js/fetch.js',
@@ -212,20 +212,23 @@ class PomeloPluginRuntime {
       os: _platformName(),
     );
     host.onLog = onLog;
-    return PomeloPluginRuntime._(host);
+    final runtime = PomeloPluginRuntime._(host);
+    // worker 异常退出/超时被杀：把 runtime 置为已释放并通知上层重建，
+    // 避免停留在「所有调用都抛已关闭」的假死态，最长要 10 分钟才自愈。
+    host.onClosed = () {
+      runtime._disposed = true;
+      runtime.onFatalClose?.call();
+    };
+    return runtime;
   }
+
+  /// worker 因超时/异常被终止时的回调（上层据此 invalidate provider 重建）。
+  void Function()? onFatalClose;
 
   /// 宿主版本号，对应 MusicFree 的 `env.appVersion`。
   ///
-  /// 需要在主 isolate 读取（worker 里拿不到平台通道）；读取失败只影响插件里
-  /// 的版本分支，因此降级为空串而不是抛错。
-  static String _appVersion() {
-    try {
-      return _cachedAppVersion ?? '';
-    } catch (_) {
-      return '';
-    }
-  }
+  /// 需要在主 isolate 读取（worker 里拿不到平台通道）；未预取时降级为空串。
+  static String _appVersion() => _cachedAppVersion ?? '';
 
   static String? _cachedAppVersion;
 
@@ -423,7 +426,15 @@ class PomeloPluginRuntime {
       await _host.call('setAuth', [credentials], timeout: const Duration(seconds: 5));
       await onAuthRefreshed?.call(credentials, profile);
       return true;
-    } catch (_) {
+    } catch (e) {
+      // 续期失败的真实原因（网络错误 / 脚本崩溃 / 运行时已死）要留痕，
+      // 否则上层只看到原始 AUTH_EXPIRED 重抛，完全不知道续期为什么失败。
+      AppLogger.instance.warn(
+        LogModule.plugin,
+        '登录续期失败',
+        fields: {'plugin': pluginId, 'kind': describeError(e)},
+        exception: e,
+      );
       return false;
     } finally {
       _refreshing = false;
@@ -436,6 +447,21 @@ class PomeloPluginRuntime {
     } catch (_) {
       // 回调异常不影响调用本身。
     }
+  }
+
+  /// 这次异常是否属于「运行时已死/超时」类致命错误。
+  ///
+  /// 便捷方法（getTopLists 等）对「插件未实现/普通失败」应静默返回空，但对
+  /// 运行时被关闭/超时这类致命错误必须上抛——否则上层永远只看到空结果，
+  /// 而真实原因是实例已经不能用了。
+  static bool _isFatalRuntimeError(Object error) {
+    if (error is! StateError) return false;
+    final m = error.message;
+    return m.contains('插件运行时已关闭') ||
+        m.contains('插件执行超时') ||
+        m.contains('插件运行时已退出') ||
+        m.contains('插件运行时异常') ||
+        m.contains('插件运行时启动失败');
   }
 
   // ---------------------------------------------------------------------------
@@ -523,7 +549,13 @@ class PomeloPluginRuntime {
               ? musicItem
               : Map<String, dynamic>.from(musicItem)
           ..['sourceKey'] = sourceKey;
-    final result = await invoke('getMediaSource', [item, quality]);
+    final result = await invoke(
+      'getMediaSource',
+      [item, quality],
+      // 与 PM 路径一致给 45s：取链常需多次网络请求，20s 偏紧，超时还会连带
+      // 触发「杀 isolate」的连锁代价。
+      timeout: const Duration(seconds: 45),
+    );
     if (result is Map<String, dynamic>) {
       final url = result['url'];
       if (url is String && url.isNotEmpty) return result;
@@ -674,8 +706,9 @@ class PomeloPluginRuntime {
       }
       final result = await invoke('getTopLists', []);
       return _normalizeTopListGroups(result);
-    } catch (_) {
-      // 插件未实现或出错：静默返回空。
+    } catch (e) {
+      // 运行时已死/超时属致命错误，上抛让上层重建；其余（未实现/普通失败）静默。
+      if (_isFatalRuntimeError(e)) rethrow;
     }
     return const [];
   }
@@ -716,8 +749,9 @@ class PomeloPluginRuntime {
         const <String, dynamic>{},
       ], timeout: const Duration(seconds: 30));
       if (result is List) return _maps(result);
-    } catch (_) {
-      // 推荐位失败不影响首页其它区块。
+    } catch (e) {
+      // 推荐位失败不影响首页其它区块；但运行时已死需上抛以便重建。
+      if (_isFatalRuntimeError(e)) rethrow;
     }
     return const [];
   }
@@ -731,8 +765,9 @@ class PomeloPluginRuntime {
       await invoke('reportPlay', [
         {'track': stripTrackOrigin(track)},
       ], timeout: const Duration(seconds: 10));
-    } catch (_) {
-      // 上报失败不影响播放。
+    } catch (e) {
+      // 上报失败不影响播放；但运行时已死需让上层感知。
+      if (_isFatalRuntimeError(e)) rethrow;
     }
   }
 
@@ -784,8 +819,9 @@ class PomeloPluginRuntime {
         timeout: const Duration(seconds: 30),
       );
       return _flattenSheetTags(result);
-    } catch (_) {
-      // 插件未实现：静默返回空。
+    } catch (e) {
+      // 插件未实现：静默返回空；运行时已死则上抛以便重建。
+      if (_isFatalRuntimeError(e)) rethrow;
     }
     return const [];
   }
@@ -1021,6 +1057,8 @@ class PomeloPluginRuntime {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    // 主动释放不算「致命关闭」：清掉回调，避免 close 触发 provider 重建。
+    onFatalClose = null;
     AppLogger.instance.info(
       LogModule.plugin,
       '插件运行时已释放',

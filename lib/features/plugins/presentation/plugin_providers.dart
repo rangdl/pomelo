@@ -85,11 +85,17 @@ final pluginRuntimeProvider =
       }
       final rt = await PomeloPluginRuntime.create(
         // 插件脚本里的 console/lx.log 统一落盘，排查音源问题时能看到上下文。
-        onLog: (tag, message) => AppLogger.instance.info(
-          LogModule.plugin,
-          message,
-          fields: {'plugin': tag},
-        ),
+        onLog: (tag, message, {String level = 'info'}) {
+          final fields = {'plugin': tag};
+          switch (level) {
+            case 'error':
+              AppLogger.instance.error(LogModule.plugin, message, fields: fields);
+            case 'warn':
+              AppLogger.instance.warn(LogModule.plugin, message, fields: fields);
+            default:
+              AppLogger.instance.info(LogModule.plugin, message, fields: fields);
+          }
+        },
       );
       try {
         await rt.loadPlugin(
@@ -117,6 +123,10 @@ final pluginRuntimeProvider =
       }
 
       rt.onActivity = touch;
+      // worker 超时被杀/异常退出：立即重建实例，别停在「假死」态。
+      rt.onFatalClose = () {
+        if (ref.mounted) ref.invalidateSelf();
+      };
       // 自动续期成功后持久化新凭证（资料缺失时沿用旧资料）。
       rt.onAuthRefreshed = (credentials, profile) => repo.setAuth(
         plugin.id,
