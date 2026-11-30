@@ -132,7 +132,7 @@ StatefulShellRoute.indexedStack        # 一级导航壳(3 个入口)
 
 ### 6.1 插件格式与兼容文档
 
-PM v1 为自有格式,规范见 [docs/plugin-format.md](docs/plugin-format.md),模板项目在 `modules/plugin-template`。其它平台的兼容实现分别维护在独立文档中,新增平台时在 `docs/compat/` 下增加对应文件:
+PM v1 为自有格式,规范见 [docs/plugin-format.md](docs/plugin-format.md),模板项目在 `modules/pomelo-plugin`。其它平台的兼容实现分别维护在独立文档中,新增平台时在 `docs/compat/` 下增加对应文件:
 
 - MusicFree 插件:[docs/compat/musicfree.md](docs/compat/musicfree.md)
 - LX 音源脚本:[docs/compat/lx.md](docs/compat/lx.md)

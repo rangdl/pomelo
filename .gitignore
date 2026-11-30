@@ -61,4 +61,4 @@ modules/quickjs_engine/native/build/
 **/ios/Flutter/flutter_export_environment.sh
 
 # 插件模板是独立仓库，不纳入主项目版本管理
-modules/plugin-template/
+modules/pomelo-plugin/

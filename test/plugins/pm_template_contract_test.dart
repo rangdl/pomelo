@@ -5,16 +5,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pomelo/features/plugins/domain/plugin_definition.dart';
 import 'package:pomelo/features/plugins/runtime/pomelo_plugin_runtime.dart';
 
-/// PM v1 模板契约测试：用真实运行时加载 `modules/plugin-template/dist/plugin.js`。
+/// PM v1 模板契约测试：用真实运行时加载 `modules/pomelo-plugin/dist/plugin.js`。
 ///
-/// 前置条件：先在 modules/plugin-template 下执行 `npm run build`。
+/// 前置条件：先在 modules/pomelo-plugin 下执行 `npm run build`。
 /// CI 顺序：`npm ci → npm run build → flutter test`。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   // 模板项目是独立仓库：未检出或未构建时跳过，避免主仓库 CI 失败。
   final templateReady = File(
-    'modules/plugin-template/dist/plugin.js',
+    'modules/pomelo-plugin/dist/plugin.js',
   ).existsSync();
 
   late HttpServer server;
@@ -53,7 +53,7 @@ void main() {
     'PM v1 模板：声明解析、搜索、取链、歌词',
     () async {
     final source = File(
-      'modules/plugin-template/dist/plugin.js',
+      'modules/pomelo-plugin/dist/plugin.js',
     ).readAsStringSync();
     final rt = await PomeloPluginRuntime.create();
     addTearDown(rt.dispose);
