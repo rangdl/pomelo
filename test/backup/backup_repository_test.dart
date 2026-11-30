@@ -93,8 +93,9 @@ void main() {
       },
     );
 
-    final written = await repo.import(bundle);
-    expect(written, containsAll(['settings', 'favorites']));
+    final result = await repo.import(bundle);
+    expect(result.written, containsAll(['settings', 'favorites']));
+    expect(result.failed, isEmpty);
 
     final settings = await readBack('settings.json') as Map;
     expect(settings['themeMode'], 'dark'); // 来自备份

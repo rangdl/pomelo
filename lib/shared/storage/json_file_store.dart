@@ -34,8 +34,11 @@ class JsonFileStore {
     return backup == null ? null : _unwrap(backup);
   }
 
-  /// 原子写入（失败静默，不影响本次会话）。
-  Future<void> write(Object? data) {
+  /// 原子写入。
+  ///
+  /// 返回 false 表示本次落盘失败（已记录日志）。调用方若关心失败（如备份
+  /// 恢复必须知道是否真的写成功），应检查返回值；多数场景可忽略。
+  Future<bool> write(Object? data) {
     final previous = _queues[file.path] ?? Future<void>.value();
     final next = previous.then((_) => _writeNow(data));
     _queues[file.path] = next;
@@ -70,7 +73,7 @@ class JsonFileStore {
     }
   }
 
-  Future<void> _writeNow(Object? data) async {
+  Future<bool> _writeNow(Object? data) async {
     try {
       await file.parent.create(recursive: true);
       await _temp.writeAsString(
@@ -86,6 +89,7 @@ class JsonFileStore {
         }
       }
       await _temp.rename(file.path);
+      return true;
     } catch (e) {
       AppLogger.instance.error(
         LogModule.storage,
@@ -98,6 +102,7 @@ class JsonFileStore {
       } catch (_) {
         // 忽略。
       }
+      return false;
     }
   }
 }

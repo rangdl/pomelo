@@ -66,4 +66,16 @@ void main() {
     ]);
     expect(await store.read(), {'n': 3});
   });
+
+  test('write 成功返回 true', () async {
+    expect(await store.write({'ok': 1}), isTrue);
+  });
+
+  test('写入失败返回 false（目标父路径被同名文件占位）', () async {
+    // 让 store 的父目录无法创建：把父路径做成一个普通文件。
+    final blockedDir = Directory('${dir.path}/blocked');
+    await File(blockedDir.path).writeAsString('not a dir');
+    final failing = JsonFileStore(File('${blockedDir.path}/child/data.json'));
+    expect(await failing.write({'x': 1}), isFalse);
+  });
 }

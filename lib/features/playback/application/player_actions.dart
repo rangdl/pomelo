@@ -23,6 +23,7 @@ import '../data/media_proxy_server.dart';
 import '../domain/direct_source.dart';
 import '../domain/lyric_fields.dart';
 import '../domain/play_mode.dart';
+import 'playback_generation.dart';
 import '../presentation/playback_providers.dart';
 import '../../../shared/widgets/top_toast.dart';
 
@@ -125,7 +126,7 @@ class PlayerActions {
   ///
   /// 取链、打开都是异步的；快速连点/自动切歌时，旧请求晚到会覆盖新曲目。
   /// 每次 await 之后比对代次，过期请求直接丢弃。
-  int _playGeneration = 0;
+  final _gen = PlaybackGeneration();
 
   /// 解析并播放一首歌（不改变队列）。
   ///
@@ -133,26 +134,38 @@ class PlayerActions {
   /// 才会累计连续失败数并在达到上限时停止，用户手动点播不受影响。
   Future<void> playItem(Map<String, dynamic> item, {bool auto = false}) async {
     // 同步自增，保证「后点的歌」代次更高（不能放在 await 之后）。
-    final generation = ++_playGeneration;
-    // 开启一条播放链路：从点歌到出声的所有日志都带同一个 trace，
-    // 用户反馈「这首播不了」时，日志页点一下 trace 就能看到完整过程。
-    final trace = AppLogger.instance.beginTrace(auto ? 'auto' : 'play');
-    AppLogger.instance.info(
-      LogModule.playback,
-      auto ? '自动切歌' : '开始播放',
-      fields: {
-        'track': _trackLabel(item),
-        'plugin': '${item['_pluginId'] ?? '未知'}',
-        'quality': _ref.read(audioQualityProvider).musicFreeValue,
-      },
-      trace: trace,
-    );
+    final generation = _gen.start();
+    // 开启一条播放链路：从点歌到出声的所有日志都带同一个 trace。用
+    // runWithTrace 走 zone-local，避免并发链路（快速连点/自动切歌）互相覆盖。
+    await AppLogger.instance.runWithTrace(auto ? 'auto' : 'play', (trace) async {
+      AppLogger.instance.info(
+        LogModule.playback,
+        auto ? '自动切歌' : '开始播放',
+        fields: {
+          'track': _trackLabel(item),
+          'plugin': '${item['_pluginId'] ?? '未知'}',
+          'quality': _ref.read(audioQualityProvider).musicFreeValue,
+        },
+        trace: trace,
+      );
+      await _playItemBody(item, auto: auto, generation: generation);
+    });
+  }
+
+  /// [playItem] 的实际流程（已进入 trace zone）。
+  Future<void> _playItemBody(
+    Map<String, dynamic> item, {
+    required bool auto,
+    required int generation,
+  }) async {
+    // 当前链路 trace（已由 runWithTrace 置于 zone-local）。
+    final trace = AppLogger.instance.currentTrace;
     // 点击即切换图标：取链还没开始就把 UI 先置为「播放中」，避免不跟手。
     _ref.read(playbackIntentProvider.notifier).setOptimistic(true);
     // 先显示「加载缓存」：代理会优先查本地文件，命中则这一句就是全部过程。
     _ref.read(playbackStageProvider.notifier).set(PlaybackStage.loadingCache);
     final repo = await _ref.read(pluginRepositoryProvider.future);
-    if (generation != _playGeneration) return;
+    if (_gen.isStale(generation)) return;
     final player = _ref.read(audioPlayerProvider);
 
     // 换到新曲：先把当前曲目推给 UI（封面/歌词/歌名立即跟着切换），
@@ -185,8 +198,9 @@ class PlayerActions {
           item,
           ResolvedSource(url),
           refetch: null,
+          isStale: () => _gen.isStale(generation),
         );
-        if (generation != _playGeneration) return;
+        if (_gen.isStale(generation)) return;
         _ref.read(playbackStageProvider.notifier).reset();
         _recordHistory(item);
         _consecutiveResolveFailures = 0;
@@ -196,17 +210,19 @@ class PlayerActions {
           fields: {'track': _trackLabel(item)},
           trace: trace,
         );
-        AppLogger.instance.endTrace(trace);
         unawaited(prefetchNext());
         final art = '${item['artwork'] ?? ''}';
         if (art.isNotEmpty) unawaited(proxy.prefetchCover(art));
         return;
       } catch (e) {
-        if (generation != _playGeneration) return;
-        // 本地缓存或链接失效：清掉后重放一次，代理会重新取链。
+        if (_gen.isStale(generation)) return;
+        // 链接缓存一定清（廉价，且多半是它过期）；但音频文件只在「确实命中过
+        // 本地缓存」时才清——open 失败也可能只是引擎/网络瞬时问题，不该无脑
+        // 删掉几十 MB 完好缓存、逼着重下。
+        final wasLocal = proxy.hadLocalAudio(cacheKey);
         MediaLinkCache.instance?.remove(cacheKey);
-        await proxy.evictAudio(cacheKey);
-        if (generation != _playGeneration) return;
+        if (wasLocal) await proxy.evictAudio(cacheKey);
+        if (_gen.isStale(generation)) return;
         try {
           final retryUrl = proxy.registerTrack(
             cacheKey,
@@ -214,13 +230,13 @@ class PlayerActions {
             quality: _ref.read(audioQualityProvider).musicFreeValue,
           );
           await _openSource(item, ResolvedSource(retryUrl));
-          if (generation != _playGeneration) return;
+          if (_gen.isStale(generation)) return;
           _ref.read(playbackStageProvider.notifier).reset();
           _recordHistory(item);
           unawaited(prefetchNext());
           return;
         } catch (e2) {
-          if (generation != _playGeneration) return;
+          if (_gen.isStale(generation)) return;
           _reportPlayFailure(item, '$e2');
           return;
         }
@@ -229,7 +245,7 @@ class PlayerActions {
 
     // 代理未启动（启动失败）：回退到「先取链再直连」的老路径。
     void reportStage(PlaybackStage stage) {
-      if (generation != _playGeneration) return;
+      if (_gen.isStale(generation)) return;
       _ref.read(playbackStageProvider.notifier).set(stage);
     }
 
@@ -237,7 +253,7 @@ class PlayerActions {
     try {
       source = await _resolveUrl(repo, item, onStage: reportStage);
     } catch (e) {
-      if (generation != _playGeneration) return;
+      if (_gen.isStale(generation)) return;
       MediaLinkCache.instance?.remove(cacheKey);
       try {
         source = await _resolveUrl(
@@ -247,7 +263,7 @@ class PlayerActions {
           onStage: reportStage,
         );
       } catch (e2) {
-        if (generation != _playGeneration) return;
+        if (_gen.isStale(generation)) return;
         _markPlaybackFailed();
         AppLogger.instance.error(
           LogModule.resolve,
@@ -265,7 +281,7 @@ class PlayerActions {
         return;
       }
     }
-    if (generation != _playGeneration) return;
+    if (_gen.isStale(generation)) return;
 
     try {
       await _openAndVerify(
@@ -273,17 +289,19 @@ class PlayerActions {
         source,
         refetch: () =>
             _resolveUrl(repo, item, forceRefresh: true, onStage: reportStage),
+        isStale: () => _gen.isStale(generation),
       );
-      if (generation != _playGeneration) return;
+      if (_gen.isStale(generation)) return;
       _ref.read(playbackStageProvider.notifier).reset();
       _recordHistory(item);
       _consecutiveResolveFailures = 0;
       unawaited(prefetchNext());
     } catch (e) {
-      if (generation != _playGeneration) return;
+      if (_gen.isStale(generation)) return;
+      final wasLocal = MediaProxyServer.instance?.hadLocalAudio(cacheKey) ?? false;
       MediaLinkCache.instance?.remove(cacheKey);
-      await MediaProxyServer.instance?.evictAudio(cacheKey);
-      if (generation != _playGeneration) return;
+      if (wasLocal) await MediaProxyServer.instance?.evictAudio(cacheKey);
+      if (_gen.isStale(generation)) return;
       try {
         final retry = await _resolveUrl(
           repo,
@@ -291,14 +309,14 @@ class PlayerActions {
           forceRefresh: true,
           onStage: reportStage,
         );
-        if (generation != _playGeneration) return;
+        if (_gen.isStale(generation)) return;
         await _openSource(item, retry);
-        if (generation != _playGeneration) return;
+        if (_gen.isStale(generation)) return;
         _ref.read(playbackStageProvider.notifier).reset();
         _recordHistory(item);
         unawaited(prefetchNext());
       } catch (e2) {
-        if (generation != _playGeneration) return;
+        if (_gen.isStale(generation)) return;
         _reportPlayFailure(item, '$e2');
       }
     }
@@ -323,10 +341,14 @@ class PlayerActions {
   /// iOS 重启后首次 open 偶发「返回成功但 duration 恒为 0」，之后无论怎么
   /// 点播放都没声音也没时长。这里在 open 后短暂等待时长；拿不到就用强制
   /// 刷新重新取链再 open 一次，避免卡在坏状态。
+  ///
+  /// [isStale] 用于代次守卫：`refetch()` 可能走完整条兜底链（数十秒），期间
+  /// 用户若点了新歌，旧请求不能再 `open` 旧曲顶掉新播放。返回 true 即放弃。
   Future<void> _openAndVerify(
     Map<String, dynamic> item,
     ResolvedSource source, {
     Future<ResolvedSource> Function()? refetch,
+    bool Function()? isStale,
   }) async {
     final player = _ref.read(audioPlayerProvider);
     await _openSource(item, source);
@@ -340,6 +362,8 @@ class PlayerActions {
     if (refetch == null) return;
     // 没时长且没在播：重新取链再 open 一次（部分网络流首次 open 偶发解析失败）。
     final retry = await refetch();
+    // 取链期间已切到别的歌：丢弃这次重试，避免旧曲覆盖新播放。
+    if (isStale?.call() == true) return;
     await _openSource(item, retry);
     await _waitForDuration(player, const Duration(milliseconds: 1500));
   }
@@ -722,6 +746,9 @@ class PlayerActions {
     );
   }
 
+  /// 歌词下载复用的 HttpClient（懒初始化，减少频繁建连开销）。
+  HttpClient? _lrcClient;
+
   /// 把「可能是歌词 URL」的值解析成歌词文本。
   ///
   /// 只有 http(s) 才下载；普通文本原样返回，因此对绝大多数插件零额外开销。
@@ -731,21 +758,18 @@ class PlayerActions {
       return value;
     }
     try {
-      final client = HttpClient()
-        ..connectionTimeout = const Duration(seconds: 10);
-      try {
-        final request = await client.getUrl(uri);
-        final response = await request.close().timeout(
-          const Duration(seconds: 15),
-        );
-        if (response.statusCode != 200) return '';
-        final bytes = await consolidateHttpClientResponseBytes(
-          response,
-        ).timeout(const Duration(seconds: 15));
-        return utf8.decode(bytes, allowMalformed: true).trim();
-      } finally {
-        client.close();
-      }
+      final client =
+          _lrcClient ??= (HttpClient()
+            ..connectionTimeout = const Duration(seconds: 10));
+      final request = await client.getUrl(uri);
+      final response = await request.close().timeout(
+        const Duration(seconds: 15),
+      );
+      if (response.statusCode != 200) return '';
+      final bytes = await consolidateHttpClientResponseBytes(
+        response,
+      ).timeout(const Duration(seconds: 15));
+      return utf8.decode(bytes, allowMalformed: true).trim();
     } catch (e) {
       AppLogger.instance.warn(
         LogModule.lyric,
@@ -874,7 +898,7 @@ class PlayerActions {
         await player.pause();
       } else {
         // 还在解析 / 未加载：取消这次播放请求即可。
-        _playGeneration++;
+        _gen.invalidate();
         _ref.read(playbackStageProvider.notifier).reset();
       }
       return;
@@ -896,7 +920,9 @@ class PlayerActions {
     // 若是恢复的当前曲，从上次退出的位置继续，而不是从头开始。
     final resumeAt = player.resumePositionFor(currentId);
     await safePlay(target);
-    if (resumeAt != null) {
+    // safePlay 内部会自增代次；若期间用户又点了别的歌，这里不应再把旧曲的
+    // 恢复位置 seek 到新曲上——只有引擎确实加载的仍是目标曲才续播。
+    if (resumeAt != null && player.hasLoaded(currentId)) {
       await player.seek(resumeAt);
       player.clearResumeState();
     }
@@ -1072,11 +1098,11 @@ class PlayerActions {
     // 先淘汰可能已失效的缓存链接，确保真正重新请求音源。
     MediaLinkCache.instance?.remove(cacheKey);
 
-    final generation = ++_playGeneration;
+    final generation = _gen.start();
     _ref.read(playbackStageProvider.notifier).set(PlaybackStage.resolving);
 
     void reportStage(PlaybackStage stage) {
-      if (generation != _playGeneration) return;
+      if (_gen.isStale(generation)) return;
       _ref.read(playbackStageProvider.notifier).set(stage);
     }
 
@@ -1104,17 +1130,17 @@ class PlayerActions {
           onStage: reportStage,
         );
       } catch (e) {
-        if (generation != _playGeneration) return false;
+        if (_gen.isStale(generation)) return false;
         _markPlaybackFailed();
         _toast('刷新播放链接失败: ${item['title'] ?? ''}（$e）');
         return false;
       }
-      if (generation != _playGeneration) return false;
+      if (_gen.isStale(generation)) return false;
     }
 
     try {
       await _openSource(item, source);
-      if (generation != _playGeneration) return false;
+      if (_gen.isStale(generation)) return false;
       // 尽量回到刷新前的位置；接近结尾则从头开始。
       final total = _durationOf(item);
       if (position > Duration.zero &&
@@ -1126,7 +1152,7 @@ class PlayerActions {
       _toast('已刷新播放链接');
       return true;
     } catch (e) {
-      if (generation != _playGeneration) return false;
+      if (_gen.isStale(generation)) return false;
       _reportPlayFailure(item, '$e');
       return false;
     }
@@ -1570,6 +1596,10 @@ final playerActionsProvider = Provider<PlayerActions>((ref) {
     proxy.onResolveProgress = actions._reportResolveProgress;
     proxy.onLinkExpired = actions._handleLinkExpired;
   }
-  ref.onDispose(() => actions._skipAfterFailureTimer?.cancel());
+  ref.onDispose(() {
+    actions._skipAfterFailureTimer?.cancel();
+    actions._errorProbeTimer?.cancel();
+    actions._lrcClient?.close();
+  });
   return actions;
 });

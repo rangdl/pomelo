@@ -2,10 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/layout/window_class.dart';
+import '../../../shared/settings/settings_store.dart';
 import '../../../shared/settings/tls_policy.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
+import '../../plugins/data/plugin_repository.dart';
+import '../../plugins/presentation/plugin_providers.dart';
 import '../data/backup_config.dart';
 import '../data/backup_secrets.dart';
 import '../data/backup_service.dart';
@@ -269,9 +272,18 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
     await ref.read(backupConfigProvider.notifier).update(
       config.copyWith(baseUrl: newBaseUrl, username: newUsername),
     );
-    // 密码：非空才更新（留空表示不修改）。
+    // 密码：非空才更新（留空表示不修改）。secure storage 写失败要明确提示，
+    // 否则会出现「新配置 + 旧密码」的半保存态，测试连接时报 401 误导排查。
     if (newPassword.isNotEmpty) {
-      await BackupSecrets().writePassword(newPassword);
+      try {
+        await BackupSecrets().writePassword(newPassword);
+      } catch (e) {
+        if (mounted) {
+          TopToast.error('密码保存失败，连接测试将使用旧密码：$e');
+        }
+        ref.invalidate(_hasPasswordProvider);
+        return;
+      }
     }
     ref.invalidate(_hasPasswordProvider);
     if (mounted) TopToast.show('已保存连接配置');
@@ -346,10 +358,32 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
 
     setState(() => _busy = true);
     try {
-      final written = await _service(config, pwd).restore();
-      if (mounted) {
-        TopToast.show('已恢复 ${written.length} 项，请重启应用');
-        setState(() => _lastResult = '上次恢复：${written.length} 项 · ${_formatNow()}');
+      final result = await _service(config, pwd).restore();
+      // 恢复 settings 后必须让内存中的 SettingsStore 重读磁盘：否则之后任一次
+      // patch（切主题、加搜索历史等）会把内存里的旧全量写回，覆盖刚恢复的内容。
+      if (result.written.contains(BackupSection.settings.key)) {
+        await ref.read(settingsStoreProvider).reload();
+      }
+      // 恢复插件列表后让仓库重新加载（单例需先 reset，否则重组时仍拿旧内存副本）。
+      if (result.written.contains(BackupSection.plugins.key)) {
+        PluginRepository.resetInstance();
+        ref.invalidate(pluginRepositoryProvider);
+        ref.invalidate(pluginListProvider);
+      }
+      if (!mounted) return;
+      if (result.failed.isNotEmpty) {
+        TopToast.error(
+          '恢复失败 ${result.failed.length} 项（已回滚），成功 ${result.written.length} 项',
+        );
+        setState(
+          () => _lastResult =
+              '上次恢复：成功 ${result.written.length} 项 / 失败 ${result.failed.length} 项 · ${_formatNow()}',
+        );
+      } else {
+        TopToast.show('已恢复 ${result.written.length} 项，请重启应用');
+        setState(
+          () => _lastResult = '上次恢复：${result.written.length} 项 · ${_formatNow()}',
+        );
       }
     } catch (e) {
       if (mounted) TopToast.error('恢复失败：${_msg(e)}');

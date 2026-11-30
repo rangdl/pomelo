@@ -7,6 +7,7 @@ import 'package:media_kit/media_kit.dart';
 
 import '../../../shared/logging/app_logger.dart';
 import '../../../shared/settings/lock_screen_lyric.dart';
+import 'duck_volume_controller.dart';
 
 /// 基于 media_kit + audio_service 的播放器封装。
 ///
@@ -81,6 +82,15 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
   StreamSubscription<AudioInterruptionEvent>? _interruptSub;
   StreamSubscription<void>? _noisySub;
 
+  /// 系统 duck（闪避，如导航播报）的音量状态机。
+  final _duck = DuckVolumeController();
+
+  /// 若当前处于 duck 降音态，还原到降音前的音量。
+  void _restoreDuckedVolume() {
+    final restore = _duck.onDuckEnd(_player.state.volume);
+    if (restore != null) _player.setVolume(restore);
+  }
+
   Future<void> _setupAudioSession() async {
     try {
       final session = await AudioSession.instance;
@@ -91,6 +101,8 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
       // 来电/其它 App 抢占焦点时暂停；短暂打断（如导航播报）结束后恢复。
       _interruptSub = session.interruptionEventStream.listen((event) {
         if (!event.begin) {
+          // 打断结束：先把 duck 期间降下去的音量还原，再处理播放恢复。
+          _restoreDuckedVolume();
           // 打断结束且是被系统暂停（非用户操作）时恢复播放。
           if (!_userPaused &&
               event.type == AudioInterruptionType.pause &&
@@ -100,7 +112,7 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
           return;
         }
         if (event.type == AudioInterruptionType.duck) {
-          _player.setVolume(_player.state.volume * 0.3);
+          _player.setVolume(_duck.onDuckStart(_player.state.volume));
         } else {
           // pause / unknown：直接暂停，避免和其它音频混播。
           if (_player.state.playing) _player.pause();
@@ -275,7 +287,7 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
     _subs.add(
       _player.stream.position.listen((v) {
         _positionCtrl.add(v);
-        _broadcastState();
+        _broadcastPositionOnly();
       }),
     );
     _subs.add(
@@ -284,7 +296,7 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
         _broadcastState();
       }),
     );
-    _subs.add(_player.stream.buffer.listen((_) => _broadcastState()));
+    _subs.add(_player.stream.buffer.listen((_) => _broadcastPositionOnly()));
     _subs.add(_player.stream.buffering.listen((_) => _broadcastState()));
     _subs.add(_player.stream.playing.listen((_) => _broadcastState()));
 
@@ -297,6 +309,28 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
       if (message.isEmpty) return;
       onPlaybackError?.call(message);
     });
+  }
+
+  /// 仅位置/缓冲变化时的轻量广播。
+  ///
+  /// mpv 的位置流高频发射（每秒数次），每次都重建完整的 controls 列表与
+  /// processingState 开销可观。这里只更新位置/缓冲两个字段，其它沿用上一次
+  /// 全量广播的结果。
+  void _broadcastPositionOnly() {
+    final prev = playbackState.value;
+    if (prev.processingState == AudioProcessingState.idle) {
+      // 没曲目时位置无意义，也避免给空闲态塞脏位置。
+      return;
+    }
+    final state = _player.state;
+    playbackState.add(
+      prev.copyWith(
+        updatePosition: state.position,
+        bufferedPosition: state.buffer > state.position
+            ? state.buffer
+            : state.position,
+      ),
+    );
   }
 
   void _broadcastState() {
@@ -503,10 +537,16 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
   void Function(bool next)? _onSkip;
   set skipCallback(void Function(bool next) cb) => _onSkip = cb;
 
-  Future<void> setVolume(double volume) => _player.setVolume(volume);
+  Future<void> setVolume(double volume) {
+    // 用户主动调音量：作废 duck 记录，避免打断结束时把用户的新音量顶回去。
+    _duck.onUserVolumeChange();
+    return _player.setVolume(volume);
+  }
 
   /// 静音/取消静音（记住上一次的可听音量）。
   Future<void> toggleMute() async {
+    // 用户主动静音：作废 duck 记录，避免打断结束把静音顶回有声。
+    _duck.onUserVolumeChange();
     final current = _player.state.volume;
     if (current > 0) {
       _lastAudibleVolume = current;

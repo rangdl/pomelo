@@ -80,8 +80,15 @@ class BackupRepository {
   ///
   /// 覆盖前会先把本次要改动的本地文件复制一份成 `*.pre-restore`，
   /// 给用户留后路（恢复是破坏性操作）。
-  Future<List<String>> import(BackupBundle bundle) async {
+  ///
+  /// 返回每个 section 的实际结果：成功的进 [written]，写失败（磁盘满、权限等）
+  /// 的进 [failed]。失败的 section 会从 `.pre-restore` 尽量还原，避免「半恢复」
+  /// ——否则 UI 报「已恢复」但重启后数据并不在，用户无从知晓。
+  Future<({List<String> written, List<String> failed})> import(
+    BackupBundle bundle,
+  ) async {
     final written = <String>[];
+    final failed = <String>[];
 
     // 先确定本次会触碰的本地文件，统一做快照，再逐个覆盖。
     await _snapshotBeforeRestore(bundle);
@@ -89,6 +96,7 @@ class BackupRepository {
     for (final section in BackupSection.values) {
       final value = bundle.sections[section.key];
       if (value == null) continue;
+      var ok = false;
       switch (section) {
         case BackupSection.settings:
           if (value is Map) {
@@ -99,35 +107,78 @@ class BackupRepository {
             // 恢复备份内容，但保留本地 WebDAV 配置（备份故意不含它）。
             final restored = <String, dynamic>{...merged};
             if (currentWebdav != null) restored['webdav'] = currentWebdav;
-            await _writeJson('settings.json', restored);
-            written.add(section.key);
+            ok = await _writeJson('settings.json', restored);
           }
         case BackupSection.favorites:
         case BackupSection.history:
         case BackupSection.plugins:
           if (value is List) {
-            await _writeJson(_pathFor(section), value);
-            written.add(section.key);
+            ok = await _writeJson(_pathFor(section), value);
           }
         case BackupSection.playback:
           if (value is Map) {
-            await _writeJson('playback_state.json', value);
-            written.add(section.key);
+            ok = await _writeJson('playback_state.json', value);
           }
         case BackupSection.font:
           if (value is Map) {
-            await _writeFont(Map<String, dynamic>.from(value));
-            written.add(section.key);
+            ok = await _writeFont(Map<String, dynamic>.from(value));
           }
       }
+      (ok ? written : failed).add(section.key);
     }
 
-    AppLogger.instance.info(
-      LogModule.storage,
-      '已从备份恢复数据',
-      fields: {'sections': written.join(',')},
-    );
-    return written;
+    // 写失败的 section：从快照尽量还原，别让用户以为恢复了一部分。
+    if (failed.isNotEmpty) {
+      await _rollbackSections(failed);
+      AppLogger.instance.error(
+        LogModule.storage,
+        '部分数据恢复失败，已回滚失败项',
+        fields: {'written': written.join(','), 'failed': failed.join(',')},
+      );
+    } else {
+      AppLogger.instance.info(
+        LogModule.storage,
+        '已从备份恢复数据',
+        fields: {'sections': written.join(',')},
+      );
+    }
+    return (written: written, failed: failed);
+  }
+
+  /// 把指定 section 的本地文件从 `.pre-restore` 快照还原（尽力而为）。
+  Future<void> _rollbackSections(List<String> sectionKeys) async {
+    for (final key in sectionKeys) {
+      final section = BackupSection.values.firstWhere(
+        (s) => s.key == key,
+        orElse: () => BackupSection.settings,
+      );
+      try {
+        if (section == BackupSection.font) {
+          final dir = Directory((await _file('fonts')).path);
+          if (!await dir.exists()) continue;
+          await for (final entity in dir.list()) {
+            if (entity is File) {
+              final snap = File('${entity.path}.pre-restore');
+              if (await snap.exists()) {
+                await snap.copy(entity.path);
+              }
+            }
+          }
+          continue;
+        }
+        final file = await _file(_pathFor(section));
+        final snap = File('${file.path}.pre-restore');
+        if (await snap.exists()) {
+          await snap.copy(file.path);
+        }
+      } catch (e) {
+        AppLogger.instance.warn(
+          LogModule.storage,
+          '回滚 section 失败',
+          fields: {'section': key, 'kind': describeError(e)},
+        );
+      }
+    }
   }
 
   /// 某个 section 对应的本地文件相对路径。
@@ -179,9 +230,9 @@ class BackupRepository {
     return store.read();
   }
 
-  Future<void> _writeJson(String relative, Object? data) async {
+  Future<bool> _writeJson(String relative, Object? data) async {
     final store = JsonFileStore(await _file(relative));
-    await store.write(data);
+    return store.write(data);
   }
 
   /// 备份包不携带任何 WebDAV 凭据相关字段。
@@ -215,22 +266,33 @@ class BackupRepository {
     return null;
   }
 
-  Future<void> _writeFont(Map<String, dynamic> font) async {
+  Future<bool> _writeFont(Map<String, dynamic> font) async {
     final name = font['name'] as String?;
     final b64 = font['base64'] as String?;
-    if (name == null || b64 == null) return;
-    final dir = await _file('fonts');
-    final fontDir = Directory(dir.path);
-    await fontDir.create(recursive: true);
-    // 清掉旧字体，只留一份（与 app_font 导入逻辑一致）。
-    await for (final entity in fontDir.list()) {
-      if (entity is File) {
-        try {
-          await entity.delete();
-        } catch (_) {}
+    if (name == null || b64 == null) return false;
+    try {
+      final dir = await _file('fonts');
+      final fontDir = Directory(dir.path);
+      await fontDir.create(recursive: true);
+      // 清掉旧字体，只留一份（与 app_font 导入逻辑一致）。
+      await for (final entity in fontDir.list()) {
+        if (entity is File) {
+          try {
+            await entity.delete();
+          } catch (_) {}
+        }
       }
+      final target = File('${fontDir.path}${Platform.pathSeparator}$name');
+      await target.writeAsBytes(base64Decode(b64), flush: true);
+      return true;
+    } catch (e) {
+      AppLogger.instance.error(
+        LogModule.storage,
+        '恢复字体失败',
+        fields: {'name': name, 'kind': describeError(e)},
+        exception: e,
+      );
+      return false;
     }
-    final target = File('${fontDir.path}${Platform.pathSeparator}$name');
-    await target.writeAsBytes(base64Decode(b64), flush: true);
   }
 }

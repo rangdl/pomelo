@@ -82,19 +82,10 @@ Future<void> main() async {
       final initialFont = await loadAppFontSelection(settingsStore);
       final playbackSnapshot = await loadPlaybackSnapshot();
 
-      // 插件初始化：不再内置任何插件，只做老数据的类型归一化。
-      try {
-        final pluginRepo = await PluginRepository.open();
-        await preparePluginRepository(pluginRepo);
-      } catch (e, s) {
-        AppLogger.instance.error(
-          LogModule.plugin,
-          '插件初始化异常',
-          fields: {'kind': describeError(e)},
-          exception: e,
-          stack: s,
-        );
-      }
+      // 插件初始化搬到首帧之后：plugins.json 含全部插件源码，可能数 MB，
+      // 串行 await 会拉长白屏。pluginRepositoryProvider 已是 FutureProvider，
+      // 谁先 await 谁触发（单例保证只加载一次），这里先预热即可。
+      unawaited(_bootstrapPlugins());
 
       // 本地媒体服务：播放器与封面统一走 127.0.0.1，由服务端取流/取图并落盘缓存。
       MediaLinkCache.instance = await MediaLinkCache.open();
@@ -187,8 +178,25 @@ Future<void> main() async {
   );
 }
 
-/// 采集日志用的环境快照（版本、系统、插件列表、媒体服务地址）。
+/// 后台预热插件仓库：加载 plugins.json 并做老数据的类型归一化。
 ///
+/// 放在首帧之后执行（unawaited），避免数 MB 的插件源码读取阻塞启动。
+Future<void> _bootstrapPlugins() async {
+  try {
+    final pluginRepo = await PluginRepository.open();
+    await preparePluginRepository(pluginRepo);
+  } catch (e, s) {
+    AppLogger.instance.error(
+      LogModule.plugin,
+      '插件初始化异常',
+      fields: {'kind': describeError(e)},
+      exception: e,
+      stack: s,
+    );
+  }
+}
+
+/// 采集日志用的环境快照（版本、系统、插件列表、媒体服务地址）。
 /// 用户报「播放不了 / 封面不显示」时，这几项往往比日志正文更能说明问题：
 /// 先确认版本对不对、插件是不是那一个、代理有没有起来。
 Future<void> _recordLogEnvironment() async {
@@ -220,20 +228,44 @@ bool get _supportsWindowManager =>
     Platform.isWindows || Platform.isLinux || Platform.isMacOS;
 
 /// 获取单实例文件锁；已被其它实例占用时返回 false。
+///
+/// 只有「锁确实被另一个实例持有」才返回 false 让调用方退出；打不开锁文件、
+/// 平台不支持文件锁等环境异常一律返回 true 继续启动——否则用户会看到
+/// 「双击图标、无窗口、无日志」的假死（注释与实现必须一致）。
 Future<bool> _acquireSingleInstance() async {
   if (_instanceLock != null) return true;
+  final RandomAccessFile handle;
   try {
     final dir = await getApplicationSupportDirectory();
     final file = File('${dir.path}${Platform.pathSeparator}pomelo.lock');
-    final handle = await file.open(mode: FileMode.write);
-    await handle.lock(FileLock.exclusive);
-    // 不关闭句柄：锁随进程存活，退出时由操作系统释放。
-    _instanceLock = handle;
+    handle = await file.open(mode: FileMode.write);
+  } catch (e) {
+    // 连锁文件都打不开（目录不可写/权限被拒/平台不支持）：不该阻止启动。
+    AppLogger.instance.warn(
+      LogModule.app,
+      '单实例锁不可用，继续启动',
+      fields: {'kind': describeError(e)},
+    );
     return true;
-  } catch (_) {
-    // 拿不到锁说明已有实例在运行；其它异常（平台不支持文件锁）不应阻止启动。
-    return false;
   }
+  try {
+    await handle.lock(FileLock.exclusive);
+  } on FileSystemException {
+    // 文件能打开却拿不到锁：确实是另一个实例在占用。
+    try {
+      await handle.close();
+    } catch (_) {}
+    return false;
+  } catch (_) {
+    // 平台不支持文件锁等：视为「单实例保护不可用」，继续启动。
+    try {
+      await handle.close();
+    } catch (_) {}
+    return true;
+  }
+  // 不关闭句柄：锁随进程存活，退出时由操作系统释放。
+  _instanceLock = handle;
+  return true;
 }
 
 /// 恢复上次的窗口位置/大小；没有记录时居中显示，并在后续移动、缩放时保存窗口状态。

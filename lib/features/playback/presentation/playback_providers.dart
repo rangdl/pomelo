@@ -8,6 +8,7 @@ import '../../../shared/settings/lock_screen_lyric.dart';
 import '../application/player_actions.dart';
 import '../data/audio_player_service.dart';
 import '../data/lrc_parser.dart';
+import '../data/media_proxy_server.dart';
 import '../data/playback_store.dart';
 import '../domain/play_mode.dart';
 import '../domain/play_queue.dart';
@@ -324,6 +325,8 @@ final playbackPersistenceProvider = Provider<void>((ref) {
     timer = null;
     final snapshot = buildSnapshot(lastPosition);
     if (snapshot != null) unawaited(savePlaybackSnapshot(snapshot));
+    // 链接缓存的 2s 写盘防抖窗口内的最后一次变更也别丢。
+    unawaited(MediaLinkCache.instance?.flushNow() ?? Future<void>.value());
   }
 
   void schedule() {
