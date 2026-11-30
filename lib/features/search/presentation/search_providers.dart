@@ -10,9 +10,10 @@ class SearchResults extends Notifier<AsyncValue<List<Map<String, dynamic>>>> {
 }
 
 final searchResultsProvider =
-    NotifierProvider<SearchResults, AsyncValue<List<Map<String, dynamic>>>>(
-      SearchResults.new,
-    );
+    NotifierProvider.autoDispose<
+      SearchResults,
+      AsyncValue<List<Map<String, dynamic>>>
+    >(SearchResults.new);
 
 /// 搜索历史（最多 10 条，落盘到 settings.json，重启后保留）。
 class SearchHistory extends Notifier<List<String>> {

@@ -8,6 +8,7 @@
 # LIBQUICKJSC_TEST_PATH 指给测试进程。本脚本自动完成这一步。
 #
 # 用法：source ./env.sh && bash scripts/run_real_scripts_test.sh
+# 完整测试说明见 docs/testing.md。
 set -e
 
 cd "$(dirname "$0")/.."

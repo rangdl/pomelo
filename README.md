@@ -49,6 +49,10 @@ adb devices                        # 查看已连接设备
 adb install -r build/app/outputs/flutter-apk/app-debug.apk
 ```
 
+> 运行测试前请先阅读 [docs/testing.md](docs/testing.md)：插件运行时依赖 QuickJS
+> 原生库，需设置 `LIBQUICKJSC_TEST_PATH`（或直接用
+> `scripts/run_real_scripts_test.sh`），否则相关测试会失败。
+
 debug 模式下 `flutter run` 支持热重载：终端按 `r` 热重载、`R` 热重启、`q` 退出。
 
 桌面端全局快捷键：空格播放/暂停、`←`/`→` 快退/快进 5 秒、`Ctrl+←`/`Ctrl+→`

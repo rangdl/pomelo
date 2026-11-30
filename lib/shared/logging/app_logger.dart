@@ -54,6 +54,11 @@ class AppLogger {
   /// 内存里保留的最近日志（供日志页实时展示，含聚合计数）。
   static const int _maxMemoryRecords = 2000;
   final List<LogRecord> _memory = [];
+
+  /// 环形缓冲的「有效起点」：`_memory[_head..]` 才是仍在窗口内的记录。
+  /// 淘汰只推进 `_head`（O(1)），积累到 2×max 时再一次性压缩，避免每条淘汰
+  /// 都对整个索引做一次 O(n) 修正。
+  int _head = 0;
   final Map<String, int> _memoryIndex = {};
 
   /// 日志新增回调（日志页订阅后可直接刷新，不必重新读盘）。
@@ -137,7 +142,7 @@ class AppLogger {
           level: LogLevel.debug,
           module: LogModule.parse(_guessModule(message)),
           message: message.trim(),
-          trace: _currentTrace,
+          trace: currentTrace,
         ),
       );
     };
@@ -147,40 +152,57 @@ class AppLogger {
   // 链路（trace）
   // ---------------------------------------------------------------------------
 
-  String? _currentTrace;
-
-  /// 当前链路 id。
-  String? get currentTrace => _currentTrace;
-
-  /// 开启一条新的链路，返回 trace id。
+  /// 当前链路 id：优先取 zone-local 值（[runWithTrace] 设置），否则回落到
+  /// 本实例的「同步当前链路」。
   ///
-  /// 用法：`final t = AppLogger.instance.beginTrace('play'); … endTrace(t);`
-  /// 也可以用 [runWithTrace] 自动收起。
+  /// 单例上的一个字段在并发 async 链路（搜索/取链/歌词交错）下会互相覆盖，
+  /// 日志页按 trace 过滤就串了。真正需要并发的链路请用 [runWithTrace]，
+  /// 它会 fork 一个带 zone 值的 Zone，链路上的隐式日志各归各的 trace。
+  String? get currentTrace =>
+      (Zone.current[_traceZoneKey] as String?) ?? _syncTrace;
+
+  /// 同步链路兜底（[beginTrace]/[endTrace] 维护，供未包 zone 的旧调用兼容）。
+  String? _syncTrace;
+
+  static const Object _traceZoneKey = #pomeloTrace;
+
+  /// 开启一条新的链路，返回 trace id；同时设为「同步当前链路」，让紧随其后
+  /// 的隐式日志带上它（兼容旧的 begin→end 顺序用法）。
   String beginTrace(String scope) {
     _traceSeq = (_traceSeq + 1) & 0xFFFF;
     final id =
         '${scope.substring(0, scope.length.clamp(0, 4))}'
         '${_traceSeq.toRadixString(16)}'
         '${_random.nextInt(0x100).toRadixString(16).padLeft(2, '0')}';
-    _currentTrace = id;
+    _syncTrace = id;
     return id;
   }
 
   void endTrace([String? id]) {
-    if (id == null || _currentTrace == id) _currentTrace = null;
+    if (id == null || _syncTrace == id) _syncTrace = null;
   }
 
   /// 在一条独立链路里运行 [body]，结束后自动收起。
+  ///
+  /// 与 [beginTrace] 不同，这里用 zone-local 存 trace：并发运行的多条链路
+  /// 各拿各的 trace，互不覆盖。
   Future<T> runWithTrace<T>(
     String scope,
     Future<T> Function(String trace) body,
   ) async {
-    final trace = beginTrace(scope);
-    try {
-      return await body(trace);
-    } finally {
-      endTrace(trace);
-    }
+    final trace = _newTraceId(scope);
+    return runZoned(
+      () => body(trace),
+      zoneValues: {_traceZoneKey: trace},
+    );
+  }
+
+  /// 只生成 trace id（不改任何状态），供 [runWithTrace] 使用。
+  String _newTraceId(String scope) {
+    _traceSeq = (_traceSeq + 1) & 0xFFFF;
+    return '${scope.substring(0, scope.length.clamp(0, 4))}'
+        '${_traceSeq.toRadixString(16)}'
+        '${_random.nextInt(0x100).toRadixString(16).padLeft(2, '0')}';
   }
 
   /// 根据旧格式的消息猜一个模块，让历史 debugPrint 也能被合理归类。
@@ -210,7 +232,7 @@ class AppLogger {
       module: module,
       message: message,
       fields: fields,
-      trace: trace ?? _currentTrace,
+      trace: trace ?? currentTrace,
     ),
   );
 
@@ -230,7 +252,7 @@ class AppLogger {
       fields: fields,
       detail: exception?.toString(),
       stack: stack?.toString(),
-      trace: trace ?? _currentTrace,
+      trace: trace ?? currentTrace,
     ),
   );
 
@@ -250,7 +272,7 @@ class AppLogger {
       fields: fields,
       detail: exception?.toString(),
       stack: stack?.toString(),
-      trace: trace ?? _currentTrace,
+      trace: trace ?? currentTrace,
     ),
   );
 
@@ -266,7 +288,7 @@ class AppLogger {
       module: module,
       message: message,
       fields: fields,
-      trace: trace ?? _currentTrace,
+      trace: trace ?? currentTrace,
     ),
   );
 
@@ -304,22 +326,52 @@ class AppLogger {
   void _remember(LogRecord record) {
     final key = record.groupKey;
     final existing = _memoryIndex[key];
-    if (existing != null && existing < _memory.length) {
+    if (existing != null && existing >= _head && existing < _memory.length) {
       final previous = _memory[existing];
       _memory[existing] = previous.copyWith(repeat: previous.repeat + 1);
     } else {
       _memory.add(record);
       _memoryIndex[key] = _memory.length - 1;
-      while (_memory.length > _maxMemoryRecords) {
-        final removed = _memory.removeAt(0);
-        _memoryIndex.remove(removed.groupKey);
-        // 索引整体前移。
-        for (final k in _memoryIndex.keys.toList()) {
-          _memoryIndex[k] = _memoryIndex[k]! - 1;
+      // 淘汰：只推进 head（O(1)），不再逐键修正全表。
+      while (_memory.length - _head > _maxMemoryRecords) {
+        final removed = _memory[_head];
+        if (_memoryIndex[removed.groupKey] == _head) {
+          _memoryIndex.remove(removed.groupKey);
         }
+        _head++;
+      }
+      // 积累到 2×max 时一次性压缩前缀，均摊成本仍为 O(1)。
+      if (_head >= _maxMemoryRecords) {
+        _compactMemory();
       }
     }
-    onAppended?.call();
+    _scheduleNotify();
+  }
+
+  /// 压缩环形缓冲前缀：把 `_memory[_head..]` 搬到列表头并整体修正索引。
+  void _compactMemory() {
+    if (_head == 0) return;
+    final live = _memory.sublist(_head);
+    _memory
+      ..clear()
+      ..addAll(live);
+    _head = 0;
+    _memoryIndex.clear();
+    for (var i = 0; i < _memory.length; i++) {
+      _memoryIndex[_memory[i].groupKey] = i;
+    }
+  }
+
+  Timer? _notifyTimer;
+
+  /// 合并通知日志页刷新：日志密集时（插件刷 debugPrint）每 200ms 最多刷一次，
+  /// 避免每条日志都同步触发一次 UI rebuild。
+  void _scheduleNotify() {
+    if (onAppended == null) return;
+    _notifyTimer ??= Timer(const Duration(milliseconds: 200), () {
+      _notifyTimer = null;
+      onAppended?.call();
+    });
   }
 
   Future<void> _writeNow(File file, String line, int bytes) async {
@@ -369,9 +421,14 @@ class AppLogger {
   // ---------------------------------------------------------------------------
 
   /// 内存中的最近日志（旧 → 新）。日志页优先用它，免去反复读盘。
-  List<LogRecord> memoryRecords() => List.unmodifiable(_memory);
+  List<LogRecord> memoryRecords() =>
+      List.unmodifiable(_memory.sublist(_head));
 
   /// 从磁盘读取最近日志（旧 → 新），用于「内存被清空后仍能看历史」。
+  ///
+  /// 流式读取（`openRead` + [LineSplitter]）：日志文件可达数 MB，整文件
+  /// `readAsString` 会在主 isolate 上一次性解析并卡 UI。这里按行流式处理，
+  /// 每个文件只保留末尾需要的行数（滚动缓冲）。
   Future<List<String>> readRecent({int maxLines = 500}) async {
     final dir = _dir;
     if (dir == null) return const [];
@@ -384,9 +441,14 @@ class AppLogger {
     final collected = <String>[];
     for (final file in files) {
       if (collected.length >= maxLines) break;
+      final need = maxLines - collected.length;
       try {
-        final lines = const LineSplitter().convert(await file.readAsString());
-        collected.addAll(lines.reversed.take(maxLines - collected.length));
+        final tail = _TailBuffer(need);
+        await for (final line
+            in file.openRead().transform(utf8.decoder).transform(const LineSplitter())) {
+          tail.add(line);
+        }
+        collected.addAll(tail.newestFirst);
       } catch (_) {
         // 单个文件读失败（被占用等）跳过，其它文件仍可查看。
       }
@@ -429,6 +491,9 @@ class AppLogger {
   Future<void> clear() async {
     _memory.clear();
     _memoryIndex.clear();
+    _head = 0;
+    _notifyTimer?.cancel();
+    _notifyTimer = null;
     final dir = _dir;
     if (dir == null) return;
     _queue = _queue.then((_) async {
@@ -447,4 +512,35 @@ class AppLogger {
   }
 
   String _fileName(int index) => index == 0 ? 'app.log' : 'app.$index.log';
+}
+
+/// 固定容量的「末尾 N 行」滚动缓冲。
+///
+/// 流式读日志时只需保留文件末尾若干行；用环形数组避免每行 O(n) 的删除。
+class _TailBuffer {
+  _TailBuffer(this.capacity) : _buf = List<String?>.filled(capacity, null);
+
+  final int capacity;
+  final List<String?> _buf;
+  int _count = 0;
+
+  void add(String line) {
+    if (capacity <= 0) return;
+    _buf[_count % capacity] = line;
+    _count++;
+  }
+
+  /// 按时间逆序返回保留的行（新 → 旧），与外层「逐文件从新到旧收集」的
+  /// 现有语义一致。
+  List<String> get newestFirst {
+    final n = _count < capacity ? _count : capacity;
+    final out = <String>[];
+    for (var i = 0; i < n; i++) {
+      // 最新一行在 (_count - 1)，依次向前。
+      final idx = (_count - 1 - i) % capacity;
+      final v = _buf[idx];
+      if (v != null) out.add(v);
+    }
+    return out;
+  }
 }

@@ -112,6 +112,16 @@ void main() {
         }
 
         if (hit == null) {
+          // 只有插件真的实现了 getTopLists 才走榜单回退；搜索全空且插件没有
+          // getTopLists（如 gd-music）属于上游限流/网络抖动，按跳过处理，
+          // 而不是断言失败（否则会把上游 503 误报成插件坏了）。
+          if (!loaded.supportedMethods.contains('getTopLists')) {
+            // ignore: avoid_print
+            print(
+              '[${probe.file}] 搜索无结果且插件无 getTopLists，疑似上游限流，跳过',
+            );
+            return;
+          }
           // 榜单类插件（如 suno）无搜索，退回测 getTopLists。
           final tops = await rt.getTopLists();
           // ignore: avoid_print
