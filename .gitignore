@@ -62,3 +62,5 @@ modules/quickjs_engine/native/build/
 
 # 插件模板是独立仓库，不纳入主项目版本管理
 modules/pomelo-plugin/
+# 抓包产物，不入库
+*.har
