@@ -3,14 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../domain/plugin_record.dart';
 import 'plugin_providers.dart';
 
-/// 一个榜单分组（插件返回的榜单列表按 title 分块）。
-class TopListGroup {
-  const TopListGroup(this.title, this.items);
-
-  final String title;
-  final List<Map<String, dynamic>> items;
-}
-
 /// 当前可浏览榜单的插件。
 ///
 /// 优先跟随首页已选择的搜索插件；它不支持榜单时回退到第一个支持的插件。
@@ -26,22 +18,16 @@ final toplistPluginProvider = Provider<PluginRecord?>((ref) {
   return list.where((p) => p.id == selectedId).firstOrNull;
 });
 
-/// 某插件的榜单列表（分组）。异步加载并缓存。
-final topListGroupsProvider = FutureProvider.family<List<TopListGroup>, String>(
+/// 某插件的榜单列表。
+///
+/// 运行时统一返回分组结构 `[{title, items: TopList[]}]`；插件返回扁平
+/// `TopList[]` 时归入单个默认分组（title 为空，由 UI 兜底为「榜单」）。
+final topListsProvider = FutureProvider.family<List<Map<String, dynamic>>, String>(
   (ref, pluginId) async {
     final list = ref.watch(pluginListProvider).value ?? const [];
     final plugin = list.where((p) => p.id == pluginId).firstOrNull;
     if (plugin == null) return const [];
     final rt = await ref.watch(pluginRuntimeProvider(plugin.id).future);
-    final raw = await rt.getTopLists();
-    return raw.map((g) {
-      final items =
-          (g['data'] as List?)
-              ?.whereType<Map>()
-              .map((e) => e.cast<String, dynamic>())
-              .toList() ??
-          const <Map<String, dynamic>>[];
-      return TopListGroup('${g['title'] ?? '榜单'}', items);
-    }).toList();
+    return rt.getTopLists();
   },
 );

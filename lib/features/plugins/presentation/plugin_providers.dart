@@ -95,8 +95,10 @@ final pluginRuntimeProvider =
         await rt.loadPlugin(
           plugin.source,
           name: plugin.platform,
-          // 注入用户在设置页填写的变量（envelope: env.userVariables）。
-          userVariables: plugin.userVariables,
+          // PM v1 用类型化 settings；其它格式沿用字符串变量注入。
+          userVariables: plugin.isPm ? plugin.settings : plugin.userVariables,
+          // PM v1 登录凭证由宿主托管，注入插件 `ctx.auth`。
+          auth: plugin.isPm ? plugin.authCredentials : null,
         );
       } catch (_) {
         await rt.dispose();
@@ -115,6 +117,12 @@ final pluginRuntimeProvider =
       }
 
       rt.onActivity = touch;
+      // 自动续期成功后持久化新凭证（资料缺失时沿用旧资料）。
+      rt.onAuthRefreshed = (credentials, profile) => repo.setAuth(
+        plugin.id,
+        credentials: credentials,
+        profile: profile ?? plugin.authProfile,
+      );
       touch();
       ref.onDispose(() {
         idleTimer?.cancel();

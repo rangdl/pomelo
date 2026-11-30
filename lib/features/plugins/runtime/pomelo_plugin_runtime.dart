@@ -1,6 +1,8 @@
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:package_info_plus/package_info_plus.dart';
 
+import '../domain/plugin_source.dart';
+import '../domain/track_origin.dart';
 import 'plugin_worker.dart';
 
 /// 插件加载结果。
@@ -24,10 +26,59 @@ class PluginLoadResult {
     this.cacheControl = '',
     this.hints = const {},
     this.userVariables = const [],
+    this.isPm = false,
+    this.format = 'musicfree',
+    this.id = '',
+    this.apiVersion,
+    this.minHostVersion,
+    this.capabilities = const [],
+    this.sources = const [],
+    this.settingsSchema = const [],
+    this.loginMethods = const [],
+    this.homepage,
+    this.icon,
+    this.update,
+    this.warning,
   });
 
   /// 是否由 LX 兼容层包装而来。
   final bool isLxCompat;
+
+  /// 插件格式：`pm` / `musicfree` / `lx`。
+  final String format;
+
+  /// 是否 PM v1 插件。
+  final bool isPm;
+
+  /// PM v1 声明的 id；其它格式为空。
+  final String id;
+
+  /// PM v1 API 版本。
+  final int? apiVersion;
+
+  /// PM v1 最低宿主版本。
+  final String? minHostVersion;
+
+  /// PM v1 声明实现的能力。
+  final List<String> capabilities;
+
+  /// PM v1 声明的音源。
+  final List<PluginSource> sources;
+
+  /// PM v1 设置表单 schema。
+  final List<Map<String, dynamic>> settingsSchema;
+
+  /// PM v1 登录方式声明（`login.methods`）。
+  final List<Map<String, dynamic>> loginMethods;
+
+  final String? homepage;
+  final String? icon;
+
+  /// PM v1 的 update 声明（`{url, changelogUrl?}`）。
+  final Map<dynamic, dynamic>? update;
+
+  /// 非致命提示。
+  final String? warning;
 
   /// 插件身份标识（自有格式=导出 platform，LX=脚本名）。
   final String platform;
@@ -90,6 +141,14 @@ class PomeloPluginRuntime {
 
   final PluginHost _host;
 
+  /// 当前插件格式：`pm` / `musicfree` / `lx`。
+  String format = 'musicfree';
+
+  /// PM v1 插件的声明 id。
+  String pluginId = '';
+
+  bool get isPm => format == 'pm';
+
   /// LX 脚本声明的源（`kw/kg/tx/wy/mg/qs…`）。
   Map<String, dynamic> sources = {};
 
@@ -118,6 +177,21 @@ class PomeloPluginRuntime {
 
   /// 每次成功调用回调一次（上层可据此做闲置回收计时）。
   void Function()? onActivity;
+
+  /// 插件反射出的已实现方法集合（含可选的 `getRecommend`）。
+  List<String> supportedMethods = const [];
+
+  /// 插件实现了 `loginRefresh` 时置真：`AUTH_EXPIRED` 会自动尝试续期一次。
+  bool supportsLoginRefresh = false;
+
+  /// 续期成功后的持久化回调（凭证与可选的资料）。
+  Future<void> Function(
+    Map<String, dynamic> credentials,
+    Map<String, dynamic>? profile,
+  )?
+  onAuthRefreshed;
+
+  bool _refreshing = false;
 
   /// 创建实例：拉取 fetch polyfill 后启动插件 worker。
   static Future<PomeloPluginRuntime> create({
@@ -153,6 +227,9 @@ class PomeloPluginRuntime {
 
   static String? _cachedAppVersion;
 
+  /// 宿主版本号（未预取时为空串）。
+  static String get hostVersion => _cachedAppVersion ?? '';
+
   /// 预取宿主版本号（`main()` 启动时调用一次即可）。
   static Future<void> primeAppVersion() async {
     if (_cachedAppVersion != null) return;
@@ -173,14 +250,22 @@ class PomeloPluginRuntime {
     String name = 'plugin',
     Duration initTimeout = const Duration(seconds: 20),
     Map<String, dynamic> userVariables = const {},
+    Map<String, dynamic>? auth,
   }) async {
     final raw = await _host.call(
       'load',
-      [source, name, initTimeout.inMilliseconds, userVariables],
+      [source, name, initTimeout.inMilliseconds, userVariables, auth],
       // 初始化本身在 worker 内有超时，这里留出余量。
       timeout: initTimeout + const Duration(seconds: 15),
     );
     final map = Map<String, dynamic>.from(raw as Map);
+    format = map['format'] is String ? map['format'] as String : 'musicfree';
+    pluginId = '${map['id'] ?? ''}';
+    supportedMethods =
+        (map['supportedMethods'] as List?)?.map((e) => '$e').toList() ??
+            const <String>[];
+    supportsLoginRefresh =
+        (map['supportedMethods'] as List?)?.contains('loginRefresh') == true;
     sources = map['sources'] is Map
         ? Map<String, dynamic>.from(map['sources'] as Map)
         : const {};
@@ -195,7 +280,9 @@ class PomeloPluginRuntime {
         ? Map<String, dynamic>.from(map['updateAlert'] as Map)
         : null;
     supportedSearchTypes =
-        (map['supportedSearchTypes'] as List?)?.map((e) => '$e').toList() ??
+        ((map['supportedSearchTypes'] ?? map['searchTypes']) as List?)
+            ?.map((e) => '$e')
+            .toList() ??
         const [];
     initialized = map['initialized'] == true;
     initError = map['initError'] is String ? map['initError'] as String : null;
@@ -216,9 +303,44 @@ class PomeloPluginRuntime {
         const {};
     _notifyActivity();
 
+    final pmSources = map['sources'] is List
+        ? (map['sources'] as List)
+            .map(PluginSource.fromJson)
+            .whereType<PluginSource>()
+            .toList()
+        : const <PluginSource>[];
+
     return PluginLoadResult(
       isLxCompat: map['isLxCompat'] == true,
-      platform: '${map['platform'] ?? name}',
+      isPm: map['isPm'] == true,
+      format: format,
+      id: pluginId,
+      apiVersion: map['apiVersion'] is int
+          ? map['apiVersion'] as int
+          : (map['apiVersion'] is num
+                ? (map['apiVersion'] as num).toInt()
+                : null),
+      minHostVersion: map['minHostVersion'] is String
+          ? map['minHostVersion'] as String
+          : null,
+      capabilities:
+          (map['capabilities'] as List?)?.map((e) => '$e').toList() ?? const [],
+      sources: pmSources,
+      settingsSchema: (map['settingsSchema'] as List?)
+              ?.whereType<Map>()
+              .map((e) => e.cast<String, dynamic>())
+              .toList() ??
+          const [],
+      loginMethods: (map['loginMethods'] as List?)
+              ?.whereType<Map>()
+              .map((e) => e.cast<String, dynamic>())
+              .toList() ??
+          const [],
+      homepage: map['homepage'] is String ? map['homepage'] as String : null,
+      icon: map['icon'] is String ? map['icon'] as String : null,
+      update: map['update'] is Map ? map['update'] as Map : null,
+      warning: map['warning'] is String ? map['warning'] as String : null,
+      platform: '${map['platform'] ?? map['name'] ?? name}',
       version: '${map['version'] ?? ''}',
       author: '${map['author'] ?? ''}',
       description: '${map['description'] ?? ''}',
@@ -239,12 +361,34 @@ class PomeloPluginRuntime {
   }
 
   /// 调用插件方法并等待结果。worker 内部串行，避免全局结果位互相覆盖。
+  ///
+  /// 当插件实现 `loginRefresh` 且方法抛 `AUTH_EXPIRED` 时，自动续期并重试一次。
   Future<dynamic> invoke(
     String method,
     List<dynamic> args, {
     Duration timeout = const Duration(seconds: 20),
   }) async {
     if (_disposed) throw StateError('插件运行时已关闭');
+    try {
+      return await _invokeRaw(method, args, timeout);
+    } on PluginCallException catch (e) {
+      final canRefresh =
+          method != 'loginRefresh' &&
+          e.code == 'AUTH_EXPIRED' &&
+          supportsLoginRefresh &&
+          !_refreshing;
+      if (!canRefresh) rethrow;
+      final refreshed = await _refreshAuth(timeout);
+      if (!refreshed) rethrow;
+      return await _invokeRaw(method, args, timeout);
+    }
+  }
+
+  Future<dynamic> _invokeRaw(
+    String method,
+    List<dynamic> args,
+    Duration timeout,
+  ) async {
     final result = await _host.call('invoke', [
       method,
       args,
@@ -252,6 +396,27 @@ class PomeloPluginRuntime {
     ], timeout: timeout + const Duration(seconds: 5));
     _notifyActivity();
     return result;
+  }
+
+  /// 用插件实现的 `loginRefresh` 续期，成功后回灌 JS 状态并持久化。
+  Future<bool> _refreshAuth(Duration timeout) async {
+    if (_refreshing) return false;
+    _refreshing = true;
+    try {
+      final raw = await _invokeRaw('loginRefresh', const [{}], timeout);
+      final map = raw is Map ? raw.cast<String, dynamic>() : null;
+      if (map == null || map['status'] != 'confirmed') return false;
+      final credentials = (map['credentials'] as Map?)?.cast<String, dynamic>();
+      if (credentials == null || credentials.isEmpty) return false;
+      final profile = (map['profile'] as Map?)?.cast<String, dynamic>();
+      await _host.call('setAuth', [credentials], timeout: const Duration(seconds: 5));
+      await onAuthRefreshed?.call(credentials, profile);
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      _refreshing = false;
+    }
   }
 
   void _notifyActivity() {
@@ -276,6 +441,17 @@ class PomeloPluginRuntime {
         !supportedSearchTypes.contains(type)) {
       return {'isEnd': true, 'data': const []};
     }
+    if (isPm) {
+      final result = await invoke(
+        'search',
+        [
+          {'query': query, 'page': page, 'type': type},
+        ],
+        timeout: const Duration(seconds: 30),
+      );
+      final normalized = _pmPage(result);
+      return {'isEnd': normalized.isEnd, 'data': normalized.data};
+    }
     final result = await invoke('search', [query, page, type]);
     if (result is Map<String, dynamic>) {
       final data = result['data'];
@@ -288,6 +464,21 @@ class PomeloPluginRuntime {
     return {'isEnd': true, 'data': const []};
   }
 
+  /// 把 PM v1 的 `Page<T>` 转成宿主内部沿用的 `{isEnd, data}`。
+  ({List<Map<String, dynamic>> data, bool isEnd}) _pmPage(dynamic result) {
+    if (result is Map) {
+      final items = result['items'];
+      return (
+        data: items is List ? _maps(items) : const <Map<String, dynamic>>[],
+        isEnd: result['hasMore'] != true,
+      );
+    }
+    if (result is List) {
+      return (data: _maps(result), isEnd: true);
+    }
+    return (data: const <Map<String, dynamic>>[], isEnd: true);
+  }
+
   /// 获取播放地址，返回 `{url, headers?, userAgent?, quality?}`；取不到返回 null。
   ///
   /// [sourceKey] 不是额外实参：worker 会把它写进 musicItem 的 `sourceKey` 字段，
@@ -297,6 +488,25 @@ class PomeloPluginRuntime {
     String quality, {
     String? sourceKey,
   }) async {
+    if (isPm) {
+      final key = sourceKey ??
+          (musicItem['source'] is String
+              ? musicItem['source'] as String
+              : null);
+      final result = await invoke(
+        'getMediaSource',
+        [
+          {'track': stripTrackOrigin(musicItem), 'quality': quality},
+          key,
+        ],
+        timeout: const Duration(seconds: 45),
+      );
+      if (result is Map<String, dynamic>) {
+        final url = result['url'];
+        if (url is String && url.isNotEmpty) return result;
+      }
+      return null;
+    }
     final item =
         sourceKey == null || sourceKey.isEmpty
               ? musicItem
@@ -316,6 +526,12 @@ class PomeloPluginRuntime {
   Future<Map<String, dynamic>?> getMusicInfo(
     Map<String, dynamic> musicItem,
   ) async {
+    if (isPm) {
+      final result = await invoke('getMusicInfo', [
+        {'track': stripTrackOrigin(musicItem)},
+      ], timeout: const Duration(seconds: 30));
+      return result is Map ? result.cast<String, dynamic>() : null;
+    }
     final result = await invoke('getMusicInfo', [musicItem]);
     if (result is Map<String, dynamic>) return result;
     if (result is Map && result['data'] is Map) {
@@ -332,6 +548,16 @@ class PomeloPluginRuntime {
     int page = 1,
     String sort = 'hot',
   }) async {
+    if (isPm) {
+      final result = await invoke(
+        'getMusicComments',
+        [
+          {'track': stripTrackOrigin(musicItem), 'page': page, 'sort': sort},
+        ],
+        timeout: const Duration(seconds: 30),
+      );
+      return _pmPage(result);
+    }
     final result = await invoke('getMusicComments', [
       musicItem,
       page,
@@ -356,6 +582,20 @@ class PomeloPluginRuntime {
     String? sourceKey,
     Duration timeout = const Duration(seconds: 30),
   }) {
+    if (isPm) {
+      final key = sourceKey ??
+          (musicItem['source'] is String
+              ? musicItem['source'] as String
+              : null);
+      return invoke(
+        'getLyric',
+        [
+          {'track': stripTrackOrigin(musicItem)},
+          key,
+        ],
+        timeout: timeout,
+      );
+    }
     final item =
         sourceKey == null || sourceKey.isEmpty
               ? musicItem
@@ -366,6 +606,16 @@ class PomeloPluginRuntime {
 
   /// 导入分享的歌单，返回曲目列表。
   Future<List<Map<String, dynamic>>> importMusicSheet(String url) async {
+    if (isPm) {
+      final result = await invoke(
+        'importMusicSheet',
+        [
+          {'url': url},
+        ],
+        timeout: const Duration(seconds: 45),
+      );
+      return result is List ? _maps(result) : const [];
+    }
     final result = await invoke('importMusicSheet', [
       url,
     ], timeout: const Duration(seconds: 45));
@@ -383,6 +633,16 @@ class PomeloPluginRuntime {
 
   /// 导入分享的单曲。
   Future<Map<String, dynamic>?> importMusicItem(String url) async {
+    if (isPm) {
+      final result = await invoke(
+        'importMusicItem',
+        [
+          {'url': url},
+        ],
+        timeout: const Duration(seconds: 45),
+      );
+      return result is Map ? result.cast<String, dynamic>() : null;
+    }
     final result = await invoke('importMusicItem', [
       url,
     ], timeout: const Duration(seconds: 45));
@@ -395,12 +655,74 @@ class PomeloPluginRuntime {
 
   Future<List<Map<String, dynamic>>> getTopLists() async {
     try {
+      if (isPm) {
+        final result = await invoke('getTopLists', [
+          const <String, dynamic>{},
+        ], timeout: const Duration(seconds: 30));
+        return _normalizeTopListGroups(result);
+      }
       final result = await invoke('getTopLists', []);
-      if (result is List) return _maps(result);
+      return _normalizeTopListGroups(result);
     } catch (_) {
       // 插件未实现或出错：静默返回空。
     }
     return const [];
+  }
+
+  /// 把 `TopList[]`、`TopListGroup[]` 与 MusicFree 的 `{title, data}` 分组
+  /// 统一成 `[{title, items: TopList[]}]`；扁平输入归入单个默认分组。
+  static List<Map<String, dynamic>> _normalizeTopListGroups(dynamic result) {
+    if (result is! List) return const [];
+    final groups = <Map<String, dynamic>>[];
+    final flat = <Map<String, dynamic>>[];
+    for (final raw in result) {
+      if (raw is! Map) continue;
+      final map = raw.cast<String, dynamic>();
+      final nested = map['items'] ?? map['data'];
+      if (nested is List && nested.any((item) => item is Map)) {
+        groups.add({
+          'title': '${map['title'] ?? ''}',
+          'items': nested
+              .whereType<Map>()
+              .map((item) => item.cast<String, dynamic>())
+              .toList(),
+        });
+      } else {
+        flat.add(map);
+      }
+    }
+    if (flat.isNotEmpty) {
+      groups.insert(0, {'title': '', 'items': flat});
+    }
+    return groups;
+  }
+
+  /// 首页推荐位（可选能力）。插件未实现时返回空。
+  Future<List<Map<String, dynamic>>> getRecommend() async {
+    if (!isPm || !supportedMethods.contains('getRecommend')) return const [];
+    try {
+      final result = await invoke('getRecommend', [
+        const <String, dynamic>{},
+      ], timeout: const Duration(seconds: 30));
+      if (result is List) return _maps(result);
+    } catch (_) {
+      // 推荐位失败不影响首页其它区块。
+    }
+    return const [];
+  }
+
+  /// 播放上报（可选能力）；宿主在曲目真正出声时调用一次。
+  ///
+  /// 失败静默：上报只是「尽力而为」，不能影响播放。
+  Future<void> reportPlay(Map<String, dynamic> track) async {
+    if (!isPm || !supportedMethods.contains('reportPlay')) return;
+    try {
+      await invoke('reportPlay', [
+        {'track': stripTrackOrigin(track)},
+      ], timeout: const Duration(seconds: 10));
+    } catch (_) {
+      // 上报失败不影响播放。
+    }
   }
 
   Future<List<Map<String, dynamic>>> getTopListDetail(
@@ -416,6 +738,12 @@ class PomeloPluginRuntime {
     Map<String, dynamic> topListItem, {
     int page = 1,
   }) async {
+    if (isPm) {
+      final result = await invoke('getTopListDetail', [
+        {'topList': stripTrackOrigin(topListItem), 'page': page},
+      ], timeout: const Duration(seconds: 45));
+      return _pmPage(result);
+    }
     final result = await invoke('getTopListDetail', [
       topListItem,
       page,
@@ -433,6 +761,12 @@ class PomeloPluginRuntime {
   /// 这里同时兼容三种形态：官方结构、平铺的 `{data: [tag]}`、裸数组。
   Future<List<Map<String, dynamic>>> getRecommendSheetTags() async {
     try {
+      if (isPm) {
+        final result = await invoke('getRecommendSheetTags', [
+          const <String, dynamic>{},
+        ], timeout: const Duration(seconds: 30));
+        return _flattenPmSheetTags(result);
+      }
       final result = await invoke(
         'getRecommendSheetTags',
         [],
@@ -443,6 +777,44 @@ class PomeloPluginRuntime {
       // 插件未实现：静默返回空。
     }
     return const [];
+  }
+
+  /// PM v1：`{pinned: Tag[], groups: [{title, tags: Tag[]}]}` → 带 `_group` 的平铺列表。
+  static List<Map<String, dynamic>> _flattenPmSheetTags(dynamic result) {
+    if (result is! Map) return _flattenSheetTags(result);
+    final tags = <Map<String, dynamic>>[];
+    void addTag(dynamic raw, String group) {
+      if (raw is! Map) return;
+      final tag = raw.cast<String, dynamic>();
+      final id = tag['id'];
+      if (id == null || '$id'.trim().isEmpty) return;
+      tags.add({...tag, '_group': group});
+    }
+
+    final pinned = result['pinned'];
+    if (pinned is List) {
+      for (final t in pinned) {
+        addTag(t, '推荐');
+      }
+    }
+    final groups = result['groups'];
+    if (groups is List) {
+      for (final g in groups) {
+        if (g is! Map) continue;
+        final title = '${g['title'] ?? ''}'.trim();
+        final list = g['tags'];
+        if (list is List) {
+          for (final t in list) {
+            addTag(t, title);
+          }
+        }
+      }
+    }
+    final seen = <String>{};
+    return [
+      for (final tag in tags)
+        if (seen.add('${tag['id']}')) tag,
+    ];
   }
 
   /// 把各种标签返回结构统一成「标签列表 + `_group` 分组名」。
@@ -512,6 +884,12 @@ class PomeloPluginRuntime {
   /// 按标签分页获取推荐歌单（tag 为 getRecommendSheetTags 返回的标签对象）。
   Future<({List<Map<String, dynamic>> data, bool isEnd})>
   getRecommendSheetsByTag(dynamic tag, {int page = 1}) async {
+    if (isPm) {
+      final result = await invoke('getRecommendSheetsByTag', [
+        {'tag': tag, 'page': page},
+      ], timeout: const Duration(seconds: 45));
+      return _pmPage(result);
+    }
     final result = await invoke('getRecommendSheetsByTag', [
       tag,
       page,
@@ -524,6 +902,12 @@ class PomeloPluginRuntime {
     Map<String, dynamic> sheetItem, {
     int page = 1,
   }) async {
+    if (isPm) {
+      final result = await invoke('getMusicSheetInfo', [
+        {'sheet': stripTrackOrigin(sheetItem), 'page': page},
+      ], timeout: const Duration(seconds: 60));
+      return _pmPage(result);
+    }
     final result = await invoke('getMusicSheetInfo', [
       sheetItem,
       page,
@@ -537,6 +921,12 @@ class PomeloPluginRuntime {
     int page = 1,
     String type = 'music',
   }) async {
+    if (isPm) {
+      final result = await invoke('getArtistWorks', [
+        {'artist': stripTrackOrigin(artistItem), 'page': page, 'type': type},
+      ], timeout: const Duration(seconds: 45));
+      return _pmPage(result);
+    }
     final result = await invoke('getArtistWorks', [
       artistItem,
       page,
@@ -554,6 +944,12 @@ class PomeloPluginRuntime {
     Map<String, dynamic> albumItem, {
     int page = 1,
   }) async {
+    if (isPm) {
+      final result = await invoke('getAlbumInfo', [
+        {'album': stripTrackOrigin(albumItem), 'page': page},
+      ], timeout: const Duration(seconds: 45));
+      return _pmPage(result);
+    }
     final result = await invoke('getAlbumInfo', [
       albumItem,
       page,

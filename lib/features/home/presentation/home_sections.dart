@@ -108,11 +108,15 @@ class HomeCoverSection extends StatelessWidget {
     required this.onMore,
     required this.onOpen,
     required this.trackLoader,
+    this.showMore = true,
   });
 
   final String title;
   final List<Map<String, dynamic>> items;
   final VoidCallback onMore;
+
+  /// 是否有独立「更多」页；推荐位没有目录页时置 false。
+  final bool showMore;
 
   /// 打开条目详情（榜单 → 榜单歌曲页，歌单 → 歌单页）。
   final void Function(Map<String, dynamic> item) onOpen;
@@ -128,12 +132,14 @@ class HomeCoverSection extends StatelessWidget {
       return HomeSection(
         title: title,
         onMore: onMore,
+        showMore: showMore,
         child: _SingleItemTracks(item: items.first, loader: trackLoader),
       );
     }
     return HomeSection(
       title: title,
       onMore: onMore,
+      showMore: showMore,
       child: _CoverStrip(items: items, onOpen: onOpen),
     );
   }
@@ -426,46 +432,46 @@ class _TrackCell extends StatelessWidget {
 // 榜单区块数据
 // ---------------------------------------------------------------------------
 
-/// 首页榜单区块：**按插件返回的分类分组展示**。
+/// 首页榜单区块。
 ///
-/// 插件 `getTopLists` 的返回是「分类 → 榜单列表」，可能有多组。
-/// 每个分类单独占一个区块：分类名作标题、右侧「更多」进入完整榜单页，
-/// 分类内最多两行封面横向滚动；分类里只有一个榜单时直接列出它的歌曲。
+/// 插件 `getTopLists` 可返回 `TopList[]` 或分组的 `TopListGroup[]`，运行时
+/// 统一成 `[{title, items}]`；这里按分组各铺一个封面区块，右上角「更多」
+/// 进完整榜单页。
 class HomeTopListSection extends ConsumerWidget {
   const HomeTopListSection({super.key});
-
-  /// 首页最多展示的分类数：插件可能返回 5+ 组，全铺开会把首页拉得很长，
-  /// 其余分类留给「更多」里的完整榜单页。
-  static const int _maxGroups = 3;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final plugin = ref.watch(toplistPluginProvider);
     if (plugin == null) return const SizedBox.shrink();
-    final groups = ref.watch(topListGroupsProvider(plugin.id));
-    return groups.when(
+    final lists = ref.watch(topListsProvider(plugin.id));
+    return lists.when(
       loading: () => const SizedBox.shrink(),
       error: (_, _) => const SizedBox.shrink(),
-      data: (list) {
-        final visible = list
-            .where((g) => g.items.isNotEmpty)
-            .take(_maxGroups)
-            .toList();
-        if (visible.isEmpty) return const SizedBox.shrink();
+      data: (groups) {
+        final sections = <Widget>[];
+        for (final group in groups) {
+          final items = (group['items'] as List?)
+                  ?.whereType<Map>()
+                  .map((e) => e.cast<String, dynamic>())
+                  .toList() ??
+              const <Map<String, dynamic>>[];
+          if (items.isEmpty) continue;
+          final groupTitle = '${group['title'] ?? ''}'.trim();
+          sections.add(
+            HomeCoverSection(
+              title: groupTitle.isEmpty ? '榜单' : groupTitle,
+              items: items,
+              onMore: () => context.push('/toplists'),
+              onOpen: (item) => openTopList(context, plugin, item),
+              trackLoader: (item) => _loadTopListTracks(ref, plugin, item),
+            ),
+          );
+        }
+        if (sections.isEmpty) return const SizedBox.shrink();
         return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (final group in visible) ...[
-              HomeCoverSection(
-                title: group.title,
-                items: group.items,
-                onMore: () => context.push('/toplists'),
-                onOpen: (item) => openTopList(context, plugin, item),
-                trackLoader: (item) => _loadTopListTracks(ref, plugin, item),
-              ),
-              const SizedBox(height: AppSpacing.sm),
-            ],
-          ],
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: sections,
         );
       },
     );
@@ -495,6 +501,51 @@ Future<void> openTopList(
     '/toplist-detail',
     extra: {'pluginId': plugin.id, 'item': item},
   );
+}
+
+// ---------------------------------------------------------------------------
+// 推荐位区块数据
+// ---------------------------------------------------------------------------
+
+/// 首页「为你推荐」区块。
+///
+/// 插件通过可选方法 `getRecommend` 返回推荐位（每日推荐 / 最近收听 /
+/// 我的歌单等），每一项按歌单语义展示，点开走歌单详情。
+class HomeRecommendSection extends ConsumerWidget {
+  const HomeRecommendSection({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final plugin = ref.watch(recommendPluginProvider);
+    if (plugin == null) return const SizedBox.shrink();
+    final items = ref.watch(recommendPreviewProvider(plugin.id));
+    return items.when(
+      loading: () => const SizedBox.shrink(),
+      error: (_, _) => const SizedBox.shrink(),
+      data: (sheets) {
+        if (sheets.isEmpty) return const SizedBox.shrink();
+        return HomeCoverSection(
+          title: '为你推荐',
+          items: sheets,
+          showMore: false,
+          onMore: () {},
+          onOpen: (sheet) => context.push('/sheet', extra: sheet),
+          trackLoader: (sheet) => _loadSheetTracks(ref, plugin, sheet),
+        );
+      },
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> _loadSheetTracks(
+    WidgetRef ref,
+    PluginRecord plugin,
+    Map<String, dynamic> sheet,
+  ) async {
+    final res = await ref
+        .read(playerActionsProvider)
+        .fetchSheetSongs(plugin, sheet, page: 1);
+    return res.data;
+  }
 }
 
 // ---------------------------------------------------------------------------

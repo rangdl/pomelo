@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../../shared/storage/json_file_store.dart';
+import '../domain/plugin_definition.dart';
 import '../domain/plugin_record.dart';
 import '../domain/source_keys.dart';
 import '../runtime/pomelo_plugin_runtime.dart';
@@ -121,6 +122,22 @@ class PluginRepository {
       // 变量定义随插件走（更新后可能新增/删除变量），但用户填的值必须保留。
       userVariableDefs: next.userVariableDefs,
       userVariables: existing.userVariables,
+      format: next.format,
+      apiVersion: next.apiVersion,
+      minHostVersion: next.minHostVersion,
+      capabilities: next.capabilities,
+      sources: next.sources,
+      settingsSchema: next.settingsSchema,
+      settings: PomeloDefinition.mergeSettings(
+        existing.settings,
+        next.settingsSchema,
+      ),
+      loginMethods: next.loginMethods,
+      // 登录凭证与插件更新无关，始终保留。
+      auth: existing.auth,
+      homepage: next.homepage,
+      icon: next.icon,
+      changelogUrl: next.changelogUrl,
     );
   }
 
@@ -135,38 +152,88 @@ class PluginRepository {
     }
     if (platform.isEmpty) platform = fallbackName ?? 'unknown';
 
-    final id = loaded.isLxCompat ? 'lx:$platform' : platform;
+    // PM v1：先按规范校验声明，失败不落库。
+    PomeloDefinition? definition;
+    if (loaded.isPm) {
+      definition = PomeloDefinition.from(
+        loaded,
+        hostVersion: PomeloPluginRuntime.hostVersion,
+      );
+      if (definition.warning != null) {
+        AppLogger.instance.warn(
+          LogModule.plugin,
+          definition.warning!,
+          fields: {'plugin': definition.id},
+        );
+      }
+    }
+
+    final format = loaded.isPm
+        ? PluginFormat.pm
+        : (loaded.isLxCompat ? PluginFormat.lx : PluginFormat.musicfree);
+    final id = definition?.id ??
+        (loaded.isLxCompat ? 'lx:$platform' : platform);
+    final displayName = definition?.name ?? platform;
     final existingIndex = _plugins.indexWhere((p) => p.id == id);
     final existing = existingIndex >= 0 ? _plugins[existingIndex] : null;
 
     final alertLog = loaded.updateAlert?['log'];
     // 类型只看实际走的兼容路线，与是否内置预装无关。
-    final origin = loaded.isLxCompat ? PluginOrigin.lx : PluginOrigin.musicfree;
+    final origin = loaded.isPm
+        ? PluginOrigin.pm
+        : (loaded.isLxCompat ? PluginOrigin.lx : PluginOrigin.musicfree);
     final record = mergeUserSettings(
       PluginRecord(
         id: id,
-        name: platform,
-        platform: platform,
-        version: loaded.version,
-        description: loaded.description,
-        author: loaded.author,
+        name: displayName,
+        platform: definition?.sources.isNotEmpty == true
+            ? definition!.sources.first.name
+            : platform,
+        version: definition?.version ?? loaded.version,
+        description: definition?.description ?? loaded.description,
+        author: definition?.author ?? loaded.author,
         // 新装插件默认不参与兜底：用户按需在插件设置或兜底链里显式开启。
         allowFallback: false,
         origin: origin,
         source: source,
-        supportedMethods: loaded.supportedMethods,
+        supportedMethods:
+            definition?.capabilities ?? loaded.supportedMethods,
         // 音源标识完全采用插件自报的值，宿主不再按 platform 名推断。
-        sourceKeys: loaded.sourceKeys,
-        qualitys: loaded.qualitys,
-        srcUrl: loaded.srcUrl,
+        sourceKeys: definition != null
+            ? [for (final s in definition.sources) s.key]
+            : loaded.sourceKeys,
+        qualitys: definition != null
+            ? {
+                for (final s in definition.sources) s.key: s.qualities,
+              }
+            : loaded.qualitys,
+        srcUrl: definition?.updateUrl ?? loaded.srcUrl,
         updateLog: (alertLog is String && alertLog.trim().isNotEmpty)
             ? alertLog.trim()
             : null,
-        supportedSearchTypes: loaded.supportedSearchTypes,
-        defaultSearchType: loaded.defaultSearchType,
+        supportedSearchTypes:
+            definition?.searchTypes ?? loaded.supportedSearchTypes,
+        defaultSearchType:
+            definition?.defaultSearchType ?? loaded.defaultSearchType,
         cacheControl: loaded.cacheControl,
         hints: loaded.hints,
         userVariableDefs: loaded.userVariables,
+        format: format,
+        apiVersion: definition?.apiVersion ?? loaded.apiVersion,
+        minHostVersion: definition?.minHostVersion ?? loaded.minHostVersion,
+        capabilities: definition?.capabilities ?? loaded.capabilities,
+        sources: definition?.sources ?? loaded.sources,
+        settingsSchema:
+            definition?.settingsSchema ?? loaded.settingsSchema,
+        settings: PomeloDefinition.mergeSettings(
+          existing?.settings ?? const {},
+          definition?.settingsSchema ?? loaded.settingsSchema,
+        ),
+        loginMethods: definition?.loginMethods ?? loaded.loginMethods,
+        auth: existing?.auth,
+        homepage: definition?.homepage,
+        icon: definition?.icon,
+        changelogUrl: definition?.changelogUrl,
       ),
       existing: existing,
     );
@@ -182,6 +249,13 @@ class PluginRepository {
 
   /// 从网络地址下载并安装插件（自有格式与 LX 脚本统一识别）。
   Future<PluginRecord> installFromUrl(String url) async {
+    final source = await downloadForInstall(url);
+    final base = _nameFromUrl(url);
+    return install(source, fallbackName: base);
+  }
+
+  /// 下载并做基础内容校验，返回脚本源码（供安装预览使用）。
+  Future<String> downloadForInstall(String url) async {
     final uri = Uri.tryParse(url.trim());
     if (uri == null || !(uri.isScheme('http') || uri.isScheme('https'))) {
       throw StateError('请输入 http(s) 开头的脚本地址');
@@ -194,13 +268,18 @@ class PluginRepository {
     if (headLower.contains('<!doctype html') || headLower.contains('<html')) {
       throw StateError('该地址返回的是网页而非脚本');
     }
+    return source;
+  }
 
-    final last = uri.pathSegments.isEmpty ? 'plugin' : uri.pathSegments.last;
+  static String _nameFromUrl(String url) {
+    final uri = Uri.tryParse(url.trim());
+    final last =
+        (uri == null || uri.pathSegments.isEmpty) ? 'plugin' : uri.pathSegments.last;
     final name = last.replaceAll(
       RegExp(r'\.(js|txt)$', caseSensitive: false),
       '',
     );
-    return install(source, fallbackName: name.isEmpty ? 'plugin' : name);
+    return name.isEmpty ? 'plugin' : name;
   }
 
   /// 用运行时加载插件，反射元信息后立即释放实例。
@@ -214,6 +293,8 @@ class PluginRepository {
       return await runtime.loadPlugin(
         source,
         name: name,
+        // 安装探测按规范固定 10s：探测只需要跑完顶层代码与声明。
+        initTimeout: const Duration(seconds: 10),
         userVariables: userVariables,
       );
     } finally {
@@ -237,6 +318,19 @@ class PluginRepository {
     }
 
     final loaded = await probe(source, name: plugin.platform);
+
+    if (loaded.isPm) {
+      final definition = PomeloDefinition.from(
+        loaded,
+        hostVersion: PomeloPluginRuntime.hostVersion,
+      );
+      if (definition.version == plugin.version) return null;
+      return PluginUpdateResult(
+        source: source,
+        version: definition.version,
+        log: definition.description.isEmpty ? null : definition.description,
+      );
+    }
 
     if (loaded.isLxCompat) {
       // LX 脚本的版本号常不更新，内容变化即视为更新。
@@ -358,6 +452,7 @@ class PluginRepository {
               p.canProvideMediaSource &&
               !p.disableResolve &&
               p.id != excludeId &&
+              (!p.isPm || p.isSharedSourceKey(sourceKey)) &&
               effectiveSourceKeys(p).contains(sourceKey),
         )
         .toList();
@@ -383,6 +478,7 @@ class PluginRepository {
   Future<void> normalizeOrigins() async {
     var changed = false;
     for (final p in _plugins) {
+      if (p.isPm) continue;
       final expected = p.id.startsWith('lx:')
           ? PluginOrigin.lx
           : PluginOrigin.musicfree;
@@ -412,6 +508,35 @@ class PluginRepository {
         if (entry.key.trim().isNotEmpty && entry.value.trim().isNotEmpty)
           entry.key.trim(): entry.value.trim(),
     };
+    await _save();
+  }
+
+  /// 保存 PM v1 设置值（按 schema 校验转型后落库）。
+  Future<void> setSettings(String id, Map<String, dynamic> values) async {
+    final p = _plugins.firstWhere((e) => e.id == id);
+    p.settings = PomeloDefinition.sanitizeSettings(p.settingsSchema, values);
+    await _save();
+  }
+
+  /// 保存登录凭证（宿主托管，不进入设置表单）。
+  Future<void> setAuth(
+    String id, {
+    required Map<String, dynamic> credentials,
+    Map<String, dynamic>? profile,
+  }) async {
+    final p = _plugins.firstWhere((e) => e.id == id);
+    p.auth = {
+      'credentials': credentials,
+      'profile': profile ?? const <String, dynamic>{},
+      'loggedAt': DateTime.now().millisecondsSinceEpoch,
+    };
+    await _save();
+  }
+
+  /// 退出登录：清除凭证。
+  Future<void> clearAuth(String id) async {
+    final p = _plugins.firstWhere((e) => e.id == id);
+    p.auth = null;
     await _save();
   }
 }

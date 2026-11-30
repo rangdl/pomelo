@@ -16,6 +16,7 @@ import '../../plugins/domain/source_keys.dart';
 import '../../plugins/domain/track_origin.dart';
 import '../../plugins/presentation/library_providers.dart';
 import '../../plugins/presentation/plugin_providers.dart';
+import '../../plugins/runtime/plugin_worker.dart' show PluginCallException;
 import '../../search/presentation/search_providers.dart';
 import '../data/audio_player_service.dart';
 import '../data/media_proxy_server.dart';
@@ -73,14 +74,14 @@ class PlayerActions {
       // 期间又发起了新的搜索，丢弃这次结果。
       if (generation != _searchGeneration) return;
       final data = (result['data'] as List).cast<dynamic>();
-      final mapped = [
+      final mapped = _dedupeTracks([
         for (final e in data)
           // 曲目与歌词条目本身就是可播放的单曲，走完整来源标记（含音源 key）；
           // 歌单 / 专辑 / 歌手只标记平台与插件（官方对所有类型都写 platform）。
           type == 'music' || type == 'lyric'
               ? tagTrackOrigin(Map<String, dynamic>.from(e as Map), plugin)
               : tagItemOrigin(Map<String, dynamic>.from(e as Map), plugin),
-      ];
+      ]);
       // 记录是否还有下一页，供「加载更多」判断。
       _searchHasMore = result['isEnd'] != true && mapped.isNotEmpty;
       if (page <= 1) {
@@ -103,6 +104,22 @@ class PlayerActions {
   /// 上一次搜索是否还有更多结果（控制「加载更多」按钮显隐）。
   bool _searchHasMore = false;
   bool get searchHasMore => _searchHasMore;
+
+  /// 同一次返回内按 identity 去重；只有 PM v1 条目带 `_identity`。
+  static List<Map<String, dynamic>> _dedupeTracks(
+    List<Map<String, dynamic>> items,
+  ) {
+    final seen = <String>{};
+    final out = <Map<String, dynamic>>[];
+    for (final item in items) {
+      final identity = item['_identity'];
+      if (identity is String && identity.isNotEmpty && !seen.add(identity)) {
+        continue;
+      }
+      out.add(item);
+    }
+    return out;
+  }
 
   /// 播放代次：每次发起播放 +1。
   ///
@@ -418,6 +435,23 @@ class PlayerActions {
         fields: {'kind': describeError(e)},
         exception: e,
       );
+    }
+    // 通知来源插件上报播放（可选能力，失败静默）。
+    unawaited(_reportPlay(item));
+  }
+
+  /// 把「真正开始播放」通知给来源插件，用于平台侧的最近收听/播放历史。
+  Future<void> _reportPlay(Map<String, dynamic> item) async {
+    final pluginId = '${item['_pluginId'] ?? ''}';
+    if (pluginId.isEmpty) return;
+    try {
+      final repo = await _ref.read(pluginRepositoryProvider.future);
+      final plugin = repo.plugins.where((p) => p.id == pluginId).firstOrNull;
+      if (plugin == null || !plugin.isPm) return;
+      final rt = await _ref.read(pluginRuntimeProvider(plugin.id).future);
+      await rt.reportPlay(item);
+    } catch (_) {
+      // 上报是尽力而为，不影响播放。
     }
   }
 
@@ -1273,6 +1307,8 @@ class PlayerActions {
 
     onStage?.call(PlaybackStage.resolving);
     Object? primaryError;
+    // 认证/设置类错误不参与跨插件兜底：换插件也不会替用户填 Token。
+    var allowFallback = true;
     // 音源 key 提前算好：主插件失败时也要按 (插件, key) 记熔断。
     final sourceKeyForBreaker = _sourceKeyOf(repo, item);
 
@@ -1307,6 +1343,7 @@ class PlayerActions {
           return source;
         } catch (e) {
           primaryError = e;
+          if (_skipFallback(e)) allowFallback = false;
           if (sourceKeyForBreaker != null) {
             _ref
                 .read(circuitBreakerProvider)
@@ -1355,7 +1392,7 @@ class PlayerActions {
 
     // 2) 跨插件兜底：同音源 key 的其它插件，按用户配置的兜底链排序。
     final key = sourceKeyForBreaker;
-    if (key != null) {
+    if (key != null && allowFallback) {
       final breaker = _ref.read(circuitBreakerProvider);
       final chains = _ref.read(fallbackChainsProvider);
       final candidates = repo
@@ -1465,6 +1502,14 @@ class PlayerActions {
     final ownerId = item['_pluginId'] as String?;
     final owner = repo.plugins.where((p) => p.id == ownerId).firstOrNull;
     return owner == null ? null : primarySourceKey(owner);
+  }
+
+  /// 这些错误码换插件也无解，跳过跨插件兜底。
+  static bool _skipFallback(Object error) {
+    if (error is! PluginCallException) return false;
+    return error.code == 'AUTH_REQUIRED' ||
+        error.code == 'INVALID_SETTINGS' ||
+        error.code == 'UNSUPPORTED';
   }
 
   Future<ResolvedSource> _resolveWith(

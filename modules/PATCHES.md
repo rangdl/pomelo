@@ -7,6 +7,10 @@ pub.dev 拉取的普通依赖，而是以 `path:` 依赖接入（见 `pubspec.ya
 之所以单独放这里而不是 `~/.pub-cache`：这些包需要打本地 patch 才能满足需求。
 **升级上游时必须逐条对照本文件重放/核对改动**，否则会丢失功能。
 
+> 例外：`modules/plugin-template/` 是**独立仓库**（主仓库已 gitignore），不是
+> vendored 包，也不进 `pubspec.yaml`。它是 PM v1 插件作者用的工具项目
+> （TypeScript + esbuild），规范见 `docs/plugin-format.md`，改动无需在此记录。
+
 ---
 
 ## quickjs_engine

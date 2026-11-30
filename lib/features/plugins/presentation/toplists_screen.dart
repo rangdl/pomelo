@@ -87,8 +87,8 @@ class _TopListsScreenState extends ConsumerState<TopListsScreen> {
   }
 
   Widget _buildCatalog(PluginRecord plugin) {
-    final groups = ref.watch(topListGroupsProvider(plugin.id));
-    return groups.when(
+    final lists = ref.watch(topListsProvider(plugin.id));
+    return lists.when(
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (e, _) => EmptyState(
         icon: Icons.error_outline_rounded,
@@ -96,14 +96,57 @@ class _TopListsScreenState extends ConsumerState<TopListsScreen> {
         message: '$e',
         actions: [
           FilledButton.tonalIcon(
-            onPressed: () => ref.invalidate(topListGroupsProvider(plugin.id)),
+            onPressed: () => ref.invalidate(topListsProvider(plugin.id)),
             icon: const Icon(Icons.refresh_rounded),
             label: const Text('重试'),
           ),
         ],
       ),
-      data: (list) {
-        if (list.isEmpty) {
+      data: (groups) {
+        final sections = <Widget>[];
+        for (final group in groups) {
+          final items = (group['items'] as List?)
+                  ?.whereType<Map>()
+                  .map((e) => e.cast<String, dynamic>())
+                  .toList() ??
+              const <Map<String, dynamic>>[];
+          if (items.isEmpty) continue;
+          final title = '${group['title'] ?? ''}'.trim();
+          if (title.isNotEmpty) {
+            sections.add(
+              Padding(
+                padding: const EdgeInsets.only(
+                  left: AppSpacing.xs,
+                  top: AppSpacing.sm,
+                  bottom: AppSpacing.xs,
+                ),
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: AppText.rowSubtitle,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            );
+          }
+          sections.add(
+            GroupCard(
+              children: [
+                for (final item in items)
+                  SettingsItem(
+                    icon: Icons.trending_up_rounded,
+                    title: '${item['title'] ?? '榜单'}',
+                    subtitle: '${item['description'] ?? ''}'.isEmpty
+                        ? null
+                        : '${item['description']}',
+                    onTap: () => _openList(plugin, item),
+                  ),
+              ],
+            ),
+          );
+        }
+        if (sections.isEmpty) {
           return const EmptyState(
             icon: Icons.leaderboard_rounded,
             title: '暂无榜单',
@@ -113,25 +156,7 @@ class _TopListsScreenState extends ConsumerState<TopListsScreen> {
         return CenteredMaxWidth(
           child: ListView(
             padding: AppSpacing.pagePadding,
-            children: [
-              for (final group in list) ...[
-                SectionHeader(group.title),
-                GroupCard(
-                  children: [
-                    for (final item in group.items)
-                      SettingsItem(
-                        icon: Icons.trending_up_rounded,
-                        title: '${item['title'] ?? '榜单'}',
-                        subtitle: '${item['description'] ?? ''}'.isEmpty
-                            ? null
-                            : '${item['description']}',
-                        onTap: () => _openList(plugin, item),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: AppSpacing.lg),
-              ],
-            ],
+            children: sections,
           ),
         );
       },

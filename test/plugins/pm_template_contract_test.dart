@@ -1,0 +1,98 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pomelo/features/plugins/domain/plugin_definition.dart';
+import 'package:pomelo/features/plugins/runtime/pomelo_plugin_runtime.dart';
+
+/// PM v1 模板契约测试：用真实运行时加载 `modules/plugin-template/dist/plugin.js`。
+///
+/// 前置条件：先在 modules/plugin-template 下执行 `npm run build`。
+/// CI 顺序：`npm ci → npm run build → flutter test`。
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  // 模板项目是独立仓库：未检出或未构建时跳过，避免主仓库 CI 失败。
+  final templateReady = File(
+    'modules/plugin-template/dist/plugin.js',
+  ).existsSync();
+
+  late HttpServer server;
+
+  setUpAll(() async {
+    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((request) async {
+      final response = request.response;
+      response.headers.contentType = ContentType.json;
+      switch (request.uri.path) {
+        case '/search':
+          response.write(
+            jsonEncode({
+              'items': [
+                {'id': '1', 'title': '歌名', 'artists': ['歌手'], 'duration': 240},
+              ],
+              'hasMore': false,
+            }),
+          );
+        case '/url':
+          response.write(
+            jsonEncode({'url': 'https://mock/a.mp3', 'quality': '320k'}),
+          );
+        case '/lyric':
+          response.write(jsonEncode({'lyric': '[00:00.00] 歌词'}));
+        default:
+          response.write(jsonEncode({'items': [], 'hasMore': false}));
+      }
+      await response.close();
+    });
+  });
+
+  tearDownAll(() => server.close(force: true));
+
+  test(
+    'PM v1 模板：声明解析、搜索、取链、歌词',
+    () async {
+    final source = File(
+      'modules/plugin-template/dist/plugin.js',
+    ).readAsStringSync();
+    final rt = await PomeloPluginRuntime.create();
+    addTearDown(rt.dispose);
+
+    final loaded = await rt.loadPlugin(
+      source,
+      name: 'template',
+      userVariables: {'baseUrl': 'http://127.0.0.1:${server.port}'},
+    );
+
+    expect(loaded.isPm, isTrue);
+    expect(loaded.isLxCompat, isFalse);
+    expect(rt.format, 'pm');
+    expect(loaded.format, 'pm');
+
+    final definition = PomeloDefinition.from(
+      loaded,
+      hostVersion: PomeloPluginRuntime.hostVersion,
+    );
+    expect(definition.id, 'pm.source.demo');
+    expect(definition.apiVersion, 1);
+    expect(definition.capabilities, contains('search'));
+    expect(definition.capabilities, contains('getMediaSource'));
+    expect(definition.sources.single.key, 'demo');
+    expect(definition.sources.single.isShared, isTrue);
+    expect(definition.searchTypes, contains('music'));
+    expect(definition.settingsSchema.length, 3);
+
+    final search = await rt.search('测试');
+    expect(search['data'], isA<List>());
+    expect((search['data'] as List).first['title'], '歌名');
+
+    final media = await rt.getMediaSource({'id': '1'}, '320k');
+    expect(media, isNotNull);
+    expect(media!['url'], 'https://mock/a.mp3');
+
+    final lyric = await rt.getLyric({'id': '1'});
+    expect('$lyric', contains('[00:00.00]'));
+    },
+    skip: templateReady ? null : '模板项目未检出或未构建',
+  );
+}

@@ -111,8 +111,11 @@ class LibraryStore {
     return !existed;
   }
 
-  static String _key(Map<String, dynamic> item) =>
-      '${item['_pluginId'] ?? ''}:${item['id'] ?? item['title'] ?? ''}';
+  static String _key(Map<String, dynamic> item) {
+    final identity = item['_identity'];
+    if (identity is String && identity.isNotEmpty) return identity;
+    return '${item['_pluginId'] ?? ''}:${item['id'] ?? item['title'] ?? ''}';
+  }
 
   /// 只保留可持久化、可再解析的字段（去掉运行时私有缓存/直链）。
   static Map<String, dynamic> _sanitize(

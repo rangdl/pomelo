@@ -82,8 +82,12 @@ void main() {
     expect(legacy.allowFallback, isFalse);
   });
 
-  test('类型只剩 musicfree 与 lx，旧的 official 按 id 归类', () {
-    expect(PluginOrigin.values.map((o) => o.label), ['MusicFree', 'LX']);
+  test('类型包含 pm / musicfree / lx，旧的 official 按 id 归类', () {
+    expect(PluginOrigin.values.map((o) => o.label), [
+      'PM V1',
+      'MusicFree',
+      'LX',
+    ]);
     final legacy = PluginRecord.fromJson({
       'id': 'lx:某脚本',
       'origin': 'official',

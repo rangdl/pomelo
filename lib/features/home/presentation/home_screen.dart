@@ -65,14 +65,17 @@ class _DiscoverView extends ConsumerWidget {
     final toplists = const HomeTopListSection();
     return RefreshIndicator(
       onRefresh: () async {
-        // 下拉刷新：重新拉两个区块的数据。
+        // 下拉刷新：重新拉推荐位与两个区块的数据。
+        ref.invalidate(recommendPreviewProvider);
         ref.invalidate(recommendSheetsPreviewProvider);
-        ref.invalidate(topListGroupsProvider);
+        ref.invalidate(topListsProvider);
         await Future<void>.delayed(const Duration(milliseconds: 300));
       },
       child: ListView(
         padding: const EdgeInsets.only(bottom: AppSpacing.floatingPlayerInset),
         children: [
+          const HomeRecommendSection(),
+          const SizedBox(height: AppSpacing.sm),
           if (sheetsFirst) ...[
             sheets,
             const SizedBox(height: AppSpacing.sm),

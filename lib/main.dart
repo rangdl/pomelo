@@ -32,7 +32,7 @@ import 'shared/settings/theme_color.dart';
 import 'shared/settings/theme_mode.dart';
 import 'shared/settings/tls_policy.dart';
 
-const _defaultWindowSize = Size(1280, 720);
+const _defaultWindowSize = Size(1080, 720);
 // 最小窗口不再高于 expanded 断点（840），保证小窗口下也能走到紧凑布局。
 const _minimumWindowSize = Size(720, 480);
 const _windowStateFileName = 'window_state.json';

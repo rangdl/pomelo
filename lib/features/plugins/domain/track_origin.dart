@@ -22,13 +22,33 @@ Map<String, dynamic> tagTrackOrigin(
       ? rawSource
       : null;
   final key = itemKey ?? primarySourceKey(plugin);
+  final identity = _pmIdentity(item, plugin, key);
   return {
     ...item,
     // 以来源插件为准覆盖：跨插件兜底时条目可能带着上一跳的 platform。
     'platform': plugin.platform,
     '_pluginId': plugin.id,
     if (key != null && key.isNotEmpty) '_sourceKey': key,
+    // ignore: use_null_aware_elements
+    if (identity != null) '_identity': identity,
   };
+}
+
+/// PM v1 的曲目身份：shared 源跨插件合并，private 源只在本插件内唯一。
+///
+/// 非 PM 插件返回 null，保持老格式的去重 key 完全不变。
+String? _pmIdentity(
+  Map<String, dynamic> item,
+  PluginRecord plugin,
+  String? key,
+) {
+  if (!plugin.isPm) return null;
+  final id = item['id'];
+  if (id == null || '$id'.trim().isEmpty) return null;
+  if (key == null || key.isEmpty) return null;
+  return plugin.isSharedSourceKey(key)
+      ? '$key:$id'
+      : '${plugin.id}:$key:$id';
 }
 
 /// 给**非曲目**条目（歌单 / 专辑 / 歌手）打来源标记。
@@ -50,5 +70,6 @@ Map<String, dynamic> stripTrackOrigin(Map<String, dynamic> item) {
   return Map<String, dynamic>.from(item)
     ..remove('_pluginId')
     ..remove('_sourceKey')
+    ..remove('_identity')
     ..remove('lxSource');
 }

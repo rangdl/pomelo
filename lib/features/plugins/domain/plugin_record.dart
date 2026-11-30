@@ -1,3 +1,23 @@
+import 'plugin_source.dart';
+
+/// 插件格式，安装探测时写入，之后只读。
+enum PluginFormat {
+  pm('pm'),
+  musicfree('musicfree'),
+  lx('lx');
+
+  const PluginFormat(this.wire);
+
+  final String wire;
+
+  static PluginFormat? fromWire(String? value) {
+    for (final f in values) {
+      if (f.wire == value) return f;
+    }
+    return null;
+  }
+}
+
 /// 插件未声明 `supportedSearchType` 时，UI 默认展示的搜索类型。
 const List<String> kDefaultSearchTypes = ['music', 'sheet', 'artist', 'album'];
 
@@ -7,6 +27,9 @@ const List<String> kDefaultSearchTypes = ['music', 'sheet', 'artist', 'album'];
 /// 上报过 inited → 按洛雪音源脚本运行。两者都不算“官方”，官方只是内置预装
 /// 的来源，与类型无关。
 enum PluginOrigin {
+  /// Pomelo 自有格式（pm.definePlugin）。
+  pm('PM V1'),
+
   /// MusicFree 格式插件（module.exports）。
   musicfree('MusicFree'),
 
@@ -65,6 +88,18 @@ class PluginRecord {
     this.hints = const {},
     this.userVariables = const {},
     this.userVariableDefs = const [],
+    this.format,
+    this.apiVersion,
+    this.minHostVersion,
+    this.capabilities = const [],
+    this.sources = const [],
+    this.settingsSchema = const [],
+    this.settings = const {},
+    this.loginMethods = const [],
+    this.auth,
+    this.homepage,
+    this.icon,
+    this.changelogUrl,
   });
 
   /// 稳定 id：自有格式用 platform，LX 用 `lx:<脚本名>`。重名时替换而不是新增。
@@ -136,6 +171,72 @@ class PluginRecord {
   /// 插件声明的变量定义（`[{key, name, hint}]`），用于渲染设置表单。
   List<Map<String, dynamic>> userVariableDefs;
 
+  // ---- PM v1 -------------------------------------------------------------
+
+  /// 安装探测写入的格式；老数据为空。
+  PluginFormat? format;
+
+  /// PM v1 API 版本。
+  int? apiVersion;
+
+  /// PM v1 最低宿主版本。
+  String? minHostVersion;
+
+  /// PM v1 声明实现的能力。
+  List<String> capabilities;
+
+  /// PM v1 音源声明。
+  List<PluginSource> sources;
+
+  /// PM v1 设置表单 schema。
+  List<Map<String, dynamic>> settingsSchema;
+
+  /// PM v1 用户设置值（按 schema 类型存储）。
+  Map<String, dynamic> settings;
+
+  /// PM v1 登录方式声明（`login.methods`）。
+  List<Map<String, dynamic>> loginMethods;
+
+  /// 宿主托管的登录凭证：`{ credentials, profile, loggedAt }`；未登录为 null。
+  Map<String, dynamic>? auth;
+
+  /// 是否已登录。
+  bool get isLoggedIn => auth != null;
+
+  /// 登录凭证本体（注入插件 `ctx.auth`）。
+  Map<String, dynamic>? get authCredentials {
+    final value = auth?['credentials'];
+    return value is Map ? value.cast<String, dynamic>() : null;
+  }
+
+  /// 登录资料（昵称/头像/用户 id）。
+  Map<String, dynamic>? get authProfile {
+    final value = auth?['profile'];
+    return value is Map ? value.cast<String, dynamic>() : null;
+  }
+
+  String? homepage;
+  String? icon;
+  String? changelogUrl;
+
+  /// 是否 PM v1 插件。
+  bool get isPm => format == PluginFormat.pm;
+
+  /// 取音源声明；PM 用 [sources]，后续可扩展其它格式。
+  PluginSource? sourceOf(String key) {
+    for (final s in sources) {
+      if (s.key == key) return s;
+    }
+    return null;
+  }
+
+  /// 某音源 key 是否为公共命名空间。
+  bool isSharedSourceKey(String key) => sourceOf(key)?.isShared == true;
+
+  /// 主源 key（PM 取第一个声明源）。
+  String? get primarySourceKey =>
+      sources.isNotEmpty ? sources.first.key : null;
+
   /// 是否禁用宿主侧播放链接缓存。
   bool get disableLinkCache => cacheControl == 'no-store';
 
@@ -145,6 +246,7 @@ class PluginRecord {
 
   /// 展示用的类型：老数据（含已废弃的“官方”）按 id 前缀就近归类。
   PluginOrigin get displayOrigin {
+    if (format == PluginFormat.pm) return PluginOrigin.pm;
     if (origin != null) return origin!;
     if (id.startsWith('lx:')) return PluginOrigin.lx;
     return PluginOrigin.musicfree;
@@ -185,6 +287,18 @@ class PluginRecord {
     'hints': hints,
     'userVariables': userVariables,
     'userVariableDefs': userVariableDefs,
+    'format': format?.wire,
+    'apiVersion': apiVersion,
+    'minHostVersion': minHostVersion,
+    'capabilities': capabilities,
+    'sources': [for (final s in sources) s.toJson()],
+    'settingsSchema': settingsSchema,
+    'settings': settings,
+    'loginMethods': loginMethods,
+    'auth': auth,
+    'homepage': homepage,
+    'icon': icon,
+    'changelogUrl': changelogUrl,
   };
 
   static PluginRecord fromJson(Map<String, dynamic> json) {
@@ -238,6 +352,34 @@ class PluginRecord {
               .map((e) => e.cast<String, dynamic>())
               .toList() ??
           const [],
+      format: PluginFormat.fromWire(json['format'] as String?),
+      apiVersion: json['apiVersion'] is num
+          ? (json['apiVersion'] as num).toInt()
+          : null,
+      minHostVersion: json['minHostVersion'] as String?,
+      capabilities: (json['capabilities'] as List?)?.cast<String>() ?? const [],
+      sources: (json['sources'] as List?)
+              ?.map(PluginSource.fromJson)
+              .whereType<PluginSource>()
+              .toList() ??
+          const [],
+      settingsSchema:
+          (json['settingsSchema'] as List?)
+              ?.whereType<Map>()
+              .map((e) => e.cast<String, dynamic>())
+              .toList() ??
+          const [],
+      settings: (json['settings'] as Map?)?.cast<String, dynamic>() ?? const {},
+      loginMethods:
+          (json['loginMethods'] as List?)
+              ?.whereType<Map>()
+              .map((e) => e.cast<String, dynamic>())
+              .toList() ??
+          const [],
+      auth: (json['auth'] as Map?)?.cast<String, dynamic>(),
+      homepage: json['homepage'] as String?,
+      icon: json['icon'] as String?,
+      changelogUrl: json['changelogUrl'] as String?,
     );
   }
 }

@@ -110,6 +110,9 @@ class PlayQueue extends Notifier<List<Map<String, dynamic>>> {
     }
   }
 
-  static String _key(Map<String, dynamic> item) =>
-      '${item['_pluginId'] ?? ''}:${item['id'] ?? item['title'] ?? ''}';
+  static String _key(Map<String, dynamic> item) {
+    final identity = item['_identity'];
+    if (identity is String && identity.isNotEmpty) return identity;
+    return '${item['_pluginId'] ?? ''}:${item['id'] ?? item['title'] ?? ''}';
+  }
 }

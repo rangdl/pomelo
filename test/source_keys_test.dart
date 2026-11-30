@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pomelo/features/plugins/domain/plugin_record.dart';
+import 'package:pomelo/features/plugins/domain/plugin_source.dart';
 import 'package:pomelo/features/plugins/domain/source_keys.dart';
 import 'package:pomelo/features/plugins/domain/track_origin.dart';
 
@@ -105,6 +106,62 @@ void main() {
       final payload = stripTrackOrigin(tagItemOrigin({'id': '1'}, p));
       expect(payload['platform'], '某平台');
       expect(payload.containsKey('_pluginId'), isFalse);
+    });
+  });
+
+  group('PM v1 identity', () {
+    PluginRecord pmPlugin({String id = 'pm.a', String idSpace = 'shared'}) {
+      return PluginRecord(
+        id: id,
+        name: id,
+        platform: 'Demo',
+        version: '1.0.0',
+        source: '',
+        format: PluginFormat.pm,
+        sourceKeys: const ['demo'],
+        sources: [
+          PluginSource(key: 'demo', name: 'Demo', idSpace: idSpace),
+        ],
+      );
+    }
+
+    test('shared 源：identity = sourceKey:id，可跨插件合并', () {
+      final item = tagTrackOrigin(
+        {'id': '42', 'title': 'a', 'source': 'demo'},
+        pmPlugin(),
+      );
+      expect(item['_identity'], 'demo:42');
+    });
+
+    test('private 源：identity 带插件 id，不跨插件合并', () {
+      final item = tagTrackOrigin(
+        {'id': '42', 'title': 'a', 'source': 'demo'},
+        pmPlugin(id: 'pm.b', idSpace: 'private'),
+      );
+      expect(item['_identity'], 'pm.b:demo:42');
+    });
+
+    test('非 PM 插件不生成 _identity，老去重行为不变', () {
+      final item = tagTrackOrigin({'id': '42'}, _plugin(id: 'legacy'));
+      expect(item.containsKey('_identity'), isFalse);
+    });
+
+    test('多源时第一个声明源为主源', () {
+      final p = PluginRecord(
+        id: 'pm.multi',
+        name: 'multi',
+        platform: 'Multi',
+        version: '1.0.0',
+        source: '',
+        format: PluginFormat.pm,
+        sources: const [
+          PluginSource(key: 'a', name: 'A'),
+          PluginSource(key: 'b', name: 'B'),
+        ],
+      );
+      expect(primarySourceKey(p), 'a');
+      final tagged = tagTrackOrigin({'id': '1'}, p);
+      expect(tagged['_sourceKey'], 'a');
     });
   });
 

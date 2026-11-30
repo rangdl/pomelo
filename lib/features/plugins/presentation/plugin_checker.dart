@@ -14,6 +14,7 @@ const List<({String method, String label, String desc})> kPluginAbilities = [
   (method: 'getLyric', label: '获取歌词', desc: '返回 LRC 歌词，可带翻译'),
   (method: 'getTopLists', label: '榜单列表', desc: '提供各平台排行榜入口'),
   (method: 'getTopListDetail', label: '榜单详情', desc: '展开某个榜单的歌曲'),
+  (method: 'getRecommend', label: '首页推荐', desc: '提供每日推荐 / 最近收听等个性化入口'),
   (method: 'getRecommendSheetTags', label: '歌单标签', desc: '提供推荐歌单的分类标签'),
   (method: 'getRecommendSheetsByTag', label: '推荐歌单', desc: '按标签分页拉取推荐歌单'),
   (method: 'getMusicSheetInfo', label: '歌单详情', desc: '展开歌单曲目'),
@@ -136,19 +137,43 @@ class PluginChecker {
     if (plugin.supportedMethods.contains('getTopLists')) {
       final sw = Stopwatch()..start();
       try {
-        final lists = await rt.getTopLists();
+        final groups = await rt.getTopLists();
+        final count = groups.fold<int>(
+          0,
+          (sum, group) => sum + ((group['items'] as List?)?.length ?? 0),
+        );
         results.add(
           AbilityCheck(
             ability: 'getTopLists',
-            ok: lists.isNotEmpty,
-            detail: lists.isEmpty
+            ok: count > 0,
+            detail: count == 0
                 ? '返回空列表'
-                : '${lists.length} 个 · ${sw.elapsedMilliseconds}ms',
+                : '$count 个 · ${sw.elapsedMilliseconds}ms',
           ),
         );
       } catch (e) {
         results.add(
           AbilityCheck(ability: 'getTopLists', ok: false, detail: '$e'),
+        );
+      }
+    }
+
+    if (plugin.supportedMethods.contains('getRecommend')) {
+      final sw = Stopwatch()..start();
+      try {
+        final items = await rt.getRecommend();
+        results.add(
+          AbilityCheck(
+            ability: 'getRecommend',
+            ok: items.isNotEmpty,
+            detail: items.isEmpty
+                ? '返回空列表'
+                : '${items.length} 个 · ${sw.elapsedMilliseconds}ms',
+          ),
+        );
+      } catch (e) {
+        results.add(
+          AbilityCheck(ability: 'getRecommend', ok: false, detail: '$e'),
         );
       }
     }

@@ -10,7 +10,9 @@ import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../../playback/application/player_actions.dart';
 import '../data/plugin_repository.dart';
+import '../domain/plugin_definition.dart';
 import '../domain/plugin_record.dart';
+import '../runtime/pomelo_plugin_runtime.dart';
 import 'library_providers.dart';
 import 'plugin_providers.dart';
 
@@ -280,9 +282,18 @@ class _PluginManagerScreenState extends ConsumerState<PluginManagerScreen> {
 
     await _run(() async {
       final repo = await ref.read(pluginRepositoryProvider.future);
-      final r = await repo.installFromUrl(url.trim());
-      ref.invalidate(pluginRuntimeProvider(r.id));
-      if (mounted) _toast('已安装${_typeOf(r)}: ${r.platform}');
+      final source = await repo.downloadForInstall(url.trim());
+      final r = await _installWithPreview(
+        repo,
+        source,
+        fallbackName: Uri.parse(url.trim()).pathSegments.isEmpty
+            ? 'plugin'
+            : Uri.parse(url.trim()).pathSegments.last.replaceAll(
+                RegExp(r'\.(js|txt)$', caseSensitive: false),
+                '',
+              ),
+      );
+      if (r != null && mounted) _toast('已安装${_typeOf(r)}: ${r.name}');
     });
   }
 
@@ -294,14 +305,113 @@ class _PluginManagerScreenState extends ConsumerState<PluginManagerScreen> {
     }
     await _run(() async {
       final repo = await ref.read(pluginRepositoryProvider.future);
-      final r = await repo.install(source, fallbackName: fallbackName);
-      ref.invalidate(pluginRuntimeProvider(r.id));
-      if (mounted) _toast('已安装${_typeOf(r)}: ${r.platform}');
+      final r = await _installWithPreview(
+        repo,
+        source,
+        fallbackName: fallbackName,
+      );
+      if (r != null && mounted) _toast('已安装${_typeOf(r)}: ${r.name}');
     });
   }
 
-  String _typeOf(PluginRecord r) =>
-      r.canProvideMediaSource && r.supportedMethods.length == 1 ? '音源脚本' : '插件';
+  /// 先探测声明并展示安装预览，确认后再落库。
+  Future<PluginRecord?> _installWithPreview(
+    PluginRepository repo,
+    String source, {
+    String? fallbackName,
+  }) async {
+    final loaded = await repo.probe(source, name: fallbackName ?? 'plugin');
+    if (loaded.isPm) {
+      // 声明不合法时在预览前就报错。
+      PomeloDefinition.from(
+        loaded,
+        hostVersion: PomeloPluginRuntime.hostVersion,
+      );
+    }
+    final confirmed = await _showInstallPreview(loaded);
+    if (confirmed != true) return null;
+    final record = await repo.install(source, fallbackName: fallbackName);
+    ref.invalidate(pluginRuntimeProvider(record.id));
+    return record;
+  }
+
+  Future<bool?> _showInstallPreview(PluginLoadResult loaded) {
+    final sources = loaded.isPm
+        ? loaded.sources.map((s) => s.name).join(' · ')
+        : loaded.sourceKeys.join(' · ');
+    final format = loaded.isPm
+        ? 'PM V1'
+        : (loaded.isLxCompat ? 'LX' : 'MusicFree');
+    final lines = <(String, String)>[
+      ('格式', format),
+      ('名称', loaded.isPm ? loaded.platform : loaded.platform),
+      ('版本', loaded.version.isEmpty ? '未知' : loaded.version),
+      ('作者', loaded.author.isEmpty ? '未知' : loaded.author),
+      (
+        '能力',
+        loaded.capabilities.isEmpty
+            ? '${loaded.supportedMethods.length} 项'
+            : '${loaded.capabilities.length} 项',
+      ),
+      ('音源', sources.isEmpty ? '无' : sources),
+    ];
+    return showAppModal<bool>(
+      context: context,
+      title: '确认安装',
+      body: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final (label, value) in lines)
+            Padding(
+              padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 56,
+                    child: Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: AppText.rowSubtitle,
+                        color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  Expanded(child: Text(value)),
+                ],
+              ),
+            ),
+          if (loaded.warning != null) ...[
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              loaded.warning!,
+              style: TextStyle(
+                fontSize: AppText.rowSubtitle,
+                color: Theme.of(ctx).colorScheme.tertiary,
+              ),
+            ),
+          ],
+        ],
+      ),
+      actions: (ctx) => [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('安装'),
+        ),
+      ],
+    );
+  }
+
+  String _typeOf(PluginRecord r) => r.isPm
+      ? ' PM 插件'
+      : (r.canProvideMediaSource && r.supportedMethods.length == 1
+            ? '音源脚本'
+            : '插件');
 
   Future<void> _checkUpdate(PluginRecord plugin, PluginRepository repo) async {
     setState(() => _busy = true);
@@ -1006,6 +1116,7 @@ class _OriginChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final color = switch (origin) {
+      PluginOrigin.pm => scheme.primary,
       PluginOrigin.musicfree => scheme.tertiary,
       PluginOrigin.lx => scheme.secondary,
     };

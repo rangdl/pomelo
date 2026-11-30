@@ -16,6 +16,10 @@ List<String> effectiveSourceKeys(PluginRecord plugin) {
 /// 只有一个 key 时直接采用；声明多个时视为聚合插件，需要条目自带
 /// `source` 字段才能确定具体音源，这里返回 null。
 String? primarySourceKey(PluginRecord plugin) {
+  // PM v1：多源时第一个声明源即主源（未带 source 标记的曲目归属它）。
+  if (plugin.isPm && plugin.sources.isNotEmpty) {
+    return plugin.sources.first.key;
+  }
   final keys = effectiveSourceKeys(plugin);
   return keys.length == 1 ? keys.first : null;
 }

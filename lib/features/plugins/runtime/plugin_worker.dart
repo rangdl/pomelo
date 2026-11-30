@@ -10,6 +10,23 @@ import 'package:quickjs_engine/quickjs_engine.dart';
 
 import 'lx_compat.dart';
 import 'musicfree_compat.dart';
+import 'pm_compat.dart';
+
+/// 插件方法调用失败（带标准错误码），用于宿主按 code 决定是否兜底。
+class PluginCallException implements Exception {
+  PluginCallException(
+    this.message, {
+    this.code,
+    this.retryable = false,
+  });
+
+  final String message;
+  final String? code;
+  final bool retryable;
+
+  @override
+  String toString() => message;
+}
 
 /// 插件 worker 进程内运行的 JS 引擎句柄（主 isolate 侧）。
 ///
@@ -77,6 +94,14 @@ class PluginHost {
       if (completer == null || completer.isCompleted) return;
       if (map['ok'] == true) {
         completer.complete(map['data']);
+      } else if (map['code'] != null) {
+        completer.completeError(
+          PluginCallException(
+            '${map['error']}',
+            code: '${map['code']}',
+            retryable: map['retryable'] == true,
+          ),
+        );
       } else {
         completer.completeError(StateError('${map['error']}'));
       }
@@ -194,6 +219,14 @@ Future<void> pluginWorkerMain(Map<String, dynamic> message) async {
     try {
       final data = await engine.handle(method, args);
       reply.send({'id': id, 'ok': true, 'data': data});
+    } on PluginCallException catch (e) {
+      reply.send({
+        'id': id,
+        'ok': false,
+        'error': e.message,
+        'code': e.code,
+        'retryable': e.retryable,
+      });
     } catch (e) {
       reply.send({'id': id, 'ok': false, 'error': '$e'});
     }
@@ -237,6 +270,9 @@ class _WorkerEngine {
   String? initError;
   bool _loaded = false;
 
+  /// 当前插件格式：`pm` / `musicfree` / `lx`。
+  String _format = '';
+
   String _platform = '';
   String _version = '';
   String _author = '';
@@ -259,6 +295,9 @@ class _WorkerEngine {
           userVariables: args.length > 3 && args[3] is Map
               ? Map<String, dynamic>.from(args[3] as Map)
               : const {},
+          auth: args.length > 4 && args[4] is Map
+              ? Map<String, dynamic>.from(args[4] as Map)
+              : null,
         );
       case 'invoke':
         return _invoke(
@@ -266,6 +305,15 @@ class _WorkerEngine {
           (args[1] as List?) ?? const [],
           Duration(milliseconds: args.length > 2 ? (args[2] as int) : 20000),
         );
+      case 'setAuth':
+        // 宿主刷新凭证后回灌到 JS 状态，后续调用即读到新 token。
+        final auth = args.isNotEmpty && args[0] is Map
+            ? Map<String, dynamic>.from(args[0] as Map)
+            : null;
+        _js.evaluate(
+          'globalThis.__pmSetAuth(${jsonEncode(jsonEncode(auth))})',
+        );
+        return true;
       case 'lxRequest':
         return _lxRequest(
           '${args[0]}',
@@ -289,6 +337,7 @@ class _WorkerEngine {
     required String name,
     required Duration initTimeout,
     required Map<String, dynamic> userVariables,
+    Map<String, dynamic>? auth,
   }) async {
     final meta = LxScriptMeta.parse(source);
     final scriptName = (meta.name?.trim().isNotEmpty ?? false)
@@ -303,6 +352,7 @@ class _WorkerEngine {
     updateAlert = null;
     initialized = false;
     initError = null;
+    _format = '';
 
     _js.evaluate(
       LxCompat.prelude(
@@ -322,6 +372,16 @@ class _WorkerEngine {
     // MusicFree 原始插件依赖 require("axios"/"he")，由兼容层在运行时注册。
     _js.evaluate(MusicfreeCompat.bootstrap);
     _js.evaluate(LxCompat.bridge);
+    // PM v1 的全局命名空间：必须在插件源码执行前注入。
+    _js.evaluate(
+      PmCompat.prelude(
+        pluginId: name,
+        settings: userVariables,
+        auth: auth,
+        hostVersion: appVersion,
+        platform: os,
+      ),
+    );
 
     // 不用 "use strict"：部分 LX 脚本依赖非严格模式的隐式全局赋值。
     //
@@ -331,13 +391,13 @@ class _WorkerEngine {
     // 会得到明确的 TypeError，而不是被一个不完整的垫片误导。
     final wrapped =
         '''
-(function(require, __musicfree_require, module, exports, console, env, URL, process) {
+(function(pm, require, __musicfree_require, module, exports, console, env, URL, process) {
 try {
 $source
 } catch (e) {
   globalThis.__lx_loadError = String((e && e.message) || e);
 }
-})(__pluginRequire, __pluginRequire, __pluginModule, __pluginModule.exports, __pluginConsole, __pluginEnv, undefined, __pluginProcess);
+})(globalThis.pm, __pluginRequire, __pluginRequire, __pluginModule, __pluginModule.exports, __pluginConsole, __pluginEnv, undefined, __pluginProcess);
 ''';
     final result = _js.evaluate(wrapped, sourceUrl: '$name.js');
     if (result.isError) {
@@ -346,6 +406,101 @@ $source
     // parcel 打包插件只导出 default，铺平后才能被宿主按顶层方法读取。
     _js.evaluate(MusicfreeCompat.normalizeExports);
     _loaded = true;
+
+    // ---- PM v1 -----------------------------------------------------------
+    final pmRaw = _evalRaw(PmCompat.reflect);
+    if (pmRaw is Map) {
+      final count = pmRaw['count'] is int ? pmRaw['count'] as int : 0;
+      if (count != 1) {
+        throw StateError('pm.definePlugin 必须顶层同步调用恰好一次（实际 $count 次）');
+      }
+      final loadError =
+          _js.evaluate('globalThis.__lx_loadError || ""').stringResult;
+      if (loadError.isNotEmpty) {
+        throw StateError('插件加载失败: $loadError');
+      }
+      final config = pmRaw['config'];
+      if (config is! Map) {
+        throw StateError('pm.definePlugin 的参数必须是对象');
+      }
+      final c = config.cast<String, dynamic>();
+      _format = 'pm';
+      final id = _pickString(c['id']) ?? '';
+      if (id.isNotEmpty) {
+        _js.evaluate('globalThis.__pm_state.pluginId = ${jsonEncode(id)}');
+      }
+      final sources = (c['sources'] as List?)
+              ?.whereType<Map>()
+              .map((e) => e.cast<String, dynamic>())
+              .toList() ??
+          const <Map<String, dynamic>>[];
+      final sourceKeys = [
+        for (final s in sources)
+          if (s['key'] is String && '${s['key']}'.trim().isNotEmpty)
+            '${s['key']}'.trim(),
+      ];
+      final qualities = <String, List<String>>{
+        for (final s in sources)
+          '${s['key']}':
+              (s['qualities'] as List?)?.map((e) => '$e').toList() ??
+              const <String>[],
+      };
+      final searchTypes = (c['searchTypes'] as List?)
+              ?.map((e) => '$e')
+              .toList() ??
+          const <String>[];
+      return {
+        'isLxCompat': false,
+        'isPm': true,
+        'format': 'pm',
+        'id': id,
+        'name': _pickString(c['name']) ?? id,
+        'version': _pickString(c['version']) ?? '',
+        'apiVersion': c['apiVersion'],
+        'minHostVersion': c['minHostVersion'],
+        'author': _pickString(c['author']) ?? '',
+        'description': _pickString(c['description']) ?? '',
+        'homepage': c['homepage'],
+        'icon': c['icon'],
+        'update': c['update'],
+        'capabilities':
+            (c['capabilities'] as List?)?.map((e) => '$e').toList() ??
+            const <String>[],
+        'supportedMethods':
+            (pmRaw['implementedMethods'] as List?)?.map((e) => '$e').toList() ??
+            const <String>[],
+        'searchTypes': searchTypes,
+        'defaultSearchType': _pickString(c['defaultSearchType']) ?? '',
+        'sources': sources,
+        'settingsSchema':
+            (c['settings'] as List?)
+                ?.whereType<Map>()
+                .map((e) => e.cast<String, dynamic>())
+                .toList() ??
+            const <Map<String, dynamic>>[],
+        'loginMethods': (c['login'] is Map && (c['login'] as Map)['methods'] is List)
+            ? ((c['login'] as Map)['methods'] as List)
+                  .whereType<Map>()
+                  .map((e) => e.cast<String, dynamic>())
+                  .toList()
+            : const <Map<String, dynamic>>[],
+        'sourceKeys': sourceKeys,
+        'qualitys': qualities,
+        'srcUrl': (c['update'] is Map)
+            ? _pickString((c['update'] as Map)['url'])
+            : null,
+        'updateAlert': null,
+        'supportedSearchTypes': searchTypes,
+        'cacheControl': '',
+        'hints': const <String, List<String>>{},
+        'userVariables': const <Map<String, dynamic>>[],
+        'initialized': true,
+        'initError': null,
+        'warning': pmRaw['moduleExportsTouched'] == true
+            ? 'PM v1 插件同时写入了 module.exports，已按 PM 处理'
+            : null,
+      };
+    }
 
     final reflect =
         _evalRaw('''
@@ -421,8 +576,11 @@ $source
       final declaredKeys =
           (reflect['sourceKeys'] as List?)?.map((e) => '$e').toList() ??
           const [];
+      _format = 'musicfree';
       return {
         'isLxCompat': false,
+        'isPm': false,
+        'format': 'musicfree',
         'platform': platform,
         'version': _version,
         'author': _author,
@@ -481,6 +639,8 @@ $source
 
     return {
       'isLxCompat': true,
+      'isPm': false,
+      'format': 'lx',
       'platform': _platform,
       'version': _version,
       'author': _author,
@@ -594,6 +754,7 @@ $source
     Duration timeout,
   ) async {
     if (!_loaded) throw StateError('插件尚未加载');
+    if (_format == 'pm') return _invokePm(method, args, timeout);
     final argsJson = jsonEncode(args);
     _js.evaluate('''
       globalThis.__lastResult = undefined;
@@ -637,6 +798,86 @@ $source
       await Future<void>.delayed(const Duration(milliseconds: 15));
     }
     throw StateError('调用 $method 超时');
+  }
+
+  /// PM v1 调用：`fn(ctx, params)`，错误码随异常一起回传。
+  Future<dynamic> _invokePm(
+    String method,
+    List<dynamic> args,
+    Duration timeout,
+  ) async {
+    final params = args.isNotEmpty ? args[0] : const <String, dynamic>{};
+    final sourceKey = args.length > 1 && args[1] is String
+        ? args[1] as String
+        : null;
+    final paramsLiteral = jsonEncode(jsonEncode(params));
+    _js.evaluate('''
+      globalThis.__pm_result = undefined;
+      globalThis.__pm_error = undefined;
+      globalThis.__pm_unsupported = false;
+      (async function () {
+        try {
+          var s = globalThis.__pm_state;
+          var c = s && s.defs && s.defs.length === 1 ? s.defs[0] : null;
+          var fn = c ? c['$method'] : null;
+          if (typeof fn !== 'function') {
+            globalThis.__pm_unsupported = true;
+            return;
+          }
+          var params = JSON.parse($paramsLiteral);
+          var ctx = globalThis.__pm_makeCtx(${jsonEncode(sourceKey)});
+          var r = await fn(ctx, params);
+          globalThis.__pm_result = (r === undefined ? null : r);
+        } catch (e) {
+          var hasCode = !!(e && e.code);
+          globalThis.__pm_error = {
+            message: (e && e.message) ? e.message : String(e),
+            code: hasCode ? String(e.code) : 'UPSTREAM_ERROR',
+            retryable: hasCode ? !!(e && e.retryable) : true
+          };
+        }
+      })();
+    ''');
+
+    final deadline = DateTime.now().add(timeout);
+    while (DateTime.now().isBefore(deadline)) {
+      _js.executePendingJob();
+      final done = _js.evaluate(
+        '(globalThis.__pm_result !== undefined || '
+        'globalThis.__pm_error !== undefined || '
+        'globalThis.__pm_unsupported === true) ? "1" : "0"',
+      );
+      if (done.stringResult.contains('1')) {
+        if (_js.evaluate('globalThis.__pm_unsupported === true').stringResult ==
+            'true') {
+          throw PluginCallException(
+            '插件未实现 $method',
+            code: 'UNSUPPORTED',
+          );
+        }
+        final state = _js.evaluate(
+          'JSON.stringify({r: globalThis.__pm_result, e: globalThis.__pm_error})',
+        );
+        final map = jsonDecode(state.stringResult) as Map<String, dynamic>;
+        final error = map['e'];
+        if (error is Map) {
+          final message = '${error['message'] ?? '插件方法异常'}';
+          final code = error['code'] is String ? error['code'] as String : null;
+          throw PluginCallException(
+            message,
+            code: code,
+            retryable: error['retryable'] == true,
+          );
+        }
+        return map['r'];
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 15));
+    }
+    throw PluginCallException(
+      '调用 $method 超时',
+      code: 'UPSTREAM_ERROR',
+      retryable: true,
+    );
   }
 
   Future<dynamic> _lxRequest(

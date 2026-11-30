@@ -32,7 +32,8 @@ class LxCrypto {
 
   /// AES 加密，返回 base64。
   ///
-  /// [mode] 支持 `aes-128-cbc` / `aes-128-ecb`（含 PKCS7 与 NoPadding 变体）。
+  /// [mode] 支持 `aes-128-cbc` / `aes-192-cbc` / `aes-256-cbc` / ECB（含 PKCS7 与 NoPadding 变体）。
+  /// 实际强度由 key 字节长度决定（16/24/32）。
   /// 输入、key、iv 均为 base64 字符串。
   static String aesEncryptBase64({
     required String dataB64,
@@ -49,8 +50,8 @@ class LxCrypto {
     final isCbc = spec.contains('cbc');
     final noPadding = spec.contains('nopadding');
 
-    if (key.length != 16) {
-      throw ArgumentError('仅支持 AES-128（16 字节 key），实际 ${key.length}');
+    if (key.length != 16 && key.length != 24 && key.length != 32) {
+      throw ArgumentError('仅支持 AES-128/192/256（16/24/32 字节 key），实际 ${key.length}');
     }
 
     final effectiveIv = isCbc
@@ -93,7 +94,7 @@ class LxCrypto {
 
   /// AES 解密，输入 base64 密文，返回 base64 明文。
   ///
-  /// 参数语义与 [aesEncryptBase64] 相同（`aes-128-cbc` / `aes-128-ecb`）。
+  /// 参数语义与 [aesEncryptBase64] 相同（支持 CBC/ECB，key 16/24/32 字节）。
   static String aesDecryptBase64({
     required String dataB64,
     required String mode,
@@ -109,8 +110,8 @@ class LxCrypto {
     final isCbc = spec.contains('cbc');
     final noPadding = spec.contains('nopadding');
 
-    if (key.length != 16) {
-      throw ArgumentError('仅支持 AES-128（16 字节 key），实际 ${key.length}');
+    if (key.length != 16 && key.length != 24 && key.length != 32) {
+      throw ArgumentError('仅支持 AES-128/192/256（16/24/32 字节 key），实际 ${key.length}');
     }
 
     final effectiveIv = isCbc
