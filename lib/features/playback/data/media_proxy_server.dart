@@ -146,6 +146,13 @@ class MediaLinkCache {
     }
   }
 
+  /// 立即落盘（进程退出/退后台前调用，避免 2s 防抖窗口内的最后一次变更丢失）。
+  Future<void> flushNow() {
+    _writeTimer?.cancel();
+    _writeTimer = null;
+    return _flush();
+  }
+
   Future<void> _flush() async {
     if (!_dirty) return;
     _dirty = false;
@@ -188,7 +195,8 @@ class _RemoteEntry {
   final Map<String, String>? headers;
 
   /// 已知的 MIME（来自缓存时的上游响应）；仅在纯本地命中时使用。
-  final String? contentType;
+  /// 落盘成功时回写，避免本地命中一律猜成 audio/mpeg。
+  String? contentType;
 
   /// 只从本地读，绝不回源（已完整落盘的音频）。
   final bool localOnly;
@@ -571,6 +579,11 @@ class MediaProxyServer {
     }
   }
 
+  /// 本地是否已有该曲目的完整音频缓存（播放失败重试时决定要不要清音频）。
+  bool hadLocalAudio(String cacheKey) {
+    return _hasContentSync(_audioFile(_hash('audio:$cacheKey')));
+  }
+
   /// 登记封面并返回本地地址（同一远端地址复用同一缓存文件）。
   String coverUrl(String remoteUrl) {
     final token = _hash('cover:$remoteUrl');
@@ -589,6 +602,21 @@ class MediaProxyServer {
     while (_entries.length > _maxEntries) {
       _entries.remove(_entries.keys.first);
     }
+    // 反查表与曲目登记随 entry 一并清理，避免长时间运行下无界增长。
+    // token 由 _hash(cacheKey) 得出；local 路径用 _hash('local:$cacheKey')。
+    _tokenToKey.removeWhere(
+      (token, key) =>
+          !_entries.containsKey(token) && !_entries.containsKey(_hash(key)),
+    );
+    _tracks.removeWhere((key, _) {
+      final hasStream = _entries.containsKey(_hash(key));
+      final hasLocal = _entries.containsKey(_hash('local:$key'));
+      return !hasStream && !hasLocal;
+    });
+    // 封面失败负缓存：只保留仍在 TTL 窗口内的记录。
+    _coverFailures.removeWhere(
+      (_, at) => now.difference(at) > _coverFailureTtl * 2,
+    );
   }
 
   /// 清掉某首歌的音频缓存（播放失败重试前调用）。
@@ -622,9 +650,13 @@ class MediaProxyServer {
     try {
       final request = await client.getUrl(Uri.parse(remoteUrl));
       _applyHeaders(request, null);
-      final response = await request.close();
+      // 建连超时不够：半死的 CDN 连接会让读取永久挂起，这里对关闭与读字节
+      // 各加读超时，超时即断开，避免预取协程与句柄长期占用。
+      final response = await request.close().timeout(_readTimeout);
       if (response.statusCode != HttpStatus.ok) return;
-      final bytes = await consolidateHttpClientResponseBytes(response);
+      final bytes = await consolidateHttpClientResponseBytes(
+        response,
+      ).timeout(_readTimeout);
       await file.parent.create(recursive: true);
       await file.writeAsBytes(bytes, flush: true);
     } catch (e) {
@@ -705,7 +737,11 @@ class MediaProxyServer {
     // 1) 已完整落盘的音频：直接读盘，不碰网络也不取链。
     if (await _hasContent(file, minBytes: _minAudioBytes)) {
       onCacheHit?.call(cacheKey ?? '', MediaCacheHit.file);
-      await _serveFile(request, file, contentType: _guessAudioType(entry.url));
+      await _serveFile(
+        request,
+        file,
+        contentType: entry.contentType ?? _guessAudioType(entry.url),
+      );
       return;
     }
     if (localOnly) {
@@ -786,6 +822,13 @@ class MediaProxyServer {
 
   /// 同一缓存键正在进行的取链。
   final Map<String, Future<ProxiedSource?>> _resolving = {};
+
+  /// 正在写盘中的缓存文件（按 cacheId 独占）。
+  ///
+  /// 播放器 open 时常并发送多条请求（探测 + 拉流），若都去写同一个
+  /// `.downloading` 残片，内容会互相覆盖/交错，rename 后就是坏文件。
+  /// 这里只允许一个请求落盘，其余照常透传给客户端但不写盘。
+  final Set<String> _writingParts = {};
 
   Future<ProxiedSource?> _doResolveRemote(String cacheKey) async {
     final track = _tracks[cacheKey];
@@ -883,7 +926,13 @@ class MediaProxyServer {
           // 忽略。
         }
       }
-      resumable = resumeFrom > 0 && upstream.statusCode == HttpStatus.partialContent;
+      // 只有「我们主动为本地残片续传」才算 resumable。客户端带非零 Range（拖动）
+      // 时 206 是上游响应那个区间，不是给我们的续传——若误判成 resumable，
+      // 会回错状态码、把 `part[0..resumeFrom)` 补进拖动响应造成内容错位，
+      // 并把拖动区间的数据 append 进缓存文件。
+      resumable = fullFromStart &&
+          resumeFrom > 0 &&
+          upstream.statusCode == HttpStatus.partialContent;
 
       final response = request.response;
       final length = upstream.contentLength;
@@ -917,7 +966,10 @@ class MediaProxyServer {
       // 只有「完整 200、长度已知且看起来确实是音频」才落盘；
       // 拖动产生的区间请求、错误页（text/html 等）一律只透传不缓存。
       final mime = upstream.headers.contentType?.mimeType ?? '';
+      // 同一 cacheId 已有请求在写盘时，本次不写（避免并发写坏同一残片）。
+      final canWrite = _writingParts.add(entry.cacheId);
       final cacheable =
+          canWrite &&
           fullFromStart &&
           upstream.statusCode == HttpStatus.ok &&
           length >= _minAudioBytes &&
@@ -925,6 +977,9 @@ class MediaProxyServer {
       if (cacheable) {
         await cacheFile.parent.create(recursive: true);
         sink = part.openWrite(mode: resumable ? FileMode.append : FileMode.write);
+      } else if (canWrite) {
+        // 本次没落盘（不是完整 200 / 非音频），释放独占，别挡住别人。
+        _writingParts.remove(entry.cacheId);
       }
 
       // 客户端中途断开（拖动、切歌）时，尽快停止拉取上游。
@@ -944,7 +999,13 @@ class MediaProxyServer {
       await sink?.flush();
       await sink?.close();
       sink = null;
-      if (!clientGone) await response.close();
+      // 无论客户端是否断开都尝试收尾：半断（TCP 未 FIN）时若跳过 close，
+      // 这条响应会挂在 idleTimeout 之外迟迟不释放。
+      try {
+        await response.close();
+      } catch (_) {
+        // 客户端已断开时 close 可能抛，忽略。
+      }
 
       if (cacheable) {
         // 客户端中途断开（拖动/切歌）不代表下载失败：残片留着下次续传。
@@ -957,6 +1018,8 @@ class MediaProxyServer {
             } else {
               await part.rename(cacheFile.path);
             }
+            // 记下真实 MIME：下次纯本地命中时用它，别一律猜成 audio/mpeg。
+            entry.contentType = upstream.headers.contentType?.toString();
             unawaited(enforceLimit());
           } catch (e) {
             AppLogger.instance.warn(
@@ -986,6 +1049,8 @@ class MediaProxyServer {
         // 忽略。
       }
     } finally {
+      // 释放写盘独占（无论成功/失败/客户端断开）。
+      _writingParts.remove(entry.cacheId);
       client.close(force: true);
     }
     return false;

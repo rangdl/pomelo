@@ -43,7 +43,9 @@ class WebDavClient {
   static final _rand = Random();
 
   /// 已确认存在的远端目录（key 为完整 URI），避免重复 MKCOL。
-  static final Set<String> _knownDirs = {};
+  /// 已确认存在的远端目录（key 为完整 URI），避免重复 MKCOL。
+  /// 实例字段：不再跨实例共享，换服务器/换配置各用各的。
+  final Set<String> _knownDirs = {};
 
   String get _authHeader {
     final raw = '$username:$password';
@@ -226,19 +228,60 @@ class WebDavClient {
   }
 
   /// 上传字节到远端路径（PUT 覆盖）。
+  ///
+  /// 409 通常意味着「父目录不存在」——可能是远端目录被服务器清理、而本地
+  /// `_knownDirs` 还缓存着「已存在」。此时清掉目录缓存重试一次。
   Future<void> upload(String relativePath, List<int> bytes) async {
-    await _send(
-      'PUT',
-      relativePath,
-      body: bytes,
-      headers: {HttpHeaders.contentTypeHeader: 'application/json'},
-    );
+    try {
+      await _send(
+        'PUT',
+        relativePath,
+        body: bytes,
+        headers: {HttpHeaders.contentTypeHeader: 'application/json'},
+      );
+    } on WebDavException catch (e) {
+      if (e.statusCode == 409) {
+        _knownDirs.clear();
+        final dir = relativePath.contains('/')
+            ? relativePath.substring(0, relativePath.lastIndexOf('/'))
+            : '';
+        if (dir.isNotEmpty) await ensureDirectory(dir);
+        await _send(
+          'PUT',
+          relativePath,
+          body: bytes,
+          headers: {HttpHeaders.contentTypeHeader: 'application/json'},
+        );
+      } else {
+        rethrow;
+      }
+    }
   }
 
   /// 下载远端文件字节。
   Future<List<int>> download(String relativePath) async {
     final res = await _send('GET', relativePath);
     return res.body;
+  }
+
+  /// 移动/重命名远端文件（WebDAV MOVE），目标存在时覆盖。
+  ///
+  /// 用于「先 PUT 到临时名、再 MOVE 到正式名」的原子替换：避免直接 PUT 覆盖
+  /// 时中途断网把唯一的备份文件截断。部分服务器不实现 MOVE（405/501），
+  /// 此时由调用方决定回退策略。
+  Future<void> move(
+    String from,
+    String to, {
+    bool overwrite = true,
+  }) async {
+    await _send(
+      'MOVE',
+      from,
+      headers: {
+        'Destination': _uriFor(to).toString(),
+        'Overwrite': overwrite ? 'T' : 'F',
+      },
+    );
   }
 
   /// 远端文件是否存在。
@@ -278,7 +321,6 @@ class WebDavClient {
       minInterval: minInterval,
       maxPerWindow: maxPerWindow,
     );
-    _knownDirs.clear();
   }
 }
 
