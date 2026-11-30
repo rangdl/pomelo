@@ -813,28 +813,6 @@ class MediaProxyServer {
     }
   }
 
-  /// 播放前预解析：确保这首曲目「现在就能回包」，再让播放器去打开。
-  ///
-  /// 播放器请求虚拟地址时，代理要在这条请求内完成「查缓存 → 查链接 → 取链」。
-  /// 慢音源会撑爆播放器自己的打开超时，用户看到的是「首播失败、切走回来又能播」
-  /// （因为那次解析其实已经成功并写进了链接缓存）。提前解析把这段等待挪到
-  /// 播放器之外，UI 用「换源：XXX」文案显示进度。
-  ///
-  /// 返回 false 表示无法准备（未登记 / 没有解析器 / 取链失败）。
-  Future<bool> prepareStream(String cacheKey) async {
-    final token = _hash(cacheKey);
-    _tokenToKey[token] = cacheKey;
-    // 已登记条目且音频已落盘 / 已有链接：无需取链，播放器请求会立即命中。
-    final cacheId = _hash('audio:$cacheKey');
-    if (_hasContentSync(_audioFile(cacheId))) return true;
-    final entry = _entries[token];
-    if (entry != null && entry.url.isNotEmpty) return true;
-    if (MediaLinkCache.instance?.get(cacheKey) != null) return true;
-    // 没有可用来源：向音源取链（含兜底），成功后写入链接缓存。
-    final resolved = await _resolveRemote(cacheKey);
-    return resolved != null;
-  }
-
   /// 取链进度回调（UI 用它显示「正在取链 / 兜底」文案）。
   void Function(String cacheKey, MediaResolveProgress progress)?
   onResolveProgress;

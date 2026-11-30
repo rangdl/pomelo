@@ -154,6 +154,10 @@ class PlayerActions {
     final repo = await _ref.read(pluginRepositoryProvider.future);
     if (generation != _playGeneration) return;
     final player = _ref.read(audioPlayerProvider);
+
+    // 换到新曲：先把当前曲目推给 UI（封面/歌词/歌名立即跟着切换），
+    // 紧接着下面的 open() 会用新虚拟路径替换引擎里的旧曲。
+    // open 内部自带 stop，因此这里不必额外停一次。
     _ref.read(nowPlayingProvider.notifier).set(item);
     // 同步通知栏的队列位置（高亮当前曲）。
     player.updateQueueIndex(_ref.read(playQueueProvider.notifier).index);
@@ -165,45 +169,17 @@ class PlayerActions {
     // 「本地文件 → 链接缓存 → 取链 → 兜底」全部由代理在该请求内完成，
     // 播放器拿到的永远是一条本地地址，因此重播、预取都只需这一条路径。
     if (proxy != null && _canProxyTrack(item)) {
+      // 一步到位：登记曲目拿到虚拟路径，立刻交给播放器打开。
+      //
+      // 「查本地文件 → 查链接缓存 → 取链 → 兜底」全部由代理在那次请求内部
+      // 完成，播放器只管打开一条 127.0.0.1 的地址。切歌因此是**一次 open**，
+      // 不存在「先等取链再 open」的空窗——那个空窗正是「界面已切到新歌、
+      // 耳朵里还在放上一首」的根源。
       final url = proxy.registerTrack(
         cacheKey,
         item: item,
         quality: _ref.read(audioQualityProvider).musicFreeValue,
       );
-      // 先让代理把「查缓存 → 查链接 → 取链」做完，再交给播放器。
-      //
-      // 播放器打开网络流有自己的超时：若把取链放进它那次请求里现场等，
-      // 慢音源（聚合后端要依次试几十个上游）必然超时，表现为「首播一定失败、
-      // 切走再回来又能播」——因为上次没等到的那次解析其实已经写好链接缓存了。
-      // 预解析成功后再 open，代理能立刻回包，首播与重播走同一条路。
-      // 超时/失败时**不要**判死：预解析在后台仍可能成功并写好链接缓存，
-      // 播放器收到的那条虚拟地址届时就能正常回包，所以继续尝试打开。
-      var prepared = false;
-      var timedOut = false;
-      try {
-        prepared = await proxy.prepareStream(cacheKey).timeout(_prepareTimeout);
-      } on TimeoutException {
-        timedOut = true;
-        AppLogger.instance.warn(
-          LogModule.resolve,
-          '预解析超时，仍尝试打开',
-          fields: {'track': _trackLabel(item), 'timeout': '${_prepareTimeout.inSeconds}s'},
-        );
-      } catch (e) {
-        timedOut = true;
-        AppLogger.instance.warn(
-          LogModule.resolve,
-          '预解析异常，仍尝试打开',
-          fields: {'track': _trackLabel(item), 'kind': describeError(e)},
-          exception: e,
-        );
-      }
-      if (generation != _playGeneration) return;
-      // 明确取链失败（不是超时）：别让播放器去等一条注定 404 的地址。
-      if (!prepared && !timedOut) {
-        _reportPlayFailure(item, '无法获取有效的播放链接');
-        return;
-      }
       try {
         await _openAndVerify(
           item,
@@ -341,13 +317,6 @@ class PlayerActions {
     final owner = '${item['_pluginId'] ?? ''}';
     return owner.isNotEmpty;
   }
-
-  /// 播放前预解析的最长等待时间。
-  ///
-  /// 聚合插件会依次试多个上游，慢的时候要十几秒才能拿到链接；这里给足
-  /// 60 秒，宁可让「换源：XXX」多转一会儿，也不要中途判死再让用户重试。
-  /// 期间播放控件会显示进度，用户随时可以手动切歌。
-  static const Duration _prepareTimeout = Duration(seconds: 60);
 
   /// 打开媒体并确认引擎真的拿到了它（时长已解析）。
   ///
@@ -1043,6 +1012,9 @@ class PlayerActions {
           'retryAfter': '${_failSkipDelay.inSeconds}s',
         },
       );
+      // 确认失败：统一走失败收尾（回滚图标 + 停引擎）。
+      _markPlaybackFailed();
+
       _toast('播放失败: $message，${_failSkipDelay.inSeconds} 秒后跳下一首');
       final items = _ref.read(playQueueProvider);
       if (items.length <= 1) return;
@@ -1068,8 +1040,13 @@ class PlayerActions {
 
   /// 本次播放确定失败：回滚乐观播放态，并在控件上展示失败文案。
   void _markPlaybackFailed() {
+    // 回滚图标 + 停掉引擎。
+    //
+    // 只回滚图标不够：切歌时引擎里可能还留着上一首（新曲没加载成功），
+    // 不停就会「按钮显示暂停、耳机里还在放上一首」。
     _ref.read(playbackIntentProvider.notifier).clear();
     _ref.read(playbackStageProvider.notifier).set(PlaybackStage.failed);
+    unawaited(_ref.read(audioPlayerProvider).stop());
   }
 
   Future<void> safePlay(Map<String, dynamic> item, {bool auto = false}) async {
@@ -1108,31 +1085,8 @@ class PlayerActions {
 
     ResolvedSource source;
     if (viaProxy) {
-      // 与正常播放走同一条路径：刷新后依然边播边存、依然能在下次直接命中
-      // 本地缓存，不会因为「刷新过一次」就退化成直连远端。
-      try {
-        final ready = await proxy.prepareStream(cacheKey).timeout(_prepareTimeout);
-        if (!ready) {
-          if (generation != _playGeneration) return false;
-          _markPlaybackFailed();
-          _toast('刷新播放链接失败: ${item['title'] ?? ''}');
-          return false;
-        }
-      } on TimeoutException {
-        AppLogger.instance.warn(
-          LogModule.resolve,
-          '刷新时预解析超时，仍尝试打开',
-          fields: {'track': _trackLabel(item)},
-        );
-      } catch (e) {
-        AppLogger.instance.warn(
-          LogModule.resolve,
-          '刷新时预解析异常',
-          fields: {'track': _trackLabel(item), 'kind': describeError(e)},
-          exception: e,
-        );
-      }
-      if (generation != _playGeneration) return false;
+      // 与正常播放走同一条路径：一次 open 虚拟地址，取链在代理内部完成。
+      // 刷新后依然边播边存、依然能在下次直接命中本地缓存。
       source = ResolvedSource(
         proxy.registerTrack(
           cacheKey,
