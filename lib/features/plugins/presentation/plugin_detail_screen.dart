@@ -308,13 +308,21 @@ class _PluginDetailScreenState extends ConsumerState<PluginDetailScreen> {
 
   /// 登录：宿主按插件声明的 login.methods 渲染统一登录弹窗。
   Future<void> _login(PluginRecord plugin) async {
-    final runtime = await ref.read(pluginRuntimeProvider(plugin.id).future);
+    // 先确认运行时可用（失败直接提示，不进弹窗）。
+    await ref.read(pluginRuntimeProvider(plugin.id).future);
     if (!mounted) return;
     final outcome = await showDialog<_LoginOutcome>(
       context: context,
       barrierDismissible: false,
+      // 把 pluginId 而不是 runtime 实例传进去：弹窗内部用 ref.watch
+      // 订阅 provider 自行取实例。
+      //
+      // 之前是 `ref.read(...future)` 取出 runtime 后按值传入，扫码轮询要持续
+      // 几十秒，期间只要 provider 被 invalidate（例如别的操作触发了插件列表
+      // 刷新），这个实例就被 dispose，后续 loginPoll 抛「插件运行时已关闭」。
+      // 由弹窗自己订阅后，provider 有活跃监听者，不会再被顺手回收。
       builder: (ctx) => _LoginDialog(
-        runtime: runtime,
+        pluginId: plugin.id,
         methods: plugin.loginMethods,
         loggedIn: plugin.isLoggedIn,
         profile: plugin.authProfile,
@@ -656,24 +664,25 @@ class _LoginOutcome {
 
 /// 通用登录弹窗：按插件声明的 login.methods 渲染二维码 / 表单 / 授权页，
 /// 统一驱动 loginStart / loginAction / loginPoll 状态机。
-class _LoginDialog extends StatefulWidget {
+class _LoginDialog extends ConsumerStatefulWidget {
   const _LoginDialog({
-    required this.runtime,
+    required this.pluginId,
     required this.methods,
     required this.loggedIn,
     this.profile,
   });
 
-  final PomeloPluginRuntime runtime;
+  /// 由弹窗自己订阅 `pluginRuntimeProvider` 取运行时。
+  final String pluginId;
   final List<Map<String, dynamic>> methods;
   final bool loggedIn;
   final Map<String, dynamic>? profile;
 
   @override
-  State<_LoginDialog> createState() => _LoginDialogState();
+  ConsumerState<_LoginDialog> createState() => _LoginDialogState();
 }
 
-class _LoginDialogState extends State<_LoginDialog> {
+class _LoginDialogState extends ConsumerState<_LoginDialog> {
   Timer? _timer;
   Map<String, dynamic>? _method;
   List<Map<String, dynamic>> _fields = const [];
@@ -684,6 +693,20 @@ class _LoginDialogState extends State<_LoginDialog> {
   String _message = '';
   bool _loading = false;
   bool _busy = false;
+
+  /// 本次登录使用的运行时。
+  ///
+  /// 由本弹窗通过 `ref.watch` 订阅 provider 取得：订阅关系存在时 provider
+  /// 不会被回收，扫码轮询可以安全地持续几十秒。早前是父页面 `ref.read`
+  /// 取出实例传进来，provider 一旦被 invalidate，轮询就会打到已释放的实例。
+  PomeloPluginRuntime? _runtime;
+
+  @override
+  void initState() {
+    super.initState();
+    // 订阅一次即可；build 里的 watch 保证 provider 存活。
+    _runtime = ref.read(pluginRuntimeProvider(widget.pluginId)).value;
+  }
 
   @override
   void dispose() {
@@ -739,7 +762,9 @@ class _LoginDialogState extends State<_LoginDialog> {
       _message = '正在发起登录...';
     });
     try {
-      final raw = await widget.runtime.invoke('loginStart', [
+      final runtime = _runtime;
+      if (runtime == null) return;
+      final raw = await runtime.invoke('loginStart', [
         {'method': methodId, 'inputs': _inputs()},
       ]);
       if (!mounted) return;
@@ -771,7 +796,9 @@ class _LoginDialogState extends State<_LoginDialog> {
       _loading = true;
     });
     try {
-      final raw = await widget.runtime.invoke('loginAction', [
+      final runtime = _runtime;
+      if (runtime == null) return;
+      final raw = await runtime.invoke('loginAction', [
         {'session': _session ?? '', 'action': action, 'inputs': _inputs()},
       ]);
       if (!mounted) return;
@@ -851,7 +878,9 @@ class _LoginDialogState extends State<_LoginDialog> {
     final session = _session;
     if (session == null || session.isEmpty) return;
     try {
-      final raw = await widget.runtime.invoke('loginPoll', [
+      final runtime = _runtime;
+      if (runtime == null) return;
+      final raw = await runtime.invoke('loginPoll', [
         {'session': session},
       ]);
       if (!mounted) return;
@@ -1022,6 +1051,9 @@ class _LoginDialogState extends State<_LoginDialog> {
 
   @override
   Widget build(BuildContext context) {
+    // 必须 watch：订阅关系存在期间 provider 不会被回收，
+    // 扫码轮询（默认 2s 一次，可能持续几十秒）才能一直打到同一个运行时实例。
+    _runtime = ref.watch(pluginRuntimeProvider(widget.pluginId)).value;
     final showAccount = widget.loggedIn && _method == null;
     return AlertDialog(
       title: Text(showAccount ? '账号' : '登录'),

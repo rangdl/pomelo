@@ -1,6 +1,8 @@
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:package_info_plus/package_info_plus.dart';
 
+import '../../../shared/logging/app_logger.dart';
+
 import '../domain/plugin_source.dart';
 import '../domain/track_origin.dart';
 import 'plugin_worker.dart';
@@ -368,7 +370,16 @@ class PomeloPluginRuntime {
     List<dynamic> args, {
     Duration timeout = const Duration(seconds: 20),
   }) async {
-    if (_disposed) throw StateError('插件运行时已关闭');
+    if (_disposed) {
+      // 记录是哪个方法打到了已释放的实例：扫码登录这类多步流程里，
+      // 若中途 provider 被 invalidate 就会走到这里，光看 UI 报错判断不出来。
+      AppLogger.instance.warn(
+        LogModule.plugin,
+        '调用已释放的插件运行时',
+        fields: {'method': method, 'id': pluginId},
+      );
+      throw StateError('插件运行时已关闭');
+    }
     try {
       return await _invokeRaw(method, args, timeout);
     } on PluginCallException catch (e) {
@@ -1010,6 +1021,11 @@ class PomeloPluginRuntime {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    AppLogger.instance.info(
+      LogModule.plugin,
+      '插件运行时已释放',
+      fields: {'id': pluginId},
+    );
     await _host.close();
   }
 }
