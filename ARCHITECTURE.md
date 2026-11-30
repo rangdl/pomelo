@@ -110,6 +110,16 @@ StatefulShellRoute.indexedStack        # 一级导航壳(3 个入口)
 - **加二级全屏页**:顶层加 `GoRoute`,页面自带返回,从设置页 push。
 - **新页面要自适应**:内容区套 `WindowClassBuilder` 局部重排,壳不动。
 
+## 4.1 WebDAV 备份模块(`features/backup/`)
+
+把设置、收藏、历史、插件等用户数据备份到任意 WebDAV（坚果云 / Nextcloud / 群晖 / Alist），支持从远端恢复。
+
+- **分层**：`domain/backup_manifest.dart`（备份包结构与格式版本校验）、`data/webdav_client.dart`（自研 WebDAV 客户端）、`data/backup_repository.dart`（按范围打包/原子还原）、`data/backup_config.dart`（非敏感配置，存 `settings.json` 的 `webdav` 字段）、`data/backup_secrets.dart`（密码走 `flutter_secure_storage`）、`data/backup_service.dart`（编排）、`presentation/backup_settings_screen.dart`（UI，路由 `/settings/backup`）。
+- **不引 WebDAV 第三方包**：pub.dev 上的包都强依赖 dio 且不暴露证书回调，与现有原生 `HttpClient` 网络栈和 `tlsPolicy` 不符；只用到 PROPFIND/MKCOL/PUT/GET 四个动作，自研更可控。
+- **密码不落明文**：WebDAV 密码只存 `flutter_secure_storage`，`settings.json` 只存地址/用户名/范围；导出的备份包也剔除 `webdav` 字段。
+- **坚果云限流加固**：`WebDavClient` 内置全局滚动窗口限流（580 次/30 分钟，留余量）、429/5xx 指数退避重试（尊重 `Retry-After`）、MKCOL 目录结果缓存去重。单次备份典型 2 个请求（MKCOL + PUT）。
+- **恢复安全**：先二次确认；恢复前把将被覆盖的本地文件复制成 `*.pre-restore`；只覆盖备份内实际包含的项，未包含的保持本地原样；恢复 `settings` 时保留本地 `webdav` 配置。恢复后需重启生效。
+
 ## 5. 稳定性原则(为什么这套不会频繁改动)
 
 1. 断点是 M3 行业标准,不是自定参数——没有"调断点"的需求;

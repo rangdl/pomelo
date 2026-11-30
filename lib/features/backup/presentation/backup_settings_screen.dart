@@ -1,0 +1,369 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../shared/layout/window_class.dart';
+import '../../../shared/settings/tls_policy.dart';
+import '../../../shared/ui/tokens.dart';
+import '../../../shared/widgets/top_toast.dart';
+import '../../../shared/widgets/widgets.dart';
+import '../data/backup_config.dart';
+import '../data/backup_secrets.dart';
+import '../data/backup_service.dart';
+import '../data/webdav_client.dart';
+import '../domain/backup_manifest.dart';
+
+/// WebDAV 密码是否已设置（打开页面时读一次）。
+final _hasPasswordProvider = FutureProvider.autoDispose<bool>((ref) async {
+  final pwd = await BackupSecrets().readPassword();
+  return pwd != null && pwd.isNotEmpty;
+});
+
+/// WebDAV 备份设置页：配置服务器 + 选择范围 + 立即备份/恢复。
+class BackupSettingsScreen extends ConsumerStatefulWidget {
+  const BackupSettingsScreen({super.key});
+
+  @override
+  ConsumerState<BackupSettingsScreen> createState() =>
+      _BackupSettingsScreenState();
+}
+
+class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
+  bool _busy = false;
+  String? _lastResult;
+
+  BackupService _service(BackupConfig config, String password) {
+    final tls = ref.read(tlsPolicyProvider);
+    return BackupService(
+      config: config,
+      password: password,
+      allowInvalidCertificate: tls.allowInvalidCertificate,
+    );
+  }
+
+  Future<String?> _readPasswordWithPrompt() async {
+    var pwd = await BackupSecrets().readPassword();
+    if (pwd == null || pwd.isEmpty) {
+      if (mounted) TopToast.error('请先设置 WebDAV 密码');
+      return null;
+    }
+    return pwd;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final config = ref.watch(backupConfigProvider);
+    final hasPassword = ref.watch(_hasPasswordProvider);
+    final scheme = Theme.of(context).colorScheme;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('WebDAV 备份')),
+      body: CenteredMaxWidth(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.page,
+            AppSpacing.sm,
+            AppSpacing.page,
+            AppSpacing.floatingPlayerInset,
+          ),
+          children: [
+            const SectionHeader('服务器'),
+            GroupCard(
+              children: [
+                SettingsItem(
+                  icon: Icons.cloud_outlined,
+                  title: '服务器地址',
+                  subtitle: config.baseUrl.isEmpty ? '未设置' : config.baseUrl,
+                  onTap: _busy ? null : _editConnection,
+                ),
+                SettingsItem(
+                  icon: Icons.person_outline_rounded,
+                  title: '用户名',
+                  subtitle: config.username.isEmpty ? '未设置' : config.username,
+                  onTap: _busy ? null : _editConnection,
+                ),
+                SettingsItem(
+                  icon: Icons.lock_outline_rounded,
+                  title: '密码',
+                  subtitle: hasPassword.when(
+                    data: (set) => set ? '已设置' : '未设置',
+                    loading: () => '读取中…',
+                    error: (_, _) => '读取失败',
+                  ),
+                  onTap: _busy ? null : _editConnection,
+                ),
+                SettingsItem(
+                  icon: Icons.wifi_tethering_rounded,
+                  title: '测试连接',
+                  subtitle: '校验地址与账号密码是否正确',
+                  showChevron: false,
+                  trailing: _busy
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : null,
+                  onTap: _busy ? null : _testConnection,
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.xl),
+            const SectionHeader('备份范围'),
+            GroupCard(
+              children: [
+                for (final section in BackupSection.values)
+                  _sectionSwitch(
+                    section,
+                    config.effectiveSections.contains(section.key),
+                  ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.xl),
+            const SectionHeader('操作'),
+            GroupCard(
+              children: [
+                SettingsItem(
+                  icon: Icons.backup_outlined,
+                  title: '立即备份',
+                  subtitle: '把所选数据上传到远端（覆盖旧备份）',
+                  showChevron: false,
+                  onTap: _busy ? null : _backup,
+                ),
+                SettingsItem(
+                  icon: Icons.restore_rounded,
+                  title: '从远端恢复',
+                  subtitle: '下载最新备份并覆盖本地所选数据',
+                  showChevron: false,
+                  danger: true,
+                  onTap: _busy ? null : _restore,
+                ),
+              ],
+            ),
+            if (_lastResult != null) ...[
+              const SizedBox(height: AppSpacing.lg),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+                child: Text(
+                  _lastResult!,
+                  style: TextStyle(
+                    fontSize: AppText.rowSubtitle,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: AppSpacing.lg),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+              child: Text(
+                '备份仅包含设置、收藏、历史、插件等用户数据，不含缓存与 WebDAV 密码。'
+                '恢复后需重启应用生效。',
+                style: TextStyle(
+                  fontSize: AppText.rowSubtitle,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _sectionSwitch(BackupSection section, bool selected) {
+    return SwitchListTile(
+      value: selected,
+      onChanged: _busy
+          ? null
+          : (v) => ref.read(backupConfigProvider.notifier).toggleSection(
+              section,
+              v,
+            ),
+      secondary: Icon(_sectionIcon(section)),
+      title: Text(
+        section.label,
+        style: const TextStyle(
+          fontWeight: FontWeight.w600,
+          fontSize: AppText.rowTitle,
+        ),
+      ),
+    );
+  }
+
+  IconData _sectionIcon(BackupSection section) => switch (section) {
+    BackupSection.settings => Icons.tune_rounded,
+    BackupSection.favorites => Icons.favorite_border_rounded,
+    BackupSection.history => Icons.history_rounded,
+    BackupSection.plugins => Icons.extension_rounded,
+    BackupSection.playback => Icons.play_circle_outline_rounded,
+    BackupSection.font => Icons.font_download_outlined,
+  };
+
+  /// 编辑服务器地址/用户名/密码（弹窗内表单）。
+  Future<void> _editConnection() async {
+    final config = ref.read(backupConfigProvider);
+    final existingPwd = await BackupSecrets().readPassword();
+    if (!mounted) return;
+    final hasPassword = existingPwd != null && existingPwd.isNotEmpty;
+
+    // 控制器归方法所有，body 与 actions 共享同一份，闭包内随时读当前值。
+    final urlCtrl = TextEditingController(text: config.baseUrl);
+    final userCtrl = TextEditingController(text: config.username);
+    final pwdCtrl = TextEditingController();
+
+    final result = await showAppModal<bool>(
+      context: context,
+      title: 'WebDAV 连接',
+      body: (ctx) => SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: urlCtrl,
+              keyboardType: TextInputType.url,
+              decoration: const InputDecoration(
+                labelText: '服务器地址',
+                hintText: 'https://dav.example.com/dav/',
+              ),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            TextField(
+              controller: userCtrl,
+              decoration: const InputDecoration(labelText: '用户名'),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            TextField(
+              controller: pwdCtrl,
+              obscureText: true,
+              decoration: InputDecoration(
+                labelText: '密码',
+                hintText: hasPassword ? '已设置，留空则不修改' : '请输入密码',
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: (ctx) => [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('保存'),
+        ),
+      ],
+    );
+
+    // 无论保存还是取消，先取出值再释放控制器。
+    final newBaseUrl = urlCtrl.text.trim();
+    final newUsername = userCtrl.text.trim();
+    final newPassword = pwdCtrl.text;
+    urlCtrl.dispose();
+    userCtrl.dispose();
+    pwdCtrl.dispose();
+
+    if (result != true || !mounted) return;
+
+    await ref.read(backupConfigProvider.notifier).update(
+      config.copyWith(baseUrl: newBaseUrl, username: newUsername),
+    );
+    // 密码：非空才更新（留空表示不修改）。
+    if (newPassword.isNotEmpty) {
+      await BackupSecrets().writePassword(newPassword);
+    }
+    ref.invalidate(_hasPasswordProvider);
+    if (mounted) TopToast.show('已保存连接配置');
+  }
+
+  Future<void> _testConnection() async {
+    final config = ref.read(backupConfigProvider);
+    if (!config.isConfigured) {
+      TopToast.error('请先填写服务器地址与用户名');
+      return;
+    }
+    final pwd = await _readPasswordWithPrompt();
+    if (pwd == null) return;
+    setState(() => _busy = true);
+    try {
+      await _service(config, pwd).testConnection();
+      if (mounted) TopToast.show('连接成功');
+    } catch (e) {
+      if (mounted) TopToast.error('连接失败：${_msg(e)}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _backup() async {
+    final config = ref.read(backupConfigProvider);
+    if (!config.isConfigured) {
+      TopToast.error('请先填写服务器地址与用户名');
+      return;
+    }
+    if (config.effectiveSections.isEmpty) {
+      TopToast.error('请至少选择一项备份范围');
+      return;
+    }
+    final pwd = await _readPasswordWithPrompt();
+    if (pwd == null) return;
+    setState(() => _busy = true);
+    try {
+      final bundle = await _service(config, pwd).backup();
+      if (mounted) {
+        setState(() {
+          _lastResult =
+              '上次备份：${bundle.contains.length} 项 · ${_formatNow()}';
+        });
+        TopToast.show('备份成功');
+      }
+    } catch (e) {
+      if (mounted) TopToast.error('备份失败：${_msg(e)}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _restore() async {
+    final config = ref.read(backupConfigProvider);
+    if (!config.isConfigured) {
+      TopToast.error('请先填写服务器地址与用户名');
+      return;
+    }
+    final pwd = await _readPasswordWithPrompt();
+    if (pwd == null) return;
+    if (!mounted) return;
+
+    final confirmed = await showAppConfirm(
+      context: context,
+      title: '从远端恢复',
+      message: '将用远端最新备份覆盖本地对应数据，且不可撤销。恢复后需重启应用生效。',
+      confirmLabel: '恢复',
+      danger: true,
+    );
+    if (!confirmed || !mounted) return;
+
+    setState(() => _busy = true);
+    try {
+      final written = await _service(config, pwd).restore();
+      if (mounted) {
+        TopToast.show('已恢复 ${written.length} 项，请重启应用');
+        setState(() => _lastResult = '上次恢复：${written.length} 项 · ${_formatNow()}');
+      }
+    } catch (e) {
+      if (mounted) TopToast.error('恢复失败：${_msg(e)}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String _msg(Object e) => e is WebDavException ? e.message : '$e';
+
+  String _formatNow() {
+    final n = DateTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${n.year}-${two(n.month)}-${two(n.day)} '
+        '${two(n.hour)}:${two(n.minute)}';
+  }
+}

@@ -1,0 +1,357 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+/// 极简 WebDAV 客户端：只覆盖备份需要的几个动作。
+///
+/// 不引入第三方包的原因：pub.dev 上的 WebDAV 包都强依赖 dio，且不暴露
+/// 证书回调（自建 WebDAV 常自签证书，需要放宽校验）。这里直接用 dart:io
+/// 的 HttpClient，体积小、可控，并与 [MediaProxyServer] 的证书策略一致。
+///
+/// 认证只支持 Basic Auth（绝大多数 WebDAV 服务器都支持）。
+///
+/// **针对坚果云等有访问限制的服务做了加固：**
+/// - 全局请求限流：30 分钟内不超过 [maxRequestsPerWindow] 次（默认 580，
+///   坚果云上限 600，留安全余量），并保证相邻请求最小间隔；
+/// - 429/5xx 自动指数退避重试，尊重服务端 `Retry-After`；
+/// - 目录创建结果缓存，避免每次都重复发 MKCOL。
+class WebDavClient {
+  WebDavClient({
+    required this.baseUrl,
+    required this.username,
+    required this.password,
+    this.allowInvalidCertificate = false,
+    this.maxAttempts = 3,
+  });
+
+  /// 服务器根地址（可含子路径），如 `https://dav.jianguoyun.com/dav/`。
+  final String baseUrl;
+  final String username;
+  final String password;
+
+  /// 是否放宽证书校验（自签证书场景）。
+  final bool allowInvalidCertificate;
+
+  /// 单个请求最多尝试次数（含首次）。仅对可重试错误生效。
+  final int maxAttempts;
+
+  static const _connectTimeout = Duration(seconds: 15);
+  static const _ioTimeout = Duration(seconds: 60);
+  static const _maxBackoff = Duration(seconds: 30);
+
+  static final _rand = Random();
+
+  /// 已确认存在的远端目录（key 为完整 URI），避免重复 MKCOL。
+  static final Set<String> _knownDirs = {};
+
+  String get _authHeader {
+    final raw = '$username:$password';
+    return 'Basic ${base64Encode(utf8.encode(raw))}';
+  }
+
+  HttpClient _newClient() {
+    final client = HttpClient()..connectionTimeout = _connectTimeout;
+    if (allowInvalidCertificate) {
+      client.badCertificateCallback = (cert, host, port) => true;
+    }
+    return client;
+  }
+
+  /// 规范化后的根 URL（去掉结尾多余斜杠，统一用 `/` 拼接）。
+  String get normalizedBase {
+    var b = baseUrl.trim();
+    while (b.endsWith('/')) {
+      b = b.substring(0, b.length - 1);
+    }
+    return b;
+  }
+
+  Uri _uriFor(String path) {
+    final clean = path.startsWith('/') ? path.substring(1) : path;
+    final joined = clean.isEmpty ? normalizedBase : '$normalizedBase/$clean';
+    return Uri.parse(joined);
+  }
+
+  // ---- 请求核心（含限流 + 退避重试）----
+
+  Future<({int status, List<int> body})> _send(
+    String method,
+    String path, {
+    List<int>? body,
+    Map<String, String>? headers,
+    bool expectAnyStatus = false,
+  }) async {
+    var attempt = 0;
+    while (true) {
+      attempt++;
+      // 限流：全局窗口计数 + 最小间隔（超限直接抛 WebDavException）。
+      await _RequestLimiter.instance.acquire();
+
+      ({int status, List<int> body, Duration? retryAfter}) res;
+      try {
+        res = await _sendOnce(method, path, body: body, headers: headers);
+      } on SocketException catch (e) {
+        if (attempt < maxAttempts) {
+          await _backoff(attempt, null);
+          continue;
+        }
+        throw WebDavException('网络连接失败：${e.message}');
+      } on TimeoutException {
+        if (attempt < maxAttempts) {
+          await _backoff(attempt, null);
+          continue;
+        }
+        throw WebDavException('请求超时，请检查网络或服务器地址');
+      }
+
+      final status = res.status;
+      // 可重试的瞬态错误：退避后重试。
+      if (_isRetryable(status) && attempt < maxAttempts) {
+        await _backoff(attempt, res.retryAfter);
+        continue;
+      }
+      if (!expectAnyStatus && (status < 200 || status >= 300)) {
+        throw _mapError(status);
+      }
+      return (status: status, body: res.body);
+    }
+  }
+
+  Future<({int status, List<int> body, Duration? retryAfter})> _sendOnce(
+    String method,
+    String path, {
+    List<int>? body,
+    Map<String, String>? headers,
+  }) async {
+    final client = _newClient();
+    try {
+      final req = await client.openUrl(method, _uriFor(path)).timeout(
+        _connectTimeout,
+      );
+      req.headers.set(HttpHeaders.authorizationHeader, _authHeader);
+      // 坚果云要求 User-Agent 非空；这里固定标识应用，便于服务端统计。
+      req.headers.set(HttpHeaders.userAgentHeader, 'pomelo-backup/1.0');
+      headers?.forEach(req.headers.set);
+      if (body != null) {
+        req.headers.contentLength = body.length;
+        req.add(body);
+      }
+      final resp = await req.close().timeout(_ioTimeout);
+      final bytes = await resp
+          .fold<List<int>>(<int>[], (acc, chunk) => acc..addAll(chunk))
+          .timeout(_ioTimeout);
+      return (
+        status: resp.statusCode,
+        body: bytes,
+        retryAfter: _parseRetryAfter(resp.headers),
+      );
+    } finally {
+      client.close();
+    }
+  }
+
+  bool _isRetryable(int status) =>
+      status == 429 || status == 500 || status == 502 || status == 503 ||
+      status == 504;
+
+  Duration? _parseRetryAfter(HttpHeaders headers) {
+    final raw = headers.value(HttpHeaders.retryAfterHeader);
+    if (raw == null || raw.trim().isEmpty) return null;
+    final trimmed = raw.trim();
+    final secs = int.tryParse(trimmed);
+    if (secs != null) {
+      final d = Duration(seconds: secs);
+      return d > _maxBackoff ? _maxBackoff : d;
+    }
+    try {
+      final when = HttpDate.parse(trimmed);
+      final d = when.difference(DateTime.now());
+      if (d.isNegative) return Duration.zero;
+      return d > _maxBackoff ? _maxBackoff : d;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _backoff(int attempt, Duration? retryAfter) async {
+    final base = retryAfter ?? Duration(milliseconds: 500 * (1 << (attempt - 1)));
+    // 加 ±20% 抖动，避免多客户端同步重试。
+    final jitterMs = (base.inMilliseconds * 0.2 * (_rand.nextDouble() * 2 - 1))
+        .round();
+    var ms = base.inMilliseconds + jitterMs;
+    if (ms < 0) ms = 0;
+    if (ms > _maxBackoff.inMilliseconds) ms = _maxBackoff.inMilliseconds;
+    await Future<void>.delayed(Duration(milliseconds: ms));
+  }
+
+  // ---- 公开动作 ----
+
+  /// 探测地址与凭据是否可用（PROPFIND Depth:0 根路径）。
+  Future<void> ping() async {
+    await _send(
+      'PROPFIND',
+      '',
+      headers: {'Depth': '0'},
+      body: utf8.encode(
+        '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>',
+      ),
+    );
+  }
+
+  /// 确保远端目录存在，不存在则逐级创建。
+  ///
+  /// WebDAV 的 MKCOL 只能一次建一层，父目录不存在会 409。这里对
+  /// [relativeDir]（相对 [baseUrl] 的子路径）逐段 MKCOL；已存在（405）忽略。
+  /// 已成功建过的目录会记入 [_knownDirs]，后续调用不再重复请求。
+  Future<void> ensureDirectory(String relativeDir) async {
+    final segs = relativeDir
+        .split('/')
+        .where((s) => s.trim().isNotEmpty)
+        .toList();
+    if (segs.isEmpty) return;
+    var built = '';
+    for (final seg in segs) {
+      built = built.isEmpty ? seg : '$built/$seg';
+      final key = _uriFor(built).toString();
+      if (_knownDirs.contains(key)) continue;
+      final res = await _send('MKCOL', built, expectAnyStatus: true);
+      // 2xx = 新建成功；405 = 已存在。两者都视为目录可用。
+      if ((res.status >= 200 && res.status < 300) || res.status == 405) {
+        _knownDirs.add(key);
+      } else {
+        throw _mapError(res.status);
+      }
+    }
+  }
+
+  /// 上传字节到远端路径（PUT 覆盖）。
+  Future<void> upload(String relativePath, List<int> bytes) async {
+    await _send(
+      'PUT',
+      relativePath,
+      body: bytes,
+      headers: {HttpHeaders.contentTypeHeader: 'application/json'},
+    );
+  }
+
+  /// 下载远端文件字节。
+  Future<List<int>> download(String relativePath) async {
+    final res = await _send('GET', relativePath);
+    return res.body;
+  }
+
+  /// 远端文件是否存在。
+  Future<bool> exists(String relativePath) async {
+    final res = await _send(
+      'PROPFIND',
+      relativePath,
+      headers: {'Depth': '0'},
+      expectAnyStatus: true,
+    );
+    return res.status >= 200 && res.status < 300;
+  }
+
+  WebDavException _mapError(int status) {
+    final message = switch (status) {
+      401 => '账号或密码错误（401）',
+      403 => '没有访问权限（403）',
+      404 => '远端路径不存在（404）',
+      405 => '操作不被允许（405）',
+      409 => '父目录不存在（409）',
+      429 => '请求过于频繁（429），请稍后再试（坚果云限制：30 分钟 600 次）',
+      503 => '服务器暂时不可用（503），请稍后再试',
+      507 => '服务器存储空间不足（507）',
+      _ => 'WebDAV 请求失败（HTTP $status）',
+    };
+    return WebDavException(message, statusCode: status);
+  }
+
+  // ---- 测试辅助 ----
+
+  /// 仅供测试：重置全局限流与目录缓存，避免用例间相互影响。
+  static void resetThrottleForTest({
+    Duration? minInterval,
+    int? maxPerWindow,
+  }) {
+    _RequestLimiter.instance.reset(
+      minInterval: minInterval,
+      maxPerWindow: maxPerWindow,
+    );
+    _knownDirs.clear();
+  }
+}
+
+/// 全局请求限流器：所有 [WebDavClient] 实例共享。
+///
+/// 坚果云免费版限制「30 分钟内最多 600 次请求」，超限会返回 429 甚至临时封禁。
+/// 这里用滚动窗口计数 + 最小间隔双保险，宁可慢一点也不触发封禁。
+class _RequestLimiter {
+  _RequestLimiter._();
+
+  static final _RequestLimiter instance = _RequestLimiter._();
+
+  static const Duration _window = Duration(minutes: 30);
+  static const int _defaultMaxPerWindow = 580; // 坚果云 600，留余量
+  static const Duration _defaultMinInterval = Duration(milliseconds: 350);
+
+  int _maxPerWindow = _defaultMaxPerWindow;
+  Duration _minInterval = _defaultMinInterval;
+
+  final List<DateTime> _stamps = [];
+  DateTime? _lastRequest;
+  Future<void> _chain = Future<void>.value();
+
+  /// 串行化获取一个请求配额；超窗口上限时抛 [WebDavException]。
+  Future<void> acquire() {
+    final next = _chain.then((_) => _acquireNow());
+    // 链本身吞掉异常，避免一次失败阻断后续请求；错误仍传给调用者。
+    _chain = next.catchError((Object _) {});
+    return next;
+  }
+
+  Future<void> _acquireNow() async {
+    final now = DateTime.now();
+    final cutoff = now.subtract(_window);
+    _stamps.removeWhere((t) => t.isBefore(cutoff));
+
+    if (_stamps.length >= _maxPerWindow) {
+      throw WebDavException(
+        '请求过于频繁：30 分钟内已达 $_maxPerWindow 次上限，请稍后再试'
+        '（坚果云限制：30 分钟 600 次）',
+        statusCode: 429,
+      );
+    }
+
+    if (_lastRequest != null) {
+      final elapsed = now.difference(_lastRequest!);
+      final wait = _minInterval - elapsed;
+      if (wait > Duration.zero) {
+        await Future<void>.delayed(wait);
+      }
+    }
+
+    final stamp = DateTime.now();
+    _lastRequest = stamp;
+    _stamps.add(stamp);
+  }
+
+  void reset({Duration? minInterval, int? maxPerWindow}) {
+    _stamps.clear();
+    _lastRequest = null;
+    _chain = Future<void>.value();
+    _minInterval = minInterval ?? _defaultMinInterval;
+    _maxPerWindow = maxPerWindow ?? _defaultMaxPerWindow;
+  }
+}
+
+/// WebDAV 操作失败，[message] 可直接展示给用户。
+class WebDavException implements Exception {
+  WebDavException(this.message, {this.statusCode});
+
+  final String message;
+  final int? statusCode;
+
+  @override
+  String toString() => message;
+}

@@ -59,6 +59,12 @@ class SettingsScreen extends StatelessWidget {
                 subtitle: '缓存占用、上限、数据目录与清理',
                 onTap: () => context.push('/settings/storage'),
               ),
+              SettingsItem(
+                icon: Icons.backup_rounded,
+                title: 'WebDAV 备份',
+                subtitle: '把设置、收藏、插件等数据备份到网盘',
+                onTap: () => context.push('/settings/backup'),
+              ),
             ],
           ),
           const SizedBox(height: AppSpacing.xl),

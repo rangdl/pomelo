@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app/app.dart';
+import 'features/backup/data/backup_config.dart';
 import 'features/playback/data/audio_player_service.dart';
 import 'features/playback/data/media_proxy_server.dart';
 import 'features/playback/data/playback_store.dart';
@@ -68,6 +69,7 @@ Future<void> main() async {
       final initialThemeColor = await loadThemeColor(settingsStore);
       final initialAudioQuality = await loadAudioQuality(settingsStore);
       final initialCacheLimit = cacheLimitFromStore(settingsStore);
+      final initialBackupConfig = BackupConfig.fromStore(settingsStore);
       final initialTlsPolicy = tlsPolicyFromStore(settingsStore);
       final initialNavAnimation = navAnimationFromStore(settingsStore);
       final initialNavMetrics = NavBarMetrics.fromStore(settingsStore);
@@ -140,6 +142,9 @@ Future<void> main() async {
               initialAudioQuality,
             ),
             cacheLimitInitializerProvider.overrideWithValue(initialCacheLimit),
+            backupConfigInitializerProvider.overrideWithValue(
+              initialBackupConfig,
+            ),
             tlsPolicyInitializerProvider.overrideWithValue(initialTlsPolicy),
             navAnimationInitializerProvider.overrideWithValue(
               initialNavAnimation,

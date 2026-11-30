@@ -11,6 +11,7 @@ import '../features/plugins/presentation/plugin_manager_screen.dart';
 import '../features/plugins/presentation/sheets_browse_screen.dart';
 import '../features/plugins/presentation/toplists_screen.dart';
 import '../features/plugins/presentation/toplist_detail_screen.dart';
+import '../features/backup/presentation/backup_settings_screen.dart';
 import '../features/search/presentation/search_screen.dart';
 import '../features/settings/presentation/appearance_settings_screen.dart';
 import '../features/settings/presentation/logs_screen.dart';
@@ -84,6 +85,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/settings/storage',
         builder: (context, state) =>
             const ShellDetailScaffold(child: StorageSettingsScreen()),
+      ),
+      GoRoute(
+        path: '/settings/backup',
+        builder: (context, state) =>
+            const ShellDetailScaffold(child: BackupSettingsScreen()),
       ),
       GoRoute(
         path: '/plugins',
