@@ -144,15 +144,26 @@ void main() {
       expect(_rsaDecrypt(out, privateKey), 'secret');
     });
 
-    test('明文超出单块上限报错', () {
-      final tooLong = base64.encode(List<int>.filled(512, 65));
-      expect(
-        () => LxCrypto.rsaEncryptBase64(
-          dataB64: tooLong,
-          key: _x509Pem(publicKey),
-        ),
-        throwsArgumentError,
+    test('明文超出单块上限时按块加密，可逐块还原', () {
+      // 酷狗会把较长参数整体加密，超过一块不能直接失败，否则取链必挂。
+      final plain = List<int>.generate(109, (i) => 65 + (i % 26));
+      final out = LxCrypto.rsaEncryptBase64(
+        dataB64: base64.encode(plain),
+        key: _x509Pem(publicKey),
       );
+      // 每块密文长度 = 模长，按块切开逐块解密再拼接。
+      final cipher = base64.decode(out);
+      final blockBytes = (publicKey.modulus!.bitLength + 7) ~/ 8;
+      expect(cipher.length % blockBytes, 0);
+
+      final restored = <int>[];
+      for (var i = 0; i < cipher.length; i += blockBytes) {
+        final chunk = cipher.sublist(i, i + blockBytes);
+        restored.addAll(
+          utf8.encode(_rsaDecrypt(base64.encode(chunk), privateKey)),
+        );
+      }
+      expect(restored, plain);
     });
   });
 }

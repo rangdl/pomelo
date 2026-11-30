@@ -25,6 +25,11 @@ Map<String, dynamic> tagTrackOrigin(
   final identity = _pmIdentity(item, plugin, key);
   return {
     ...item,
+    // 搜索接口常把命中关键词包成 <em>…</em>（酷狗、咪咕都有），
+    // 不清掉会直接显示成歌名的一部分。所有条目都经过这里，统一处理。
+    if (item['title'] != null) 'title': stripMarkup('${item['title']}'),
+    if (item['artist'] != null) 'artist': stripMarkup('${item['artist']}'),
+    if (item['album'] != null) 'album': stripMarkup('${item['album']}'),
     // 以来源插件为准覆盖：跨插件兜底时条目可能带着上一跳的 platform。
     'platform': plugin.platform,
     '_pluginId': plugin.id,
@@ -32,6 +37,27 @@ Map<String, dynamic> tagTrackOrigin(
     // ignore: use_null_aware_elements
     if (identity != null) '_identity': identity,
   };
+}
+
+
+/// 去掉搜索结果里的高亮标签（`<em>`、`<b>` 等）与常见 HTML 实体。
+///
+/// 各平台搜索接口会把命中的关键词包一层标签返回，例如酷狗的
+/// `<em>晴天</em>`。宿主不做去标签的话，这些标签会原样出现在歌名/歌手/
+/// 专辑上，看起来像乱码。
+String stripMarkup(String value) {
+  if (value.isEmpty || !value.contains('<') && !value.contains('&')) {
+    return value;
+  }
+  var out = value.replaceAll(RegExp(r'<[^>]{1,40}>'), '');
+  out = out
+      .replaceAll('&amp;', '&')
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&quot;', '"')
+      .replaceAll('&#39;', "'")
+      .replaceAll('&nbsp;', ' ');
+  return out.trim();
 }
 
 /// PM 的曲目身份：shared 源跨插件合并，private 源只在本插件内唯一。

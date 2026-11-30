@@ -169,4 +169,28 @@ void main() {
     expect(sourceKeyLabel('kg'), 'kg');
     expect(sourceKeyLabel('任意自定义'), '任意自定义');
   });
+
+  group('stripMarkup 去搜索高亮标签', () {
+    test('去掉 <em> 标签', () {
+      expect(stripMarkup('<em>晴天</em>'), '晴天');
+    });
+
+    test('去掉多个标签并保留内部文字', () {
+      expect(stripMarkup('<em>爱</em>如<em>潮水</em>'), '爱如潮水');
+    });
+
+    test('还原常见 HTML 实体', () {
+      expect(stripMarkup('A &amp; B'), 'A & B');
+      expect(stripMarkup('&lt;test&gt;'), '<test>');
+    });
+
+    test('普通文本原样返回', () {
+      expect(stripMarkup('普通歌名'), '普通歌名');
+    });
+
+    test('空串安全', () {
+      expect(stripMarkup(''), '');
+    });
+  });
 }
+

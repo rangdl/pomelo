@@ -165,14 +165,23 @@ class LxCrypto {
       ..init(true, PublicKeyParameter<RSAPublicKey>(publicKey));
     final data = base64.decode(dataB64);
     _checkSize(data.length, 'RSA 明文');
-    // PKCS1 填充要求数据长度不超过 key 长度 - 11
-    if (data.length > (engine.inputBlockSize - 11)) {
-      throw ArgumentError(
-        'RSA 明文 ${data.length} 字节超出单块上限 ${engine.inputBlockSize - 11} 字节',
-      );
+    // PKCS#1 v1.5 单块最多能塞 key 长度 - 11 字节。明文更长时必须分块：
+    // 酷狗等平台会把较长的参数（如 mid + 时间戳 + 密钥）整体加密，
+    // 超过一块就直接判失败会让「取链」在部分曲目上永远失败。
+    final blockSize = engine.inputBlockSize - 11;
+    if (data.length <= blockSize) {
+      return base64.encode(engine.process(data));
     }
-    final out = engine.process(data);
-    return base64.encode(out);
+    // 逐块加密后拼接：每块独立做 PKCS#1 填充，接收端按 block 长度切分还原。
+    final out = BytesBuilder(copy: false);
+    for (var offset = 0; offset < data.length; offset += blockSize) {
+      final end = offset + blockSize < data.length
+          ? offset + blockSize
+          : data.length;
+      final chunk = Uint8List.sublistView(data, offset, end);
+      out.add(engine.process(chunk));
+    }
+    return base64.encode(out.toBytes());
   }
 
   /// 解析 DER 公钥，自动区分 X.509 包装与裸 PKCS#1。
