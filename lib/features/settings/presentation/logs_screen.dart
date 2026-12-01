@@ -4,6 +4,8 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../../shared/logging/app_logger.dart';
 import '../../../shared/ui/tokens.dart';
@@ -110,24 +112,49 @@ class _LogsScreenState extends ConsumerState<LogsScreen> {
     if (mounted) _toast('已复制 ${records.length} 条日志');
   }
 
-  Future<void> _export() async {
-    final location = await getSaveLocation(
-      suggestedName: 'pomelo-log-${DateTime.now().millisecondsSinceEpoch}.txt',
-      acceptedTypeGroups: const [
-        // iOS 需要 UTI，只给 extensions 会抛参数错误。
-        XTypeGroup(
-          label: '文本文件',
-          extensions: ['txt', 'log'],
-          uniformTypeIdentifiers: ['public.plain-text'],
-          mimeTypes: ['text/plain'],
-        ),
-      ],
-    );
-    if (location == null || !mounted) return;
+  /// [origin] 是触发导出的控件在屏幕上的矩形，iPad 分享面板要锚在它上面，
+  /// 否则系统会把 popover 丢到屏幕正中（老版本甚至直接无响应）。
+  Future<void> _export({Rect? origin}) async {
     setState(() => _busy = true);
     try {
-      final count = await AppLogger.instance.exportTo(File(location.path));
-      if (mounted) _toast('已导出 $count 行日志');
+      final fileName =
+          'pomelo-log-${DateTime.now().millisecondsSinceEpoch}.txt';
+
+      if (_hasSaveDialog) {
+        // 桌面端：系统「另存为」对话框，用户自己选位置。
+        final location = await getSaveLocation(
+          suggestedName: fileName,
+          acceptedTypeGroups: const [
+            // iOS 需要 UTI，只给 extensions 会抛参数错误。
+            XTypeGroup(
+              label: '文本文件',
+              extensions: ['txt', 'log'],
+              uniformTypeIdentifiers: ['public.plain-text'],
+              mimeTypes: ['text/plain'],
+            ),
+          ],
+        );
+        if (location == null || !mounted) return;
+        final count = await AppLogger.instance.exportTo(File(location.path));
+        if (mounted) _toast('已导出 $count 行日志');
+      } else {
+        // 移动端没有「另存为」对话框（file_selector 在 Android/iOS 上
+        // 根本没实现 getSaveLocation，调用会抛 UnimplementedError）。
+        // 正确做法是先写到临时文件，再弹系统分享面板——用户在里面选
+        // 「存储到文件」/ 发给自己 / 用其它 App 打开。
+        final dir = await getTemporaryDirectory();
+        final file = File('${dir.path}${Platform.pathSeparator}$fileName');
+        final count = await AppLogger.instance.exportTo(file);
+        if (!mounted) return;
+        await SharePlus.instance.share(
+          ShareParams(
+            files: [XFile(file.path, mimeType: 'text/plain')],
+            subject: '柚子音乐运行日志',
+            sharePositionOrigin: origin,
+          ),
+        );
+        if (mounted) _toast('已生成 $count 行日志');
+      }
     } catch (e) {
       AppLogger.instance.error(
         LogModule.storage,
@@ -140,6 +167,10 @@ class _LogsScreenState extends ConsumerState<LogsScreen> {
       if (mounted) setState(() => _busy = false);
     }
   }
+
+  /// 只有桌面端才有真正的「另存为」对话框。
+  bool get _hasSaveDialog =>
+      Platform.isWindows || Platform.isLinux || Platform.isMacOS;
 
   Future<void> _clear() async {
     final confirmed = await showAppConfirm(
@@ -172,26 +203,34 @@ class _LogsScreenState extends ConsumerState<LogsScreen> {
             icon: const Icon(Icons.refresh_rounded),
             onPressed: () => ref.read(logRevisionProvider.notifier).bump(),
           ),
-          PopupMenuButton<String>(
-            tooltip: '日志操作',
-            position: PopupMenuPosition.under,
-            enabled: !_busy,
-            onSelected: (value) {
-              switch (value) {
-                case 'copy':
-                  _copy(reversed);
-                case 'export':
-                  _export();
-                default:
-                  _clear();
-              }
-            },
-            itemBuilder: (context) => const [
-              PopupMenuItem(value: 'copy', child: Text('复制当前筛选结果')),
-              PopupMenuItem(value: 'export', child: Text('导出到文件')),
-              PopupMenuDivider(),
-              PopupMenuItem(value: 'clear', child: Text('清空日志')),
-            ],
+          Builder(
+            // 取菜单按钮自身的屏幕矩形，作为 iPad 分享面板的锚点。
+            builder: (menuContext) => PopupMenuButton<String>(
+              tooltip: '日志操作',
+              position: PopupMenuPosition.under,
+              enabled: !_busy,
+              onSelected: (value) {
+                switch (value) {
+                  case 'copy':
+                    _copy(reversed);
+                  case 'export':
+                    final box = menuContext.findRenderObject() as RenderBox?;
+                    _export(
+                      origin: box == null
+                          ? null
+                          : box.localToGlobal(Offset.zero) & box.size,
+                    );
+                  default:
+                    _clear();
+                }
+              },
+              itemBuilder: (context) => const [
+                PopupMenuItem(value: 'copy', child: Text('复制当前筛选结果')),
+                PopupMenuItem(value: 'export', child: Text('导出到文件')),
+                PopupMenuDivider(),
+                PopupMenuItem(value: 'clear', child: Text('清空日志')),
+              ],
+            ),
           ),
           const SizedBox(width: AppSpacing.sm),
         ],
