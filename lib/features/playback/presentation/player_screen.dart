@@ -4,6 +4,8 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../shared/layout/window_class.dart';
+import '../../../shared/models/track.dart';
 import '../../../shared/settings/theme_mode.dart';
 import '../../../shared/ui/duration_fmt.dart';
 import '../../../shared/ui/tokens.dart';
@@ -55,10 +57,37 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       );
     }
 
-    final artwork = trackArtwork(item);
-    final title = '${item['title'] ?? '未知歌曲'}';
-    final artist = '${item['artist'] ?? ''}';
+    final artwork = item.artwork;
+    final title = item.title.isEmpty ? '未知歌曲' : item.title;
+    final artist = item.artist;
     final quality = ref.watch(audioQualityProvider).label;
+
+    // 桌面端（宽屏）用「左封面 + 右歌词 + 底部控制条」的横向布局。
+    if (context.windowClass == WindowClass.expanded) {
+      return Scaffold(
+        backgroundColor: Colors.black,
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            _BlurredBackdrop(artwork: artwork),
+            SafeArea(
+              child: _buildDesktopBody(
+                item: item,
+                player: player,
+                mode: mode,
+                queue: queue,
+                queueIndex: queueIndex,
+                artwork: artwork,
+                title: title,
+                artist: artist,
+                quality: quality,
+                stage: stage,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -151,8 +180,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                         item,
                         player,
                         mode,
-                        queue,
-                        queueIndex,
                         title,
                         artist,
                         quality,
@@ -169,21 +196,269 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     );
   }
 
+  /// 桌面端（宽屏）播放页：左侧封面 + 歌名，右侧歌词，底部进度与控制条。
+  ///
+  /// 只摆放现有入口（收起 / 更多 / 播放模式 / 上一首 / 播放暂停 / 下一首 /
+  /// 收藏 / 评论 / 队列），不新增功能。
+  Widget _buildDesktopBody({
+    required Track item,
+    required AudioPlayerService player,
+    required PlayMode mode,
+    required List<Track> queue,
+    required int queueIndex,
+    required String artwork,
+    required String title,
+    required String artist,
+    required String quality,
+    required PlaybackStage stage,
+  }) {
+    final label = artist.isEmpty ? title : '$title - $artist';
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.lg,
+            vertical: AppSpacing.xs,
+          ),
+          child: Row(
+            children: [
+              IconButton(
+                tooltip: '收起',
+                onPressed: () => Navigator.of(context).maybePop(),
+                icon: const Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  color: Colors.white,
+                  size: 30,
+                ),
+              ),
+              const Spacer(),
+              IconButton(
+                tooltip: '更多',
+                onPressed: () =>
+                    _showMoreSheet(player, stage, queue, queueIndex),
+                icon: const Icon(
+                  Icons.more_horiz_rounded,
+                  color: Colors.white,
+                  size: 28,
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: Row(
+            children: [
+              // 左半：封面 + 歌名/歌手，整体在可用高度内居中。
+              Expanded(
+                flex: 5,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.xxl,
+                    AppSpacing.sm,
+                    AppSpacing.xl,
+                    0,
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Flexible(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            maxWidth: 320,
+                            maxHeight: 320,
+                          ),
+                          child: AspectRatio(
+                            aspectRatio: 1,
+                            child: AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 300),
+                              child: _CoverArt(
+                                key: ValueKey(artwork),
+                                artwork: artwork,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.xl),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 320),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 250),
+                              layoutBuilder:
+                                  (currentChild, previousChildren) => Stack(
+                                    alignment: Alignment.centerLeft,
+                                    children: [
+                                      ...previousChildren,
+                                      ?currentChild,
+                                    ],
+                                  ),
+                              child: SizedBox(
+                                key: ValueKey(title),
+                                width: double.infinity,
+                                child: MarqueeText(
+                                  title,
+                                  style: const TextStyle(
+                                    fontSize: AppText.displayTitle,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            if (artist.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(top: AppSpacing.xs),
+                                child: Text(
+                                  artist,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: AppText.rowSubtitle,
+                                    color: Colors.white60,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              // 右半：歌词。
+              Expanded(
+                flex: 6,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.xxl,
+                  ),
+                  child: _LyricScrollView(
+                    positionStream: player.positionStream,
+                    onSeek: (d) => player.seek(d),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        // 进度条：横向铺满，时间与音质信息沿用原来的样式。
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xl),
+          child: _ProgressBar(
+            playerPosition: player.positionStream,
+            playerDuration: player.effectiveDurationStream,
+            fallbackDuration: player.effectiveDuration,
+            onSeek: (d) => player.seek(d),
+            dragValue: _dragValue,
+            onDrag: (v) => setState(() => _dragValue = v),
+            centerText: '原文件 · $quality',
+          ),
+        ),
+        // 底部栏：左歌名/状态，中传输控制，右收藏/评论/队列。
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.xxl,
+            0,
+            AppSpacing.xxl,
+            AppSpacing.lg,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: AppText.rowTitle,
+                        color: Colors.white,
+                      ),
+                    ),
+                    if (stage != PlaybackStage.idle)
+                      Text(
+                        stage.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: AppText.rowSubtitle,
+                          color: Colors.white70,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _PlayModeButton(mode: mode),
+                  IconButton(
+                    iconSize: 38,
+                    color: Colors.white,
+                    onPressed: () =>
+                        ref.read(playerActionsProvider).skip(next: false),
+                    icon: const Icon(Icons.skip_previous_rounded),
+                  ),
+                  _PlayPauseButton(player: player),
+                  IconButton(
+                    iconSize: 38,
+                    color: Colors.white,
+                    onPressed: () =>
+                        ref.read(playerActionsProvider).skip(next: true),
+                    icon: const Icon(Icons.skip_next_rounded),
+                  ),
+                ],
+              ),
+              Expanded(
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    if (_canShowComments(ref, item))
+                      IconButton(
+                        tooltip: '评论',
+                        onPressed: () =>
+                            showTrackCommentsSheet(context, ref, item),
+                        icon: const Icon(
+                          Icons.chat_bubble_outline_rounded,
+                          color: Colors.white,
+                          size: 24,
+                        ),
+                      ),
+                    _FavoriteButton(item: item),
+                    IconButton(
+                      iconSize: 24,
+                      color: Colors.white70,
+                      tooltip: '播放队列',
+                      onPressed: _showQueue,
+                      icon: const Icon(Icons.queue_music_rounded),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   /// 底部信息与控制区。
   Widget _buildControls(
-    Map<String, dynamic> item,
+    Track item,
     AudioPlayerService player,
     PlayMode mode,
-    List<Map<String, dynamic>> queue,
-    int queueIndex,
     String title,
     String artist,
     String quality,
     PlaybackStage stage,
   ) {
     final label = artist.isEmpty ? title : '$title - $artist';
-    // 点击后立即按用户意图显示，等播放器真实状态追上再交还。
-    final intent = ref.watch(playbackIntentProvider);
     // 信息区与进度/控制行统一用 12 间距，避免歌名行与进度条之间比
     // 进度条与按钮之间更松散而显得割裂。
     const gap = SizedBox(height: AppSpacing.md);
@@ -269,16 +544,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            IconButton(
-              iconSize: 24,
-              color: Colors.white70,
-              onPressed: () => ref.read(playModeProvider.notifier).cycle(),
-              icon: Icon(switch (mode) {
-                PlayMode.listLoop => Icons.repeat_rounded,
-                PlayMode.singleLoop => Icons.repeat_one_rounded,
-                PlayMode.sequential => Icons.trending_flat_rounded,
-              }),
-            ),
+            _PlayModeButton(mode: mode),
             IconButton(
               iconSize: 38,
               color: Colors.white,
@@ -286,30 +552,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                   ref.read(playerActionsProvider).skip(next: false),
               icon: const Icon(Icons.skip_previous_rounded),
             ),
-            StreamBuilder<bool>(
-              stream: player.playingStream,
-              initialData: player.playing,
-              builder: (context, snap) {
-                final playing = intent ?? (snap.data ?? false);
-                return IconButton(
-                  iconSize: 60,
-                  color: Colors.white,
-                  onPressed: () => ref.read(playerActionsProvider).togglePlay(),
-                  // 播放/暂停切换时缩放过渡,替代生硬跳变。
-                  icon: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 200),
-                    transitionBuilder: (child, animation) =>
-                        ScaleTransition(scale: animation, child: child),
-                    child: Icon(
-                      playing
-                          ? Icons.pause_circle_filled_rounded
-                          : Icons.play_circle_fill_rounded,
-                      key: ValueKey(playing),
-                    ),
-                  ),
-                );
-              },
-            ),
+            _PlayPauseButton(player: player),
             IconButton(
               iconSize: 38,
               color: Colors.white,
@@ -321,7 +564,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
               iconSize: 24,
               color: Colors.white70,
               tooltip: '播放队列',
-              onPressed: () => _showQueue(queue, queueIndex),
+              onPressed: _showQueue,
               icon: const Icon(Icons.queue_music_rounded),
             ),
           ],
@@ -331,8 +574,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   }
 
   /// 来源插件是否提供评论能力（决定播放页是否显示评论入口）。
-  bool _canShowComments(WidgetRef ref, Map<String, dynamic> item) {
-    final ownerId = item['_pluginId'] as String?;
+  bool _canShowComments(WidgetRef ref, Track item) {
+    final ownerId = item.pluginId;
     if (ownerId == null) return false;
     final repo = ref.watch(pluginRepositoryProvider).value;
     final plugin = repo?.plugins.where((p) => p.id == ownerId).firstOrNull;
@@ -345,7 +588,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   void _showMoreSheet(
     AudioPlayerService player,
     PlaybackStage stage,
-    List<Map<String, dynamic>> queue,
+    List<Track> queue,
     int queueIndex,
   ) {
     showAppModal<void>(
@@ -442,123 +685,187 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     );
   }
 
-  void _showQueue(List<Map<String, dynamic>> queue, int currentIndex) {
+  /// 队列内容：桌面端放进右侧面板，移动端放进底部弹层。
+  Widget _buildQueuePanel(BuildContext ctx) {
+    return Consumer(
+      builder: (ctx, ref, _) {
+        final items = ref.watch(playQueueProvider);
+        final index = ref.read(playQueueProvider.notifier).index;
+        if (items.isEmpty) return const Center(child: Text('队列为空'));
+        return Column(
+          children: [
+            Row(
+              children: [
+                Text(
+                  '共 ${items.length} 首',
+                  style: Theme.of(ctx).textTheme.bodySmall,
+                ),
+                const Spacer(),
+                TextButton.icon(
+                  onPressed: () {
+                    ref.read(playQueueProvider.notifier).clear();
+                    ref.read(audioPlayerProvider).stop();
+                    Navigator.pop(ctx);
+                  },
+                  icon: const Icon(Icons.delete_sweep_rounded, size: 18),
+                  label: const Text('清空'),
+                ),
+              ],
+            ),
+            Expanded(
+              child: ReorderableListView.builder(
+                itemCount: items.length,
+                // 列表头的 to 已是「移除后」的位置。
+                onReorderItem: (from, to) {
+                  final queue = ref.read(playQueueProvider.notifier);
+                  queue.move(from, to);
+                  ref
+                      .read(audioPlayerProvider)
+                      .updateQueueIndex(queue.index);
+                },
+                itemBuilder: (ctx, i) {
+                  final it = items[i];
+                  final current = i == index;
+                  return ListTile(
+                    key: ValueKey('${it.identity ?? it.id}:$i'),
+                    selected: current,
+                    leading: current
+                        ? const Icon(Icons.volume_up_rounded)
+                        : Text('${i + 1}'),
+                    title: Text(
+                      it.title.isEmpty ? '未知' : it.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text(
+                      it.artist,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      ref.read(playQueueProvider.notifier).jumpTo(i);
+                      ref.read(playerActionsProvider).safePlay(it);
+                    },
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: '从队列移除',
+                          icon: const Icon(Icons.close_rounded, size: 20),
+                          onPressed: () {
+                            final wasCurrent = i == index;
+                            final newIndex = ref
+                                .read(playQueueProvider.notifier)
+                                .removeAt(i);
+                            final updated = ref.read(playQueueProvider);
+                            if (updated.isEmpty) {
+                              Navigator.pop(ctx);
+                              ref.read(audioPlayerProvider).stop();
+                              return;
+                            }
+                            if (wasCurrent) {
+                              Navigator.pop(ctx);
+                              ref
+                                  .read(playerActionsProvider)
+                                  .safePlay(updated[newIndex]);
+                            }
+                          },
+                        ),
+                        // 桌面端用鼠标也能直接拖动排序。
+                        ReorderableDragStartListener(
+                          index: i,
+                          child: const Padding(
+                            padding: EdgeInsets.only(left: 8),
+                            child: Icon(
+                              Icons.drag_handle_rounded,
+                              size: 20,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  void _showQueue() {
+    if (context.windowClass == WindowClass.expanded) {
+      showRightPanel<void>(
+        context: context,
+        title: '播放队列',
+        body: _buildQueuePanel,
+      );
+      return;
+    }
     showAppModal<void>(
       context: context,
       title: '播放队列',
       isScrollControlled: true,
-      body: (ctx) => SizedBox(
-        height: 460,
-        child: Consumer(
-          builder: (ctx, ref, _) {
-            final items = ref.watch(playQueueProvider);
-            final index = ref.read(playQueueProvider.notifier).index;
-            if (items.isEmpty) return const Center(child: Text('队列为空'));
-            return Column(
-              children: [
-                Row(
-                  children: [
-                    Text(
-                      '共 ${items.length} 首',
-                      style: Theme.of(ctx).textTheme.bodySmall,
-                    ),
-                    const Spacer(),
-                    TextButton.icon(
-                      onPressed: () {
-                        ref.read(playQueueProvider.notifier).clear();
-                        ref.read(audioPlayerProvider).stop();
-                        Navigator.pop(ctx);
-                      },
-                      icon: const Icon(Icons.delete_sweep_rounded, size: 18),
-                      label: const Text('清空'),
-                    ),
-                  ],
-                ),
-                Expanded(
-                  child: ReorderableListView.builder(
-                    itemCount: items.length,
-                    // 列表头的 to 已是「移除后」的位置。
-                    onReorderItem: (from, to) {
-                      final queue = ref.read(playQueueProvider.notifier);
-                      queue.move(from, to);
-                      ref
-                          .read(audioPlayerProvider)
-                          .updateQueueIndex(queue.index);
-                    },
-                    itemBuilder: (ctx, i) {
-                      final it = items[i];
-                      final current = i == index;
-                      return ListTile(
-                        key: ValueKey(
-                          '${it['_pluginId'] ?? ''}'
-                          ':${it['id'] ?? it['title'] ?? ''}:$i',
-                        ),
-                        selected: current,
-                        leading: current
-                            ? const Icon(Icons.volume_up_rounded)
-                            : Text('${i + 1}'),
-                        title: Text(
-                          '${it['title'] ?? '未知'}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        subtitle: Text(
-                          '${it['artist'] ?? ''}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        onTap: () {
-                          Navigator.pop(ctx);
-                          ref.read(playQueueProvider.notifier).jumpTo(i);
-                          ref.read(playerActionsProvider).safePlay(it);
-                        },
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            IconButton(
-                              tooltip: '从队列移除',
-                              icon: const Icon(Icons.close_rounded, size: 20),
-                              onPressed: () {
-                                final wasCurrent = i == index;
-                                final newIndex = ref
-                                    .read(playQueueProvider.notifier)
-                                    .removeAt(i);
-                                final updated = ref.read(playQueueProvider);
-                                if (updated.isEmpty) {
-                                  Navigator.pop(ctx);
-                                  ref.read(audioPlayerProvider).stop();
-                                  return;
-                                }
-                                if (wasCurrent) {
-                                  Navigator.pop(ctx);
-                                  ref
-                                      .read(playerActionsProvider)
-                                      .safePlay(updated[newIndex]);
-                                }
-                              },
-                            ),
-                            // 桌面端用鼠标也能直接拖动排序。
-                            ReorderableDragStartListener(
-                              index: i,
-                              child: const Padding(
-                                padding: EdgeInsets.only(left: 8),
-                                child: Icon(
-                                  Icons.drag_handle_rounded,
-                                  size: 20,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            );
-          },
-        ),
-      ),
+      body: (ctx) => SizedBox(height: 460, child: _buildQueuePanel(ctx)),
+    );
+  }
+}
+
+/// 播放模式切换按钮（列表循环 / 单曲循环 / 顺序播放）。
+class _PlayModeButton extends ConsumerWidget {
+  const _PlayModeButton({required this.mode});
+
+  final PlayMode mode;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return IconButton(
+      iconSize: 24,
+      color: Colors.white70,
+      onPressed: () => ref.read(playModeProvider.notifier).cycle(),
+      icon: Icon(switch (mode) {
+        PlayMode.listLoop => Icons.repeat_rounded,
+        PlayMode.singleLoop => Icons.repeat_one_rounded,
+        PlayMode.sequential => Icons.trending_flat_rounded,
+      }),
+    );
+  }
+}
+
+/// 播放/暂停按钮：点击后立即按用户意图显示，等播放器真实状态追上再交还。
+class _PlayPauseButton extends ConsumerWidget {
+  const _PlayPauseButton({required this.player});
+
+  final AudioPlayerService player;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final intent = ref.watch(playbackIntentProvider);
+    return StreamBuilder<bool>(
+      stream: player.playingStream,
+      initialData: player.playing,
+      builder: (context, snap) {
+        final playing = intent ?? (snap.data ?? false);
+        return IconButton(
+          iconSize: 60,
+          color: Colors.white,
+          onPressed: () => ref.read(playerActionsProvider).togglePlay(),
+          // 播放/暂停切换时缩放过渡,替代生硬跳变。
+          icon: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 200),
+            transitionBuilder: (child, animation) =>
+                ScaleTransition(scale: animation, child: child),
+            child: Icon(
+              playing
+                  ? Icons.pause_circle_filled_rounded
+                  : Icons.play_circle_fill_rounded,
+              key: ValueKey(playing),
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -861,7 +1168,7 @@ class _LyricScrollViewState extends ConsumerState<_LyricScrollView> {
 class _FavoriteButton extends ConsumerWidget {
   const _FavoriteButton({required this.item});
 
-  final Map<String, dynamic> item;
+  final Track item;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {

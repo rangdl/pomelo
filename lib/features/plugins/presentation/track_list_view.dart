@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/layout/window_class.dart';
+import '../../../shared/models/track.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
@@ -13,7 +14,7 @@ import '../../../shared/settings/open_player_on_play.dart';
 
 /// 一页歌曲的加载器：返回本页数据与是否到底。
 typedef TrackPageLoader =
-    Future<({List<Map<String, dynamic>> data, bool isEnd})> Function(int page);
+    Future<({List<Track> data, bool isEnd})> Function(int page);
 
 /// 歌单/专辑/歌手单曲共用的分页歌曲列表。
 ///
@@ -35,7 +36,7 @@ class TrackListView extends ConsumerStatefulWidget {
 }
 
 class _TrackListViewState extends ConsumerState<TrackListView> {
-  final List<Map<String, dynamic>> _items = [];
+  final List<Track> _items = [];
   int _page = 0;
   bool _end = false;
   bool _loading = false;
@@ -168,13 +169,11 @@ class _TrackListViewState extends ConsumerState<TrackListView> {
   }
 
   /// 判断列表项是否就是当前正在播放的曲目（插件 id + 曲目 id）。
-  bool _isCurrent(Map<String, dynamic> item, Map<String, dynamic>? playing) {
+  bool _isCurrent(Track item, Track? playing) {
     if (playing == null) return false;
-    if ('${item['_pluginId'] ?? ''}' != '${playing['_pluginId'] ?? ''}') {
-      return false;
-    }
-    final a = '${item['id'] ?? item['title'] ?? ''}';
-    final b = '${playing['id'] ?? playing['title'] ?? ''}';
+    if ((item.pluginId ?? '') != (playing.pluginId ?? '')) return false;
+    final a = item.id.isNotEmpty ? item.id : item.title;
+    final b = playing.id.isNotEmpty ? playing.id : playing.title;
     return a.isNotEmpty && a == b;
   }
 }

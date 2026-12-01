@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:charset/charset.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pomelo/features/plugins/runtime/pomelo_plugin_runtime.dart';
+import 'package:pomelo/shared/models/media_source.dart';
+import 'package:pomelo/shared/models/track.dart';
 
 /// 验证 LX 专用 HTTP 桥：二进制 raw、formData、timeout、取消，以及 zlib。
 class _Captured {
@@ -88,10 +90,14 @@ void main() {
     });
   });
 
-  Future<Map<String, dynamic>?> play(String body) async {
+  Future<MediaSource?> play(String body) async {
     await rt.loadPlugin(_script(server.port, body), name: 'lx-http');
     expect(rt.initialized, isTrue, reason: rt.initError ?? '');
-    return rt.getMediaSource({'id': '1'}, 'high', sourceKey: 'kw');
+    return rt.getMediaSource(
+      Track(id: '1', title: '1', raw: {'id': '1'}),
+      'high',
+      sourceKey: 'kw',
+    );
   }
 
   test('二进制响应保留原始字节', () async {
@@ -103,7 +109,7 @@ void main() {
       utils.buffer.bufToString(resp.raw, 'base64') + ':' + resp.bytes});
   });
 ''');
-    expect(source?['url'], 'https://example.com/${base64Encode(raw)}:${raw.length}');
+    expect(source?.url, 'https://example.com/${base64Encode(raw)}:${raw.length}');
     expect(server.captured.single.path, '/binary');
   });
 
@@ -124,7 +130,7 @@ void main() {
     resolve({url: 'https://example.com/ok'});
   });
 ''');
-    expect(source?['url'], 'https://example.com/ok');
+    expect(source?.url, 'https://example.com/ok');
     final captured = server.captured.single;
     expect(captured.contentType, contains('multipart/form-data; boundary='));
     final text = utf8.decode(captured.body, allowMalformed: true);
@@ -141,7 +147,7 @@ void main() {
       resolve({url: err ? 'https://example.com/timeout' : 'https://example.com/ok'});
     });
 ''');
-    expect(source?['url'], 'https://example.com/timeout');
+    expect(source?.url, 'https://example.com/timeout');
   });
 
   test('取消后不再触发回调', () async {
@@ -153,7 +159,7 @@ void main() {
     resolve({url: 'https://example.com/cancelled'});
   }, 120);
 ''');
-    expect(source?['url'], 'https://example.com/cancelled');
+    expect(source?.url, 'https://example.com/cancelled');
   });
 
   test('按 Content-Type charset 解码 GBK，未声明时 GBK 兜底', () async {
@@ -171,7 +177,7 @@ void main() {
     resolve({url: 'https://example.com/' + list.join('/')});
   }).catch(reject);
 ''');
-    expect(source?['url'], 'https://example.com/中文测试/中文测试');
+    expect(source?.url, 'https://example.com/中文测试/中文测试');
   });
 
   test('zlib 支持 deflate/inflate 往返与 gzip 自动识别', () async {
@@ -189,6 +195,6 @@ void main() {
       utils.buffer.bufToString(list[1], 'utf8')});
   }).catch(reject);
 ''');
-    expect(source?['url'], 'https://example.com/hello/hello');
+    expect(source?.url, 'https://example.com/hello/hello');
   });
 }

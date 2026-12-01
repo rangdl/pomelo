@@ -28,7 +28,9 @@
 
 - 自有格式插件读 `musicItem.sourceKey` 即可按源选路，不需要也可以忽略；
 - LX 包装插件用它 `resolveKey`，且不会把它透传给 LX 脚本的 `musicInfo`；
-- 宿主内部标记 `_pluginId` / `_sourceKey` 仍会剥离，不会下发。
+- 宿主模型 `Track` 用自己的 `pluginId` / `sourceKey` / `identity` 字段保存归属与去重信息，
+  `raw` 保存插件原始条目；调用插件前由兼容层还原条目，旧版遗留的
+  `_pluginId` / `_sourceKey` / `_identity` 标记会被剥离，不会下发。
 
 ## 兼容进度
 
@@ -122,7 +124,7 @@
 ## 测试与排查
 
 ```powershell
-$env:LIBQUICKJSC_TEST_PATH="<项目>/modules/quickjs_engine/native/build/Release/quickjs_c_bridge_plugin.dll"
+$env:LIBQUICKJSC_TEST_PATH="<项目>/packages/quickjs_engine/native/build/Release/quickjs_c_bridge_plugin.dll"
 flutter test test/scripts
 ```
 

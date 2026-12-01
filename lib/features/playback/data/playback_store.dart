@@ -2,7 +2,9 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import '../../../shared/models/track.dart';
 import '../../../shared/storage/json_file_store.dart';
+import '../../plugins/compat/track_adapter.dart';
 import '../domain/play_mode.dart';
 
 /// 播放状态的本地快照：上次的播放队列、当前曲目、播放模式与播放位置。
@@ -20,7 +22,10 @@ class PlaybackSnapshot {
     this.position = Duration.zero,
   });
 
-  final List<Map<String, dynamic>> queue;
+  /// 当前落盘格式版本；缺失时按旧格式（插件形状 Map）迁移。
+  static const int schemaVersion = 2;
+
+  final List<Track> queue;
   final int index;
   final PlayMode mode;
 
@@ -28,7 +33,8 @@ class PlaybackSnapshot {
   final Duration position;
 
   Map<String, dynamic> toJson() => {
-    'queue': queue,
+    'schemaVersion': schemaVersion,
+    'queue': [for (final track in queue) trackToJson(track)],
     'index': index,
     'mode': mode.name,
     'positionMs': position.inMilliseconds,
@@ -37,10 +43,13 @@ class PlaybackSnapshot {
   static PlaybackSnapshot? fromJson(Map<String, dynamic> json) {
     final rawQueue = json['queue'];
     if (rawQueue is! List) return null;
-    final queue = rawQueue
-        .whereType<Map>()
-        .map((e) => e.cast<String, dynamic>())
-        .toList();
+    final queue = <Track>[];
+    for (final entry in rawQueue.whereType<Map>()) {
+      final map = <String, dynamic>{
+        for (final e in entry.entries) '${e.key}': e.value,
+      };
+      queue.add(trackFromStored(map));
+    }
     if (queue.isEmpty) return null;
     final index = (json['index'] is int)
         ? json['index'] as int

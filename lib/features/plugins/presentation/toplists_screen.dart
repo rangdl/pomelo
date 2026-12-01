@@ -2,13 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/layout/window_class.dart';
+import '../../../shared/models/media_item.dart';
+import '../../../shared/models/track.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../../playback/application/player_actions.dart';
 import '../../playback/presentation/player_sheet.dart';
 import '../domain/plugin_record.dart';
-import '../domain/track_origin.dart';
 import 'plugin_providers.dart';
 import 'track_more.dart';
 import 'toplists_providers.dart';
@@ -20,8 +21,8 @@ import '../../../shared/settings/open_player_on_play.dart';
 class TopListsScreen extends ConsumerStatefulWidget {
   const TopListsScreen({super.key, this.initialItem});
 
-  /// 进入页面即打开的榜单项(与插件 getTopLists 返回的 item 同构)。
-  final Map<String, dynamic>? initialItem;
+  /// 进入页面即打开的榜单项。
+  final MediaItem? initialItem;
 
   @override
   ConsumerState<TopListsScreen> createState() => _TopListsScreenState();
@@ -29,8 +30,8 @@ class TopListsScreen extends ConsumerStatefulWidget {
 
 class _TopListsScreenState extends ConsumerState<TopListsScreen> {
   /// 当前选中的榜单（null 表示还在榜单目录页）。
-  Map<String, dynamic>? _selected;
-  List<Map<String, dynamic>>? _songs;
+  MediaItem? _selected;
+  List<Track>? _songs;
   bool _loadingSongs = false;
   Object? _songsError;
 
@@ -64,7 +65,7 @@ class _TopListsScreenState extends ConsumerState<TopListsScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          _selected == null ? '榜单' : '${_selected!['title'] ?? '榜单'}',
+          _selected == null ? '榜单' : (_selected!.title.isEmpty ? '榜单' : _selected!.title),
         ),
         leading: _selected == null
             ? null
@@ -105,13 +106,9 @@ class _TopListsScreenState extends ConsumerState<TopListsScreen> {
       data: (groups) {
         final sections = <Widget>[];
         for (final group in groups) {
-          final items = (group['items'] as List?)
-                  ?.whereType<Map>()
-                  .map((e) => e.cast<String, dynamic>())
-                  .toList() ??
-              const <Map<String, dynamic>>[];
+          final items = group.items;
           if (items.isEmpty) continue;
-          final title = '${group['title'] ?? ''}'.trim();
+          final title = group.title.trim();
           if (title.isNotEmpty) {
             sections.add(
               Padding(
@@ -136,10 +133,8 @@ class _TopListsScreenState extends ConsumerState<TopListsScreen> {
                 for (final item in items)
                   SettingsItem(
                     icon: Icons.trending_up_rounded,
-                    title: '${item['title'] ?? '榜单'}',
-                    subtitle: '${item['description'] ?? ''}'.isEmpty
-                        ? null
-                        : '${item['description']}',
+                    title: item.title.isEmpty ? '榜单' : item.title,
+                    subtitle: item.description.isEmpty ? null : item.description,
                     onTap: () => _openList(plugin, item),
                   ),
               ],
@@ -212,7 +207,7 @@ class _TopListsScreenState extends ConsumerState<TopListsScreen> {
     );
   }
 
-  Future<void> _openList(PluginRecord plugin, Map<String, dynamic> item) async {
+  Future<void> _openList(PluginRecord plugin, MediaItem item) async {
     setState(() {
       _selected = item;
       _loadingSongs = true;
@@ -222,11 +217,9 @@ class _TopListsScreenState extends ConsumerState<TopListsScreen> {
     try {
       final rt = await ref.read(pluginRuntimeProvider(plugin.id).future);
       final songs = await rt.getTopListDetail(item);
-      // 统一补上来源标记（插件 id + 音源 key），保证能解析播放。
-      final enriched = songs.map((s) => tagTrackOrigin(s, plugin)).toList();
       if (!mounted) return;
       setState(() {
-        _songs = enriched;
+        _songs = songs;
         _loadingSongs = false;
       });
     } catch (e) {
@@ -240,7 +233,7 @@ class _TopListsScreenState extends ConsumerState<TopListsScreen> {
     }
   }
 
-  Future<void> _play(List<Map<String, dynamic>> songs, int index) async {
+  Future<void> _play(List<Track> songs, int index) async {
     try {
       await ref.read(playerActionsProvider).playFromList(songs, index);
       if (mounted && ref.read(openPlayerOnPlayProvider)) {

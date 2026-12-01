@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../shared/layout/window_class.dart';
+import '../../../shared/models/track.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
@@ -154,7 +155,7 @@ class _PluginManagerScreenState extends ConsumerState<PluginManagerScreen> {
     if (url == null || url.trim().isEmpty) return;
 
     setState(() => _busy = true);
-    List<Map<String, dynamic>> tracks;
+    List<Track> tracks;
     try {
       tracks = await ref.read(playerActionsProvider).importShared(url.trim());
     } catch (e) {

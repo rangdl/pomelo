@@ -2,9 +2,18 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../../shared/logging/app_logger.dart';
+import '../../../shared/models/comment.dart';
+import '../../../shared/models/lyric_doc.dart';
+import '../../../shared/models/media_item.dart';
+import '../../../shared/models/media_source.dart';
+import '../../../shared/models/track.dart';
 
+import '../compat/comment_adapter.dart';
+import '../compat/lyric_adapter.dart';
+import '../compat/media_adapter.dart';
+import '../compat/source_adapter.dart';
+import '../compat/track_adapter.dart';
 import '../domain/plugin_source.dart';
-import '../domain/track_origin.dart';
 import 'plugin_worker.dart';
 
 /// 插件加载结果。
@@ -148,6 +157,12 @@ class PomeloPluginRuntime {
 
   /// PM 插件的声明 id。
   String pluginId = '';
+
+  /// 归属插件信息：由上层在创建运行时后注入，用于把插件条目转成宿主模型。
+  TrackOrigin? origin;
+
+  TrackOrigin get _origin =>
+      origin ?? TrackOrigin(pluginId: pluginId, platform: '', isPm: isPm);
 
   bool get isPm => format == 'pm';
 
@@ -468,7 +483,8 @@ class PomeloPluginRuntime {
   // 便捷方法（全部可选，插件未实现时抛 UnsupportedError）
   // ---------------------------------------------------------------------------
 
-  Future<Map<String, dynamic>> search(
+  /// 搜索。`music` / `lyric` 返回 [Track]，其余返回 [MediaItem]。
+  Future<({List<Object> data, bool isEnd})> search(
     String query, {
     int page = 1,
     String type = 'music',
@@ -476,8 +492,9 @@ class PomeloPluginRuntime {
     // 插件声明了 supportedSearchType 且不含该类型时，直接返回空，不打网络。
     if (supportedSearchTypes.isNotEmpty &&
         !supportedSearchTypes.contains(type)) {
-      return {'isEnd': true, 'data': const []};
+      return (data: const <Object>[], isEnd: true);
     }
+    final ({List<Map<String, dynamic>> data, bool isEnd}) raw;
     if (isPm) {
       final result = await invoke(
         'search',
@@ -486,20 +503,54 @@ class PomeloPluginRuntime {
         ],
         timeout: const Duration(seconds: 30),
       );
-      final normalized = _pmPage(result);
-      return {'isEnd': normalized.isEnd, 'data': normalized.data};
+      raw = _pmPage(result);
+    } else {
+      final result = await invoke('search', [query, page, type]);
+      if (result is Map<String, dynamic>) {
+        final data = result['data'];
+        raw = (
+          // 与 MusicFree 同构：缺省视为已到末页，只有显式 false 才继续翻页。
+          isEnd: result['isEnd'] != false,
+          data: data is List ? _maps(data) : const <Map<String, dynamic>>[],
+        );
+      } else {
+        raw = (isEnd: true, data: const <Map<String, dynamic>>[]);
+      }
     }
-    final result = await invoke('search', [query, page, type]);
-    if (result is Map<String, dynamic>) {
-      final data = result['data'];
-      return {
-        // 与 MusicFree 同构：缺省视为已到末页，只有显式 false 才继续翻页。
-        'isEnd': result['isEnd'] != false,
-        'data': data is List ? data : const [],
-      };
-    }
-    return {'isEnd': true, 'data': const []};
+    return (data: _toHostItems(raw.data, type), isEnd: raw.isEnd);
   }
+
+  /// 按搜索类型选择宿主模型。
+  List<Object> _toHostItems(List<Map<String, dynamic>> items, String type) {
+    switch (type) {
+      case 'sheet':
+        return [
+          for (final item in items)
+            mediaItemFromPlugin(item, kind: MediaKind.sheet, origin: _origin),
+        ];
+      case 'album':
+        return [
+          for (final item in items)
+            mediaItemFromPlugin(item, kind: MediaKind.album, origin: _origin),
+        ];
+      case 'artist':
+        return [
+          for (final item in items)
+            mediaItemFromPlugin(item, kind: MediaKind.artist, origin: _origin),
+        ];
+      default:
+        return _tracks(items);
+    }
+  }
+
+  List<Track> _tracks(List<Map<String, dynamic>> items) => [
+    for (final item in items) trackFromPlugin(item, origin: _origin),
+  ];
+
+  List<MediaItem> _sheets(List<Map<String, dynamic>> items) => [
+    for (final item in items)
+      mediaItemFromPlugin(item, kind: MediaKind.sheet, origin: _origin),
+  ];
 
   /// 把 PM 的 `Page<T>` 转成宿主内部沿用的 `{isEnd, data}`。
   ({List<Map<String, dynamic>> data, bool isEnd}) _pmPage(dynamic result) {
@@ -516,39 +567,28 @@ class PomeloPluginRuntime {
     return (data: const <Map<String, dynamic>>[], isEnd: true);
   }
 
-  /// 获取播放地址，返回 `{url, headers?, userAgent?, quality?}`；取不到返回 null。
+  /// 获取播放地址。取不到返回 null。
   ///
-  /// [sourceKey] 不是额外实参：worker 会把它写进 musicItem 的 `sourceKey` 字段，
-  /// 插件侧签名与 MusicFree 一致（只有 `(musicItem, quality)`）。
-  Future<Map<String, dynamic>?> getMediaSource(
-    Map<String, dynamic> musicItem,
+  /// [sourceKey] 不是额外实参：worker 会把它写进条目里，插件侧签名与
+  /// MusicFree 一致（只有 `(musicItem, quality)`）。
+  Future<MediaSource?> getMediaSource(
+    Track track,
     String quality, {
     String? sourceKey,
   }) async {
     if (isPm) {
-      final key = sourceKey ??
-          (musicItem['source'] is String
-              ? musicItem['source'] as String
-              : null);
+      final key = sourceKey ?? track.sourceKey;
       final result = await invoke(
         'getMediaSource',
         [
-          {'track': stripTrackOrigin(musicItem), 'quality': quality},
+          {'track': trackPayload(track), 'quality': quality},
           key,
         ],
         timeout: const Duration(seconds: 45),
       );
-      if (result is Map<String, dynamic>) {
-        final url = result['url'];
-        if (url is String && url.isNotEmpty) return result;
-      }
-      return null;
+      return mediaSourceFromPlugin(result);
     }
-    final item =
-        sourceKey == null || sourceKey.isEmpty
-              ? musicItem
-              : Map<String, dynamic>.from(musicItem)
-          ..['sourceKey'] = sourceKey;
+    final item = trackPayloadWithSource(track, sourceKey);
     final result = await invoke(
       'getMediaSource',
       [item, quality],
@@ -556,99 +596,108 @@ class PomeloPluginRuntime {
       // 触发「杀 isolate」的连锁代价。
       timeout: const Duration(seconds: 45),
     );
-    if (result is Map<String, dynamic>) {
-      final url = result['url'];
-      if (url is String && url.isNotEmpty) return result;
-      return null;
-    }
-    if (result is String && result.isNotEmpty) return {'url': result};
-    return null;
+    return mediaSourceFromPlugin(result);
   }
 
   /// 单曲详情（部分插件会补齐歌词、音质等信息）。
-  Future<Map<String, dynamic>?> getMusicInfo(
-    Map<String, dynamic> musicItem,
-  ) async {
+  ///
+  /// 插件返回的增量字段会合并回原始条目后再归一，避免丢失原有字段。
+  Future<Track?> getMusicInfo(Track track) async {
+    final dynamic result;
     if (isPm) {
-      final result = await invoke('getMusicInfo', [
-        {'track': stripTrackOrigin(musicItem)},
+      result = await invoke('getMusicInfo', [
+        {'track': trackPayload(track)},
       ], timeout: const Duration(seconds: 30));
-      return result is Map ? result.cast<String, dynamic>() : null;
+    } else {
+      result = await invoke('getMusicInfo', [trackPayload(track)]);
     }
-    final result = await invoke('getMusicInfo', [musicItem]);
-    if (result is Map<String, dynamic>) return result;
-    if (result is Map && result['data'] is Map) {
-      return (result['data'] as Map).cast<String, dynamic>();
-    }
-    return null;
+    final detail = result is Map && result['data'] is Map
+        ? (result['data'] as Map)
+        : (result is Map ? result : null);
+    if (detail == null) return null;
+    final merged = <String, dynamic>{
+      ...track.raw,
+      for (final entry in detail.entries) '${entry.key}': entry.value,
+    };
+    return trackFromPlugin(merged, origin: _origin);
   }
 
   /// 评论列表（带 `isEnd`，用于判断是否还有下一页）。
   ///
   /// 与 MusicFree 一致：只有显式 `isEnd === false` 才继续翻页；裸数组视为末页。
-  Future<({List<Map<String, dynamic>> data, bool isEnd})> getMusicComments(
-    Map<String, dynamic> musicItem, {
+  Future<({List<Comment> data, bool isEnd})> getMusicComments(
+    Track track, {
     int page = 1,
     String sort = 'hot',
   }) async {
+    final ({List<Map<String, dynamic>> data, bool isEnd}) raw;
     if (isPm) {
       final result = await invoke(
         'getMusicComments',
         [
-          {'track': stripTrackOrigin(musicItem), 'page': page, 'sort': sort},
+          {'track': trackPayload(track), 'page': page, 'sort': sort},
         ],
         timeout: const Duration(seconds: 30),
       );
-      return _pmPage(result);
+      raw = _pmPage(result);
+    } else {
+      final result = await invoke('getMusicComments', [
+        trackPayload(track),
+        page,
+        sort,
+      ], timeout: const Duration(seconds: 30));
+      if (result is List) {
+        raw = (data: _maps(result), isEnd: true);
+      } else {
+        final list = result is Map
+            ? (result['data'] ?? result['comments'])
+            : null;
+        final isEnd = result is Map ? result['isEnd'] != false : true;
+        raw = (
+          data: list is List ? _maps(list) : const <Map<String, dynamic>>[],
+          isEnd: isEnd,
+        );
+      }
     }
-    final result = await invoke('getMusicComments', [
-      musicItem,
-      page,
-      sort,
-    ], timeout: const Duration(seconds: 30));
-    if (result is List) {
-      return (data: _maps(result), isEnd: true);
-    }
-    final list = result is Map ? (result['data'] ?? result['comments']) : null;
-    final isEnd = result is Map ? result['isEnd'] != false : true;
     return (
-      data: list is List ? _maps(list) : const <Map<String, dynamic>>[],
-      isEnd: isEnd,
+      data: [for (final item in raw.data) commentFromPlugin(item)],
+      isEnd: raw.isEnd,
     );
   }
 
-  /// 获取歌词，返回原始结果（字符串或 `{rawLrc, translation, ...}`）。
+  /// 获取歌词。
   ///
-  /// [sourceKey] 同样写进 musicItem 的 `sourceKey` 字段，LX 包装插件据此选源。
-  Future<dynamic> getLyric(
-    Map<String, dynamic> musicItem, {
+  /// 条目自带歌词优先（与 MusicFree 官方一致），否则调用插件；
+  /// [sourceKey] 写进条目，LX 包装插件据此选源。
+  Future<LyricDoc?> getLyric(
+    Track track, {
     String? sourceKey,
     Duration timeout = const Duration(seconds: 30),
-  }) {
+  }) async {
+    final embedded = embeddedLyricOf(track.raw);
+    if (embedded != null) return embedded;
+    final dynamic result;
     if (isPm) {
-      final key = sourceKey ??
-          (musicItem['source'] is String
-              ? musicItem['source'] as String
-              : null);
-      return invoke(
+      final key = sourceKey ?? track.sourceKey;
+      result = await invoke(
         'getLyric',
         [
-          {'track': stripTrackOrigin(musicItem)},
+          {'track': trackPayload(track)},
           key,
         ],
         timeout: timeout,
       );
+    } else {
+      result = await invoke('getLyric', [
+        trackPayloadWithSource(track, sourceKey),
+      ], timeout: timeout);
     }
-    final item =
-        sourceKey == null || sourceKey.isEmpty
-              ? musicItem
-              : Map<String, dynamic>.from(musicItem)
-          ..['sourceKey'] = sourceKey;
-    return invoke('getLyric', [item], timeout: timeout);
+    return lyricFromPlugin(result);
   }
 
   /// 导入分享的歌单，返回曲目列表。
-  Future<List<Map<String, dynamic>>> importMusicSheet(String url) async {
+  Future<List<Track>> importMusicSheet(String url) async {
+    final List<Map<String, dynamic>> items;
     if (isPm) {
       final result = await invoke(
         'importMusicSheet',
@@ -657,55 +706,60 @@ class PomeloPluginRuntime {
         ],
         timeout: const Duration(seconds: 45),
       );
-      return result is List ? _maps(result) : const [];
+      items = result is List ? _maps(result) : const [];
+    } else {
+      final result = await invoke('importMusicSheet', [
+        url,
+      ], timeout: const Duration(seconds: 45));
+      final list = result is List
+          ? result
+          : (result is Map ? (result['data'] ?? result['musicList']) : null);
+      items = list is List ? _maps(list) : const [];
     }
-    final result = await invoke('importMusicSheet', [
-      url,
-    ], timeout: const Duration(seconds: 45));
-    final list = result is List
-        ? result
-        : (result is Map ? (result['data'] ?? result['musicList']) : null);
-    if (list is List) {
-      return list
-          .whereType<Map>()
-          .map((e) => e.cast<String, dynamic>())
-          .toList();
-    }
-    return const [];
+    return _tracks(items);
   }
 
   /// 导入分享的单曲。
-  Future<Map<String, dynamic>?> importMusicItem(String url) async {
+  Future<Track?> importMusicItem(String url) async {
+    final dynamic result;
     if (isPm) {
-      final result = await invoke(
+      result = await invoke(
         'importMusicItem',
         [
           {'url': url},
         ],
         timeout: const Duration(seconds: 45),
       );
-      return result is Map ? result.cast<String, dynamic>() : null;
+    } else {
+      result = await invoke('importMusicItem', [
+        url,
+      ], timeout: const Duration(seconds: 45));
     }
-    final result = await invoke('importMusicItem', [
-      url,
-    ], timeout: const Duration(seconds: 45));
-    if (result is Map<String, dynamic>) return result;
-    if (result is Map && result['data'] is Map) {
-      return (result['data'] as Map).cast<String, dynamic>();
-    }
-    return null;
+    final detail = result is Map && result['data'] is Map
+        ? (result['data'] as Map)
+        : (result is Map ? result : null);
+    if (detail == null) return null;
+    return trackFromPlugin(detail, origin: _origin);
   }
 
-  Future<List<Map<String, dynamic>>> getTopLists() async {
+  /// 榜单列表：分组标题 + 榜单条目（按歌单语义展示）。
+  Future<List<({String title, List<MediaItem> items})>> getTopLists() async {
     try {
+      final dynamic result;
       if (isPm) {
-        final result = await invoke('getTopLists', [
+        result = await invoke('getTopLists', [
           const <String, dynamic>{},
         ], timeout: const Duration(seconds: 30));
-        return _normalizeTopListGroups(result);
+      } else {
+        result = await invoke('getTopLists', []);
       }
-      final result = await invoke('getTopLists', []);
-      return _normalizeTopListGroups(result);
+      return [
+        for (final group in _normalizeTopListGroups(result))
+          (
+            title: '${group['title'] ?? ''}',
+            items: _sheets(_maps(group['items'] as List? ?? const [])),
+          ),
+      ];
     } catch (e) {
       // 运行时已死/超时属致命错误，上抛让上层重建；其余（未实现/普通失败）静默。
       if (_isFatalRuntimeError(e)) rethrow;
@@ -742,13 +796,16 @@ class PomeloPluginRuntime {
   }
 
   /// 首页推荐位（可选能力）。插件未实现时返回空。
-  Future<List<Map<String, dynamic>>> getRecommend() async {
+  ///
+  /// 插件可以返回扁平 `Sheet[]`，也可以返回 `[{title, items}]` 分组；
+  /// 扁平条目归入一个标题为空的分组，由 UI 兜底成「为你推荐」。
+  Future<List<RecommendGroup>> getRecommend() async {
     if (!isPm || !supportedMethods.contains('getRecommend')) return const [];
     try {
       final result = await invoke('getRecommend', [
         const <String, dynamic>{},
       ], timeout: const Duration(seconds: 30));
-      if (result is List) return _maps(result);
+      if (result is List) return _recommendGroups(_maps(result));
     } catch (e) {
       // 推荐位失败不影响首页其它区块；但运行时已死需上抛以便重建。
       if (_isFatalRuntimeError(e)) rethrow;
@@ -756,14 +813,41 @@ class PomeloPluginRuntime {
     return const [];
   }
 
+  /// 把 `getRecommend` 的返回归一成分组列表。
+  List<RecommendGroup> _recommendGroups(List<Map<String, dynamic>> items) {
+    final groups = <RecommendGroup>[];
+    var pending = <Map<String, dynamic>>[];
+    void flush() {
+      if (pending.isEmpty) return;
+      groups.add(RecommendGroup(title: '', items: _sheets(pending)));
+      pending = <Map<String, dynamic>>[];
+    }
+
+    for (final item in items) {
+      final children = item['items'];
+      if (children is List && item.containsKey('title')) {
+        flush();
+        final title = '${item['title'] ?? ''}'.trim();
+        final sheets = _sheets(_maps(children));
+        if (sheets.isNotEmpty) {
+          groups.add(RecommendGroup(title: title, items: sheets));
+        }
+      } else {
+        pending.add(item);
+      }
+    }
+    flush();
+    return groups;
+  }
+
   /// 播放上报（可选能力）；宿主在曲目真正出声时调用一次。
   ///
   /// 失败静默：上报只是「尽力而为」，不能影响播放。
-  Future<void> reportPlay(Map<String, dynamic> track) async {
+  Future<void> reportPlay(Track track) async {
     if (!isPm || !supportedMethods.contains('reportPlay')) return;
     try {
       await invoke('reportPlay', [
-        {'track': stripTrackOrigin(track)},
+        {'track': trackPayload(track)},
       ], timeout: const Duration(seconds: 10));
     } catch (e) {
       // 上报失败不影响播放；但运行时已死需让上层感知。
@@ -771,8 +855,8 @@ class PomeloPluginRuntime {
     }
   }
 
-  Future<List<Map<String, dynamic>>> getTopListDetail(
-    Map<String, dynamic> topListItem, {
+  Future<List<Track>> getTopListDetail(
+    MediaItem topListItem, {
     int page = 1,
   }) async {
     final result = await getTopListDetailPage(topListItem, page: page);
@@ -780,18 +864,26 @@ class PomeloPluginRuntime {
   }
 
   /// 榜单详情（带 `isEnd`，用于分页）。
-  Future<({List<Map<String, dynamic>> data, bool isEnd})> getTopListDetailPage(
-    Map<String, dynamic> topListItem, {
+  Future<({List<Track> data, bool isEnd})> getTopListDetailPage(
+    MediaItem topListItem, {
+    int page = 1,
+  }) async {
+    final raw = await _topListDetailRaw(topListItem, page: page);
+    return (data: _tracks(raw.data), isEnd: raw.isEnd);
+  }
+
+  Future<({List<Map<String, dynamic>> data, bool isEnd})> _topListDetailRaw(
+    MediaItem topListItem, {
     int page = 1,
   }) async {
     if (isPm) {
       final result = await invoke('getTopListDetail', [
-        {'topList': stripTrackOrigin(topListItem), 'page': page},
+        {'topList': mediaItemToPlugin(topListItem), 'page': page},
       ], timeout: const Duration(seconds: 45));
       return _pmPage(result);
     }
     final result = await invoke('getTopListDetail', [
-      topListItem,
+      mediaItemToPlugin(topListItem),
       page,
     ], timeout: const Duration(seconds: 45));
     return _pageResult(result, dataKey: 'musicList', altKeys: ['data']);
@@ -805,20 +897,23 @@ class PomeloPluginRuntime {
   /// 点任何标签都回退到插件的默认分类。
   ///
   /// 这里同时兼容三种形态：官方结构、平铺的 `{data: [tag]}`、裸数组。
-  Future<List<Map<String, dynamic>>> getRecommendSheetTags() async {
+  Future<List<MediaItem>> getRecommendSheetTags() async {
     try {
+      final List<Map<String, dynamic>> tags;
       if (isPm) {
         final result = await invoke('getRecommendSheetTags', [
           const <String, dynamic>{},
         ], timeout: const Duration(seconds: 30));
-        return _flattenPmSheetTags(result);
+        tags = _flattenPmSheetTags(result);
+      } else {
+        final result = await invoke(
+          'getRecommendSheetTags',
+          [],
+          timeout: const Duration(seconds: 30),
+        );
+        tags = _flattenSheetTags(result);
       }
-      final result = await invoke(
-        'getRecommendSheetTags',
-        [],
-        timeout: const Duration(seconds: 30),
-      );
-      return _flattenSheetTags(result);
+      return [for (final tag in tags) sheetTagFromPlugin(tag, origin: _origin)];
     } catch (e) {
       // 插件未实现：静默返回空；运行时已死则上抛以便重建。
       if (_isFatalRuntimeError(e)) rethrow;
@@ -928,80 +1023,94 @@ class PomeloPluginRuntime {
     ];
   }
 
-  /// 按标签分页获取推荐歌单（tag 为 getRecommendSheetTags 返回的标签对象）。
-  Future<({List<Map<String, dynamic>> data, bool isEnd})>
-  getRecommendSheetsByTag(dynamic tag, {int page = 1}) async {
+  /// 按标签分页获取推荐歌单（tag 为 getRecommendSheetTags 返回的条目）。
+  Future<({List<MediaItem> data, bool isEnd})> getRecommendSheetsByTag(
+    MediaItem tag, {
+    int page = 1,
+  }) async {
+    final ({List<Map<String, dynamic>> data, bool isEnd}) raw;
     if (isPm) {
       final result = await invoke('getRecommendSheetsByTag', [
-        {'tag': tag, 'page': page},
+        {'tag': mediaItemToPlugin(tag), 'page': page},
       ], timeout: const Duration(seconds: 45));
-      return _pmPage(result);
+      raw = _pmPage(result);
+    } else {
+      final result = await invoke('getRecommendSheetsByTag', [
+        mediaItemToPlugin(tag),
+        page,
+      ], timeout: const Duration(seconds: 45));
+      raw = _pageResult(result, dataKey: 'data');
     }
-    final result = await invoke('getRecommendSheetsByTag', [
-      tag,
-      page,
-    ], timeout: const Duration(seconds: 45));
-    return _pageResult(result, dataKey: 'data');
+    return (data: _sheets(raw.data), isEnd: raw.isEnd);
   }
 
   /// 歌单详情（歌曲列表）。
-  Future<({List<Map<String, dynamic>> data, bool isEnd})> getMusicSheetInfo(
-    Map<String, dynamic> sheetItem, {
+  Future<({List<Track> data, bool isEnd})> getMusicSheetInfo(
+    MediaItem sheetItem, {
     int page = 1,
   }) async {
+    final ({List<Map<String, dynamic>> data, bool isEnd}) raw;
     if (isPm) {
       final result = await invoke('getMusicSheetInfo', [
-        {'sheet': stripTrackOrigin(sheetItem), 'page': page},
+        {'sheet': mediaItemToPlugin(sheetItem), 'page': page},
       ], timeout: const Duration(seconds: 60));
-      return _pmPage(result);
+      raw = _pmPage(result);
+    } else {
+      final result = await invoke('getMusicSheetInfo', [
+        mediaItemToPlugin(sheetItem),
+        page,
+      ], timeout: const Duration(seconds: 60));
+      raw = _pageResult(result, dataKey: 'musicList', altKeys: const ['data']);
     }
-    final result = await invoke('getMusicSheetInfo', [
-      sheetItem,
-      page,
-    ], timeout: const Duration(seconds: 60));
-    return _pageResult(result, dataKey: 'musicList', altKeys: const ['data']);
+    return (data: _tracks(raw.data), isEnd: raw.isEnd);
   }
 
   /// 歌手作品：`type` 为 `music`（单曲）或 `album`（专辑）。
-  Future<({List<Map<String, dynamic>> data, bool isEnd})> getArtistWorks(
-    Map<String, dynamic> artistItem, {
+  Future<({List<Object> data, bool isEnd})> getArtistWorks(
+    MediaItem artistItem, {
     int page = 1,
     String type = 'music',
   }) async {
+    final ({List<Map<String, dynamic>> data, bool isEnd}) raw;
     if (isPm) {
       final result = await invoke('getArtistWorks', [
-        {'artist': stripTrackOrigin(artistItem), 'page': page, 'type': type},
+        {'artist': mediaItemToPlugin(artistItem), 'page': page, 'type': type},
       ], timeout: const Duration(seconds: 45));
-      return _pmPage(result);
+      raw = _pmPage(result);
+    } else {
+      final result = await invoke('getArtistWorks', [
+        mediaItemToPlugin(artistItem),
+        page,
+        type,
+      ], timeout: const Duration(seconds: 45));
+      raw = _pageResult(
+        result,
+        dataKey: 'data',
+        altKeys: const ['musicList', 'albumList'],
+      );
     }
-    final result = await invoke('getArtistWorks', [
-      artistItem,
-      page,
-      type,
-    ], timeout: const Duration(seconds: 45));
-    return _pageResult(
-      result,
-      dataKey: 'data',
-      altKeys: const ['musicList', 'albumList'],
-    );
+    return (data: _toHostItems(raw.data, type), isEnd: raw.isEnd);
   }
 
   /// 专辑详情（歌曲列表）。
-  Future<({List<Map<String, dynamic>> data, bool isEnd})> getAlbumInfo(
-    Map<String, dynamic> albumItem, {
+  Future<({List<Track> data, bool isEnd})> getAlbumInfo(
+    MediaItem albumItem, {
     int page = 1,
   }) async {
+    final ({List<Map<String, dynamic>> data, bool isEnd}) raw;
     if (isPm) {
       final result = await invoke('getAlbumInfo', [
-        {'album': stripTrackOrigin(albumItem), 'page': page},
+        {'album': mediaItemToPlugin(albumItem), 'page': page},
       ], timeout: const Duration(seconds: 45));
-      return _pmPage(result);
+      raw = _pmPage(result);
+    } else {
+      final result = await invoke('getAlbumInfo', [
+        mediaItemToPlugin(albumItem),
+        page,
+      ], timeout: const Duration(seconds: 45));
+      raw = _pageResult(result, dataKey: 'musicList', altKeys: const ['data']);
     }
-    final result = await invoke('getAlbumInfo', [
-      albumItem,
-      page,
-    ], timeout: const Duration(seconds: 45));
-    return _pageResult(result, dataKey: 'musicList', altKeys: const ['data']);
+    return (data: _tracks(raw.data), isEnd: raw.isEnd);
   }
 
   List<Map<String, dynamic>> _maps(List list) =>

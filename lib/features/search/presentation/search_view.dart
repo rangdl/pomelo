@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../shared/layout/window_class.dart';
+import '../../../shared/models/media_item.dart';
+import '../../../shared/models/track.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
@@ -76,7 +78,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
     _type = preferred;
     ref
         .read(searchResultsProvider.notifier)
-        .set(const AsyncValue.data(<Map<String, dynamic>>[]));
+        .set(const AsyncValue.data(<Object>[]));
   }
 
   String get _typeLabel => _allTypes
@@ -133,7 +135,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
     });
     ref
         .read(searchResultsProvider.notifier)
-        .set(const AsyncValue.data(<Map<String, dynamic>>[]));
+        .set(const AsyncValue.data(<Object>[]));
     if (_controller.text.trim().isNotEmpty) _search();
   }
 
@@ -163,7 +165,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
     _controller.clear();
     ref
         .read(searchResultsProvider.notifier)
-        .set(const AsyncValue.data(<Map<String, dynamic>>[]));
+        .set(const AsyncValue.data(<Object>[]));
     setState(() {
       _query = '';
       _page = 1;
@@ -305,8 +307,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
                         );
                 }
                 return switch (_type) {
-                  'music' => _trackResults(items),
-                  'lyric' => _lyricResults(items),
+                  'music' || 'lyric' => _trackResults(items),
                   _ => _collectionResults(items),
                 };
               },
@@ -385,7 +386,8 @@ class _SearchViewState extends ConsumerState<SearchView> {
   }
 
   /// 单曲结果：分组卡片 + 点击播放。
-  Widget _trackResults(List<Map<String, dynamic>> items) {
+  Widget _trackResults(List<Object> items) {
+    final tracks = items.whereType<Track>().toList();
     final playing = ref.watch(nowPlayingProvider);
     return _withAutoLoad(
       ListView(
@@ -394,12 +396,12 @@ class _SearchViewState extends ConsumerState<SearchView> {
           GroupCard(
             dividerIndent: AppSpacing.dividerIndentTrack,
             children: [
-              for (final (i, item) in items.indexed)
+              for (final (i, item) in tracks.indexed)
                 TrackTile(
                   item: item,
                   isPlaying: _isSameTrack(item, playing),
                   trailing: TrackMoreButton(item: item),
-                  onTap: () => _play(items, i),
+                  onTap: () => _play(tracks, i),
                 ),
             ],
           ),
@@ -411,17 +413,16 @@ class _SearchViewState extends ConsumerState<SearchView> {
   }
 
   /// 判断结果项是否为当前播放曲目。
-  bool _isSameTrack(Map<String, dynamic> item, Map<String, dynamic>? playing) {
+  bool _isSameTrack(Track item, Track? playing) {
     if (playing == null) return false;
-    if ('${item['_pluginId'] ?? ''}' != '${playing['_pluginId'] ?? ''}') {
-      return false;
-    }
-    final a = '${item['id'] ?? item['title'] ?? ''}';
-    return a.isNotEmpty && a == '${playing['id'] ?? playing['title'] ?? ''}';
+    if ((item.pluginId ?? '') != (playing.pluginId ?? '')) return false;
+    final id = item.id.isNotEmpty ? item.id : item.title;
+    return id.isNotEmpty && id == (playing.id.isNotEmpty ? playing.id : playing.title);
   }
 
   /// 歌单/专辑/歌手结果：带封面的行,点击进入详情页。
-  Widget _collectionResults(List<Map<String, dynamic>> items) {
+  Widget _collectionResults(List<Object> items) {
+    final entries = items.whereType<MediaItem>().toList();
     final route = switch (_type) {
       'sheet' => '/sheet',
       'album' => '/album',
@@ -433,80 +434,11 @@ class _SearchViewState extends ConsumerState<SearchView> {
         GroupCard(
           dividerIndent: AppSpacing.dividerIndentTrack,
           children: [
-            for (final item in items)
+            for (final item in entries)
               CollectionRow(
                 item: item,
                 fallbackTitle: _typeLabel,
                 onTap: () => context.push(route, extra: item),
-              ),
-          ],
-        ),
-        const SizedBox(height: AppSpacing.lg),
-        _loadMoreFooter(),
-      ],
-    );
-  }
-
-  /// 歌词搜索结果：MusicFree 的 lyric 条目是一首歌 + `rawLrcTxt`（无时间戳文本）。
-  ///
-  /// 直接展示歌词预览，点击按单曲播放；没有歌词文本时退回普通曲目行。
-  Widget _lyricResults(List<Map<String, dynamic>> items) {
-    String previewOf(Map<String, dynamic> item) {
-      for (final key in const ['rawLrcTxt', 'rawLrc', 'lyric']) {
-        final v = item[key];
-        if (v is String && v.trim().isNotEmpty) {
-          return v.trim().split('\n').take(2).join(' / ');
-        }
-        if (v is Map) {
-          final inner = v['rawLrc'] ?? v['lyric'];
-          if (inner is String && inner.trim().isNotEmpty) {
-            return inner.trim().split('\n').take(2).join(' / ');
-          }
-        }
-      }
-      return '';
-    }
-
-    return ListView(
-      padding: AppSpacing.pagePadding,
-      children: [
-        GroupCard(
-          dividerIndent: AppSpacing.dividerIndentTrack,
-          children: [
-            for (final (i, item) in items.indexed)
-              ListTile(
-                leading: ClipRRect(
-                  borderRadius: AppRadius.badgeBorder,
-                  child: SizedBox(
-                    width: 40,
-                    height: 40,
-                    child: CoverImage(
-                      url: trackArtwork(item),
-                      decodeWidth: 40,
-                      iconSize: 20,
-                    ),
-                  ),
-                ),
-                title: Text(
-                  '${item['title'] ?? '未知'}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: AppText.rowTitle,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                subtitle: Text(
-                  // 歌词预览优先，其次歌手；两者都为空时给占位。
-                  [
-                    previewOf(item),
-                    '${item['artist'] ?? ''}',
-                  ].where((s) => s.isNotEmpty).join(' · '),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                // 歌词条目本质是单曲：点击按单曲播放。
-                onTap: () => _play(items, i),
               ),
           ],
         ),
@@ -535,10 +467,10 @@ class _SearchViewState extends ConsumerState<SearchView> {
   }
 
   /// 从搜索结果第 [index] 首开始播放，整个结果列表成为播放队列。
-  Future<void> _play(List<Map<String, dynamic>> items, int index) async {
-    _toast('解析中: ${items[index]['title']}');
+  Future<void> _play(List<Track> tracks, int index) async {
+    _toast('解析中: ${tracks[index].title}');
     try {
-      await ref.read(playerActionsProvider).playFromList(items, index);
+      await ref.read(playerActionsProvider).playFromList(tracks, index);
     } catch (e) {
       if (!mounted) return;
       _toast('播放失败: $e');

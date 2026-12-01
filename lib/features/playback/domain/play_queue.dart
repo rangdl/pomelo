@@ -2,12 +2,13 @@ import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../shared/models/track.dart';
 import '../presentation/playback_providers.dart';
 
 /// 播放队列。
-class PlayQueue extends Notifier<List<Map<String, dynamic>>> {
+class PlayQueue extends Notifier<List<Track>> {
   @override
-  List<Map<String, dynamic>> build() {
+  List<Track> build() {
     // 恢复上次的队列（不含自动播放）。
     final snap = ref.watch(playbackSnapshotInitializerProvider);
     if (snap != null && snap.queue.isNotEmpty) {
@@ -18,7 +19,7 @@ class PlayQueue extends Notifier<List<Map<String, dynamic>>> {
   }
 
   /// 替换整个队列并定位到 [index]。
-  void setAll(List<Map<String, dynamic>> items, {int index = 0}) {
+  void setAll(List<Track> items, {int index = 0}) {
     state = List.unmodifiable(items);
     _index = index.clamp(0, items.isEmpty ? 0 : items.length - 1);
   }
@@ -26,7 +27,7 @@ class PlayQueue extends Notifier<List<Map<String, dynamic>>> {
   int _index = 0;
   int get index => _index;
 
-  Map<String, dynamic>? get current =>
+  Track? get current =>
       (state.isEmpty || _index < 0 || _index >= state.length)
       ? null
       : state[_index];
@@ -42,7 +43,7 @@ class PlayQueue extends Notifier<List<Map<String, dynamic>>> {
   /// 决定是否需要切换当前播放。
   int removeAt(int index) {
     if (state.isEmpty || index < 0 || index >= state.length) return _index;
-    final list = List<Map<String, dynamic>>.from(state)..removeAt(index);
+    final list = List<Track>.from(state)..removeAt(index);
     if (index < _index) {
       _index -= 1;
     } else if (index == _index && _index >= list.length) {
@@ -58,7 +59,7 @@ class PlayQueue extends Notifier<List<Map<String, dynamic>>> {
   }
 
   /// 追加到队列末尾（不打断当前播放）。
-  void appendAll(List<Map<String, dynamic>> items) {
+  void appendAll(List<Track> items) {
     if (items.isEmpty) return;
     if (state.isEmpty) {
       setAll(items);
@@ -68,13 +69,13 @@ class PlayQueue extends Notifier<List<Map<String, dynamic>>> {
   }
 
   /// 插入到当前曲目之后（「下一首播放」）。
-  void insertNext(List<Map<String, dynamic>> items) {
+  void insertNext(List<Track> items) {
     if (items.isEmpty) return;
     if (state.isEmpty) {
       setAll(items);
       return;
     }
-    final list = List<Map<String, dynamic>>.from(state);
+    final list = List<Track>.from(state);
     final at = (_index + 1).clamp(0, list.length);
     list.insertAll(at, items);
     state = List.unmodifiable(list);
@@ -83,7 +84,7 @@ class PlayQueue extends Notifier<List<Map<String, dynamic>>> {
   /// 拖动重排：把 [from] 移到 [to]，并保持「当前播放曲目」不变。
   void move(int from, int to) {
     if (from == to || from < 0 || from >= state.length) return;
-    final list = List<Map<String, dynamic>>.from(state);
+    final list = List<Track>.from(state);
     final item = list.removeAt(from);
     final target = to.clamp(0, list.length);
     list.insert(target, item);
@@ -101,7 +102,7 @@ class PlayQueue extends Notifier<List<Map<String, dynamic>>> {
   void shuffle() {
     if (state.length <= 1) return;
     final playing = current;
-    final list = List<Map<String, dynamic>>.from(state)..shuffle(Random());
+    final list = List<Track>.from(state)..shuffle(Random());
     state = List.unmodifiable(list);
     if (playing != null) {
       final key = _key(playing);
@@ -110,9 +111,9 @@ class PlayQueue extends Notifier<List<Map<String, dynamic>>> {
     }
   }
 
-  static String _key(Map<String, dynamic> item) {
-    final identity = item['_identity'];
-    if (identity is String && identity.isNotEmpty) return identity;
-    return '${item['_pluginId'] ?? ''}:${item['id'] ?? item['title'] ?? ''}';
+  static String _key(Track track) {
+    final identity = track.identity;
+    if (identity != null && identity.isNotEmpty) return identity;
+    return '${track.pluginId ?? ''}:${track.id.isNotEmpty ? track.id : track.title}';
   }
 }

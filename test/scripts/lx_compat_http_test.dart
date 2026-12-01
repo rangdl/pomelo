@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pomelo/features/plugins/runtime/lx_crypto.dart';
 import 'package:pomelo/features/plugins/runtime/pomelo_plugin_runtime.dart';
+import 'package:pomelo/shared/models/track.dart';
 
 /// 回归测试：LX `lx.request` 的契约必须与原生一致。
 ///
@@ -81,11 +82,20 @@ send('inited', {
     expect(rt.initialized, isTrue, reason: rt.initError ?? '');
 
     final source = await rt.getMediaSource(
-      {'id': 'abc', 'title': '歌名', 'artist': '歌手', '_pluginId': 'p'},
+      Track(
+        id: 'abc',
+        title: '歌名',
+        raw: {
+          'id': 'abc',
+          'title': '歌名',
+          'artist': '歌手',
+          '_pluginId': 'p',
+        },
+      ),
       'high',
       sourceKey: 'kw',
     );
-    expect(source?['url'], 'https://example.test/ok');
+    expect(source?.url, 'https://example.test/ok');
 
     final sent = jsonDecode(server.received.single) as Map<String, dynamic>;
     expect(sent['id'], 'abc');

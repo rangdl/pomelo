@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../shared/layout/window_class.dart';
+import '../../../shared/models/media_item.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../../playback/application/player_actions.dart';
@@ -19,12 +20,12 @@ class SheetsBrowseScreen extends ConsumerStatefulWidget {
 
 class _SheetsBrowseScreenState extends ConsumerState<SheetsBrowseScreen> {
   PluginRecord? _plugin;
-  List<Map<String, dynamic>> _tags = const [];
-  Map<String, dynamic>? _tag;
+  List<MediaItem> _tags = const [];
+  MediaItem? _tag;
 
-  /// 当前选中的标签分组（MusicFree 的 `getRecommendSheetTags` 会返回分组）。
+  /// 当前选中的标签分组（兼容层把 `_group` 放进了 description）。
   String? _group;
-  final List<Map<String, dynamic>> _sheets = [];
+  final List<MediaItem> _sheets = [];
   int _page = 0;
   bool _end = false;
   bool _loading = false;
@@ -62,7 +63,7 @@ class _SheetsBrowseScreenState extends ConsumerState<SheetsBrowseScreen> {
         _plugin = target;
         _tags = tags;
         _tag = tags.isNotEmpty ? tags.first : null;
-        _group = tags.isNotEmpty ? '${tags.first['_group'] ?? ''}' : null;
+        _group = tags.isNotEmpty ? tags.first.description : null;
         _booting = false;
       });
       if (_tag != null) await _load();
@@ -118,11 +119,11 @@ class _SheetsBrowseScreenState extends ConsumerState<SheetsBrowseScreen> {
     }
   }
 
-  void _selectTag(Map<String, dynamic> tag) {
-    if (_tag?['id'] == tag['id']) return;
+  void _selectTag(MediaItem tag) {
+    if (_tag?.id == tag.id) return;
     setState(() {
       _tag = tag;
-      _group = '${tag['_group'] ?? ''}';
+      _group = tag.description;
       _sheets.clear();
       _page = 0;
       _end = false;
@@ -139,15 +140,15 @@ class _SheetsBrowseScreenState extends ConsumerState<SheetsBrowseScreen> {
     if (_tags.isEmpty) return const [];
     final groups = <String>[];
     for (final tag in _tags) {
-      final g = '${tag['_group'] ?? ''}';
+      final g = tag.description;
       if (!groups.contains(g)) groups.add(g);
     }
     final grouped = groups.length > 1;
     final visible = grouped
-        ? _tags.where((t) => '${t['_group'] ?? ''}' == _group).toList()
+        ? _tags.where((t) => t.description == _group).toList()
         : _tags;
 
-    Widget chips(Iterable<Map<String, dynamic>> items) => SizedBox(
+    Widget chips(Iterable<MediaItem> items) => SizedBox(
       height: 44,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
@@ -156,8 +157,8 @@ class _SheetsBrowseScreenState extends ConsumerState<SheetsBrowseScreen> {
         itemBuilder: (context, i) {
           final tag = items.elementAt(i);
           return ChoiceChip(
-            label: Text('${tag['title'] ?? tag['name'] ?? '标签'}'),
-            selected: _tag?['id'] == tag['id'],
+            label: Text(tag.title.isEmpty ? '标签' : tag.title),
+            selected: _tag?.id == tag.id,
             onSelected: (_) => _selectTag(tag),
           );
         },
@@ -182,7 +183,7 @@ class _SheetsBrowseScreenState extends ConsumerState<SheetsBrowseScreen> {
                 onSelected: (_) {
                   if (selected) return;
                   final first = _tags.firstWhere(
-                    (t) => '${t['_group'] ?? ''}' == g,
+                    (t) => t.description == g,
                   );
                   _selectTag(first);
                 },
@@ -278,11 +279,9 @@ class _SheetsBrowseScreenState extends ConsumerState<SheetsBrowseScreen> {
             itemBuilder: (context, i) {
               final sheet = _sheets[i];
               return PosterCard(
-                title: '${sheet['title'] ?? sheet['name'] ?? '歌单'}',
-                subtitle: '${sheet['description'] ?? sheet['playCount'] ?? ''}',
-                coverUrl: trackArtwork(sheet).isEmpty
-                    ? null
-                    : trackArtwork(sheet),
+                title: sheet.title.isEmpty ? '歌单' : sheet.title,
+                subtitle: sheet.description,
+                coverUrl: sheet.artwork.isEmpty ? null : sheet.artwork,
                 onTap: () => context.push('/sheet', extra: sheet),
               );
             },

@@ -3,10 +3,16 @@ import 'package:flutter/material.dart';
 import '../layout/window_class.dart';
 import '../ui/tokens.dart';
 
+/// 桌面端弹窗内容宽度：紧约束，让 [AlertDialog] 的 intrinsic 查询不再向下穿透。
+const _desktopContentWidth = 400.0;
+
 /// 全应用统一的弹层入口：移动端从底部弹出（带拖拽条，单手可达），
 /// 平板/桌面以居中对话框呈现。
 ///
 /// - [body] 内容（接收弹层自己的 context，便于内部 `Navigator.pop(ctx, value)`）；
+///   注意桌面端用 [AlertDialog] 呈现，它会对 content 做 intrinsic 宽度查询，
+///   而 `ListView`/`ReorderableListView` 等滚动视口不支持该查询。桌面端这里
+///   会统一给 content 套固定宽度来短路该查询，移动端不做宽度限制；
 /// - [actions] 用 builder 形式给出，移动端与桌面端都能正确关闭；
 /// - [isScrollControlled] 已废弃：移动端弹层现在恒为 true（键盘避让需要
 ///   整屏可用高度），传了也不再生效，保留参数只为不改动既有调用点。
@@ -25,7 +31,12 @@ Future<T?> showAppModal<T>({
       useRootNavigator: true,
       builder: (ctx) => AlertDialog(
         title: Text(title),
-        content: body?.call(ctx),
+        // 固定内容宽度：AlertDialog 的 IntrinsicWidth 会逐层询问子节点的
+        // intrinsic 宽度，而列表/滚动视口不支持该查询、会直接抛异常。
+        // 紧宽度约束让该查询在这一层就得到答案，不再向下穿透。
+        content: body == null
+            ? null
+            : SizedBox(width: _desktopContentWidth, child: body(ctx)),
         actions: actions?.call(ctx),
       ),
     );
@@ -89,6 +100,93 @@ Future<T?> showAppModal<T>({
         ),
       ),
     ),
+  );
+}
+
+/// 桌面端右侧滑出面板（播放队列、评论等）。
+///
+/// 面板贴右侧、占满窗口高度，适合承载长列表；移动端仍使用
+/// [showAppModal] 的底部弹层。
+Future<T?> showRightPanel<T>({
+  required BuildContext context,
+  required String title,
+  required WidgetBuilder body,
+  double width = 400,
+}) {
+  final scheme = Theme.of(context).colorScheme;
+  return showGeneralDialog<T>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: title,
+    barrierColor: Colors.black54,
+    transitionDuration: const Duration(milliseconds: 220),
+    pageBuilder: (ctx, animation, secondaryAnimation) => Align(
+      alignment: Alignment.centerRight,
+      child: Material(
+        color: scheme.surface,
+        child: SizedBox(
+          width: width,
+          height: double.infinity,
+          child: SafeArea(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.xl,
+                    AppSpacing.md,
+                    AppSpacing.sm,
+                    AppSpacing.xs,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          title,
+                          style: const TextStyle(
+                            fontSize: AppText.heading,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: '关闭',
+                        onPressed: () => Navigator.pop(ctx),
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.xl,
+                      0,
+                      AppSpacing.xl,
+                      AppSpacing.lg,
+                    ),
+                    child: body(ctx),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+    transitionBuilder: (ctx, animation, secondaryAnimation, child) {
+      final curve = CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOutCubic,
+      );
+      return SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(1, 0),
+          end: Offset.zero,
+        ).animate(curve),
+        child: child,
+      );
+    },
   );
 }
 

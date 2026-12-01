@@ -22,6 +22,12 @@ lib/
 │   │   └── audio_quality.dart     # 音质偏好
 │   ├── ui/
 │   │   └── tokens.dart            #   设计令牌(间距/圆角/字号/图标徽章,见 UI_DESIGN.md)
+│   ├── models/                    #   ★ 宿主数据模型(与插件格式解耦,见 §6.2)
+│   │   ├── track.dart             #     Track(曲目)
+│   │   ├── media_item.dart        #     MediaItem 密封类(歌单/专辑/歌手)
+│   │   ├── media_source.dart      #     MediaSource(播放地址)
+│   │   ├── lyric_doc.dart         #     LyricDoc(歌词 + 译文)
+│   │   └── comment.dart           #     Comment(评论)
 │   └── widgets/                   #   通用组件(SectionHeader/GroupCard/SettingsItem/EmptyState/选择弹层/媒体网格)
 └── features/                      # 按功能纵向切分
     ├── home/                      # 首页(搜索 + 播放条)
@@ -29,6 +35,7 @@ lib/
     ├── playback/                  # 播放(domain/application/presentation)
     ├── plugins/                   # 插件与 LX 音源(data/domain/presentation)
     │                              #   runtime/ 为独立 Isolate 中的 QuickJS 运行时(见 §6)
+    │                              #   compat/  为插件↔宿主模型的唯一转换层(见 §6.2)
     └── settings/                  # 设置页(分组卡片列表)
 ```
 
@@ -140,9 +147,20 @@ StatefulShellRoute.indexedStack        # 一级导航壳(3 个入口)
 - PM 插件由 `pm_compat.dart` 注入全局 `pm` 并登记声明,worker 以 `fn(ctx, params)` 调用;声明解析与校验在 `PomeloDefinition`(`features/plugins/domain/plugin_definition.dart`)。
 - LX 脚本由兼容层(`lx_compat.dart`)包装成与自有格式同形的 `getMediaSource` 导出,宿主不区分插件出身。
 
+### 6.2 宿主数据模型与兼容层
+
+宿主模型(`lib/shared/models/`)只描述"宿主用来展示的内容",不含任何插件契约字段:
+
+- `Track{id,title,artists,album,artwork,duration,genre,releaseDate,bitrate,format,pluginId?,sourceKey?,identity?,raw}`;
+  `pluginId`/`sourceKey`/`identity` 是宿主归属与去重标记,`raw` 是插件原始条目(不透明,仅兼容层读写)。
+- `MediaItem` 是密封类(歌单/专辑/歌手),`MediaSource` 是播放地址,`LyricDoc` 是歌词+译文,`Comment` 是评论。
+- **所有插件↔宿主转换只在 `lib/features/plugins/compat/` 完成**:插件返回的 Map 由 `track_adapter.dart`
+  等适配器归一成宿主模型;调用插件前再由同一层还原成插件要求的形状。UI、播放、存储等其它代码
+  不读写 `raw`,也不感知 `platform`/`codec` 之类的插件契约字段。
+
 ### 6.1 插件格式与兼容文档
 
-PM 为自有格式,规范见 [docs/plugin-format.md](docs/plugin-format.md),模板项目在 `modules/pomelo-plugin`。其它平台的兼容实现分别维护在独立文档中,新增平台时在 `docs/compat/` 下增加对应文件:
+PM 为自有格式,规范见 [docs/plugin-format.md](docs/plugin-format.md),模板项目在 `packages/pomelo-plugin`。其它平台的兼容实现分别维护在独立文档中,新增平台时在 `docs/compat/` 下增加对应文件:
 
 - MusicFree 插件:[docs/compat/musicfree.md](docs/compat/musicfree.md)
 - LX 音源脚本:[docs/compat/lx.md](docs/compat/lx.md)

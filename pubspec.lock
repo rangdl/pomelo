@@ -711,7 +711,7 @@ packages:
   quickjs_engine:
     dependency: "direct main"
     description:
-      path: "modules/quickjs_engine"
+      path: "packages/quickjs_engine"
       relative: true
     source: path
     version: "0.1.7"

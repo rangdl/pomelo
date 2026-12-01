@@ -63,9 +63,6 @@ class _PluginAbilitiesScreenState extends ConsumerState<PluginAbilitiesScreen> {
 
     final report = ref.watch(pluginCheckResultsProvider)[plugin.id];
     final supported = plugin.supportedMethods.toSet();
-    final declared = kPluginAbilities.where(
-      (a) => supported.contains(a.method),
-    );
     // 插件实现了清单之外的自定义方法，也一并展示，避免能力被藏起来。
     final extras =
         supported
@@ -118,7 +115,7 @@ class _PluginAbilitiesScreenState extends ConsumerState<PluginAbilitiesScreen> {
                 SettingsItem(
                   icon: Icons.checklist_rounded,
                   title: '已支持能力',
-                  subtitle: '${declared.length} / ${kPluginAbilities.length} 项',
+                  subtitle: '${supported.length} 项',
                   showChevron: false,
                 ),
               ],
@@ -142,14 +139,14 @@ class _PluginAbilitiesScreenState extends ConsumerState<PluginAbilitiesScreen> {
             ),
             if (extras.isNotEmpty) ...[
               const SizedBox(height: AppSpacing.xl),
-              const SectionHeader('自定义方法'),
+              const SectionHeader('扩展能力'),
               GroupCard(
                 dividerIndent: 0,
                 children: [
                   for (final method in extras)
                     _AbilityRow(
                       label: kPluginAbilityNames[method] ?? method,
-                      desc: '插件自定义方法',
+                      desc: kPluginAbilityDescs[method] ?? '插件自定义方法',
                       method: method,
                       ok: true,
                       result: report?.results

@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/logging/app_logger.dart';
+import '../../../shared/models/track.dart';
 import '../domain/plugin_record.dart';
 import 'plugin_providers.dart';
 
@@ -24,11 +25,29 @@ const List<({String method, String label, String desc})> kPluginAbilities = [
   (method: 'getAlbumInfo', label: '专辑详情', desc: '展开专辑曲目'),
   (method: 'getMusicInfo', label: '歌曲详情', desc: '补全单曲元信息'),
   (method: 'getMusicComments', label: '歌曲评论', desc: '分页拉取评论列表'),
+  (method: 'reportPlay', label: '播放上报', desc: '播放时向平台上报收听记录（最近收听 / 播放量）'),
 ];
 
 /// 方法名 → 中文能力名（详情页等按需查表）。
+///
+/// 除标准能力外还覆盖 PM 的登录方法，避免它们作为「自定义方法」丢失说明。
 final Map<String, String> kPluginAbilityNames = {
   for (final a in kPluginAbilities) a.method: a.label,
+  'loginStart': '发起登录',
+  'loginAction': '登录操作',
+  'loginPoll': '查询登录状态',
+  'loginLogout': '退出登录',
+  'loginRefresh': '刷新登录凭证',
+};
+
+/// 方法名 → 能力描述（能力清单中不在标准目录里的方法用这里兜底）。
+final Map<String, String> kPluginAbilityDescs = {
+  for (final a in kPluginAbilities) a.method: a.desc,
+  'loginStart': '扫码 / 表单登录入口',
+  'loginAction': '提交验证码、密码等登录动作',
+  'loginPoll': '轮询扫码或验证结果',
+  'loginLogout': '退出并清除宿主托管的凭证',
+  'loginRefresh': '凭证过期时由宿主自动续期',
 };
 
 /// 单条能力的探测结果。
@@ -111,15 +130,13 @@ class PluginChecker {
         );
 
     // 探测用的曲目：先搜一首，后续能力都基于它。
-    Map<String, dynamic>? probeTrack;
+    Track? probeTrack;
     if (plugin.supportedMethods.contains('search')) {
       final sw = Stopwatch()..start();
       try {
         final res = await rt.search('周杰伦', page: 1);
-        final tracks = (res['data'] as List?) ?? const [];
-        probeTrack = tracks.isNotEmpty
-            ? (tracks.first as Map).cast<String, dynamic>()
-            : null;
+        final tracks = res.data.whereType<Track>().toList();
+        probeTrack = tracks.isEmpty ? null : tracks.first;
         results.add(
           AbilityCheck(
             ability: 'search',
@@ -140,7 +157,7 @@ class PluginChecker {
         final groups = await rt.getTopLists();
         final count = groups.fold<int>(
           0,
-          (sum, group) => sum + ((group['items'] as List?)?.length ?? 0),
+          (sum, group) => sum + group.items.length,
         );
         results.add(
           AbilityCheck(
@@ -161,14 +178,15 @@ class PluginChecker {
     if (plugin.supportedMethods.contains('getRecommend')) {
       final sw = Stopwatch()..start();
       try {
-        final items = await rt.getRecommend();
+        final groups = await rt.getRecommend();
+        final count = groups.fold<int>(0, (n, g) => n + g.items.length);
         results.add(
           AbilityCheck(
             ability: 'getRecommend',
-            ok: items.isNotEmpty,
-            detail: items.isEmpty
+            ok: groups.isNotEmpty,
+            detail: groups.isEmpty
                 ? '返回空列表'
-                : '${items.length} 个 · ${sw.elapsedMilliseconds}ms',
+                : '${groups.length} 组 / $count 项 · ${sw.elapsedMilliseconds}ms',
           ),
         );
       } catch (e) {
@@ -181,19 +199,21 @@ class PluginChecker {
     if (probeTrack != null) {
       if (plugin.supportedMethods.contains('getLyric')) {
         try {
-          final raw = await rt.getLyric(
+          final lyric = await rt.getLyric(
             probeTrack,
-            sourceKey: probeTrack['_sourceKey'] as String?,
+            sourceKey: probeTrack.sourceKey,
             timeout: const Duration(seconds: 30),
           );
-          final lyric = _lyricSummary(raw);
+          final hasLyric = lyric != null && !lyric.isEmpty;
           results.add(
             AbilityCheck(
               ability: 'getLyric',
-              ok: lyric.main.isNotEmpty,
-              detail: lyric.main.isEmpty
+              ok: hasLyric,
+              detail: !hasLyric
                   ? '无歌词'
-                  : (lyric.hasTranslation ? '正常（含翻译）' : '正常'),
+                  : ((lyric.translation?.isNotEmpty ?? false)
+                        ? '正常（含翻译）'
+                        : '正常'),
             ),
           );
         } catch (e) {
@@ -208,8 +228,8 @@ class PluginChecker {
           results.add(
             AbilityCheck(
               ability: 'getMusicInfo',
-              ok: info != null && info.isNotEmpty,
-              detail: (info == null || info.isEmpty) ? '无数据' : '正常',
+              ok: info != null,
+              detail: info == null ? '无数据' : '正常',
             ),
           );
         } catch (e) {
@@ -240,19 +260,21 @@ class PluginChecker {
 
     // 取链探测可能慢且会打真实接口，只在用户显式要求时执行。
     if (includeMedia && probeTrack != null) {
-      final key = probeTrack['_sourceKey'] as String?;
       final sw = Stopwatch()..start();
       try {
         final source = await rt.getMediaSource(
           probeTrack,
           'standard',
-          sourceKey: key,
+          sourceKey: probeTrack.sourceKey,
         );
-        final url = '${source?['url'] ?? ''}';
+        final url = source?.url ?? '';
+        final quality = source?.quality ?? '';
+        final hasUa = source?.headers.keys.any(
+          (k) => k.toLowerCase() == 'user-agent',
+        );
         final notes = <String>[
-          if ('${source?['userAgent'] ?? ''}'.isNotEmpty) 'UA',
-          if ('${source?['quality'] ?? ''}'.isNotEmpty)
-            '音质 ${source?['quality']}',
+          if (hasUa == true) 'UA',
+          if (quality.isNotEmpty) '音质 $quality',
         ];
         results.add(
           AbilityCheck(
@@ -287,27 +309,3 @@ class PluginChecker {
 }
 
 final pluginCheckerProvider = Provider<PluginChecker>(PluginChecker.new);
-
-/// 从歌词返回值里取主歌词与是否有翻译（与 PlayerActions 的解析保持一致）。
-({String main, bool hasTranslation}) _lyricSummary(dynamic raw) {
-  if (raw is String) return (main: raw.trim(), hasTranslation: false);
-  if (raw is Map) {
-    String pick(List<String> keys) {
-      for (final k in keys) {
-        final v = raw[k];
-        if (v is String && v.trim().isNotEmpty) return v;
-        if (v is Map) {
-          final inner = pick(keys);
-          if (inner.isNotEmpty) return inner;
-        }
-      }
-      return '';
-    }
-
-    return (
-      main: pick(const ['lyric', 'rawLrc', 'lrc', 'content']),
-      hasTranslation: pick(const ['translation', 'trans']).isNotEmpty,
-    );
-  }
-  return (main: '', hasTranslation: false);
-}

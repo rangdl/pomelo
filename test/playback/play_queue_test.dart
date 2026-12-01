@@ -2,8 +2,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pomelo/features/playback/domain/play_queue.dart';
 import 'package:pomelo/features/playback/presentation/playback_providers.dart';
+import 'package:pomelo/shared/models/track.dart';
 
-Map<String, dynamic> _track(String id) => {'id': id, 'title': id};
+Track _track(String id) => Track(id: id, title: id);
 
 void main() {
   late ProviderContainer container;
@@ -12,8 +13,8 @@ void main() {
 
   PlayQueue queue() => container.read(playQueueProvider.notifier);
   List<String> ids() =>
-      container.read(playQueueProvider).map((e) => '${e['id']}').toList();
-  String? currentId() => '${queue().current?['id']}';
+      container.read(playQueueProvider).map((e) => e.id).toList();
+  String? currentId() => queue().current?.id;
 
   test('appendAll 追加到末尾且不改变当前曲目', () {
     queue().setAll([_track('a'), _track('b')], index: 1);
@@ -82,7 +83,7 @@ void main() {
   test('setAll 越界索引会被夹到合法范围', () {
     queue().setAll([_track('a'), _track('b')], index: 99);
     expect(queue().index, 1);
-    queue().setAll(const [], index: 5);
+    queue().setAll(const <Track>[], index: 5);
     expect(queue().index, 0);
     expect(queue().current, isNull);
   });

@@ -208,8 +208,11 @@ class PluginRepository {
         allowFallback: false,
         origin: origin,
         source: source,
-        supportedMethods:
-            definition?.capabilities ?? loaded.supportedMethods,
+        // 能力清单按“实际实现的方法”展示：PM 的 capabilities 是作者声明，
+        // 可能落后于代码；运行时反射结果才是插件当前真正导出的能力。
+        supportedMethods: loaded.supportedMethods.isNotEmpty
+            ? loaded.supportedMethods
+            : (definition?.capabilities ?? const <String>[]),
         // 音源标识完全采用插件自报的值，宿主不再按 platform 名推断。
         sourceKeys: definition != null
             ? [for (final s in definition.sources) s.key]
@@ -340,7 +343,10 @@ class PluginRepository {
       return PluginUpdateResult(
         source: source,
         version: definition.version,
-        log: definition.description.isEmpty ? null : definition.description,
+        // 优先展示插件自带的本次更新说明，旧插件没有该字段时退回简介。
+        log:
+            definition.updateLog ??
+            (definition.description.isEmpty ? null : definition.description),
       );
     }
 

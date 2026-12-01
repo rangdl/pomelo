@@ -21,6 +21,7 @@ import '../features/settings/presentation/settings_screen.dart';
 import '../features/settings/presentation/storage_settings_screen.dart';
 import '../shared/layout/adaptive_app_shell.dart';
 import '../shared/layout/detail_scaffold.dart';
+import '../shared/models/media_item.dart';
 
 /// 应用路由器。必须在 `ProviderScope` 内部创建：
 /// 全局顶层构造的话，页面里的 ConsumerWidget 会找不到 scope。
@@ -124,7 +125,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/toplists',
         builder: (context, state) => ShellDetailScaffold(
           child: TopListsScreen(
-            initialItem: state.extra as Map<String, dynamic>?,
+            initialItem: state.extra is MediaItem ? state.extra as MediaItem : null,
           ),
         ),
       ),
@@ -133,12 +134,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/toplist-detail',
         builder: (context, state) {
-          final extra = state.extra as Map<String, dynamic>? ?? const {};
+          final extra = state.extra;
+          final map = extra is Map ? extra : const {};
+          final item = map['item'];
           return ShellDetailScaffold(
             child: TopListDetailScreen(
-              pluginId: '${extra['pluginId'] ?? ''}',
-              item:
-                  (extra['item'] as Map?)?.cast<String, dynamic>() ?? const {},
+              pluginId: '${map['pluginId'] ?? ''}',
+              item: item is MediaItem ? item : null,
             ),
           );
         },
@@ -149,12 +151,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) =>
             const ShellDetailScaffold(child: SheetsBrowseScreen()),
       ),
-      // 歌单/专辑/歌手详情:extra 必须带条目本身(含 _pluginId),否则按不可用处理。
+      // 歌单/专辑/歌手详情:extra 必须带宿主 MediaItem 本身(含 pluginId/sourceKey),否则按不可用处理。
       GoRoute(
         path: '/sheet',
         builder: (context, state) => ShellDetailScaffold(
           child: SheetScreen(
-            item: state.extra as Map<String, dynamic>? ?? const {},
+            item: state.extra is MediaItem ? state.extra as MediaItem : null,
           ),
         ),
       ),
@@ -162,7 +164,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/album',
         builder: (context, state) => ShellDetailScaffold(
           child: AlbumScreen(
-            item: state.extra as Map<String, dynamic>? ?? const {},
+            item: state.extra is MediaItem ? state.extra as MediaItem : null,
           ),
         ),
       ),
@@ -170,7 +172,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/artist',
         builder: (context, state) => ShellDetailScaffold(
           child: ArtistScreen(
-            item: state.extra as Map<String, dynamic>? ?? const {},
+            item: state.extra is MediaItem ? state.extra as MediaItem : null,
           ),
         ),
       ),

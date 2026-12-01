@@ -1,8 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pomelo/features/plugins/compat/media_adapter.dart';
+import 'package:pomelo/features/plugins/compat/raw_utils.dart';
+import 'package:pomelo/features/plugins/compat/track_adapter.dart';
 import 'package:pomelo/features/plugins/domain/plugin_record.dart';
 import 'package:pomelo/features/plugins/domain/plugin_source.dart';
 import 'package:pomelo/features/plugins/domain/source_keys.dart';
-import 'package:pomelo/features/plugins/domain/track_origin.dart';
+import 'package:pomelo/shared/models/media_item.dart';
 
 PluginRecord _plugin({
   String id = 'p',
@@ -59,51 +62,73 @@ void main() {
     });
   });
 
-  group('tagTrackOrigin', () {
+  group('trackFromPlugin 来源归一', () {
     test('条目自带 source 时以它为准', () {
       final p = _plugin(id: 'agg', sourceKeys: const ['kw', 'tx']);
-      final tagged = tagTrackOrigin({'title': 'a', 'source': 'tx'}, p);
-      expect(tagged['_sourceKey'], 'tx');
-      expect(tagged['_pluginId'], 'agg');
+      final track = trackFromPlugin(
+        {'title': 'a', 'source': 'tx'},
+        origin: TrackOrigin.of(p),
+      );
+      expect(track.sourceKey, 'tx');
+      expect(track.pluginId, 'agg');
     });
 
     test('条目没有 source 时用插件声明的唯一 key', () {
       final p = _plugin(id: 'kwplugin', sourceKeys: const ['kw']);
-      final tagged = tagTrackOrigin({'title': 'a'}, p);
-      expect(tagged['_sourceKey'], 'kw');
+      final track = trackFromPlugin(
+        {'title': 'a'},
+        origin: TrackOrigin.of(p),
+      );
+      expect(track.sourceKey, 'kw');
     });
 
-    test('宿主不做平台名翻译：无法确定时不打标记', () {
+    test('宿主不做平台名翻译：无法确定时没有 sourceKey', () {
       final p = _plugin(id: 'x', platform: '某插件·酷狗');
-      final tagged = tagTrackOrigin({'title': 'a'}, p);
-      expect(tagged.containsKey('_sourceKey'), isFalse);
+      final track = trackFromPlugin(
+        {'title': 'a'},
+        origin: TrackOrigin.of(p),
+      );
+      expect(track.sourceKey, isNull);
     });
 
     test('注入 MusicFree 的公开字段 platform', () {
       final p = _plugin(id: 'kwplugin', platform: '酷我音乐');
-      final tagged = tagTrackOrigin({'title': 'a', 'platform': '旧平台'}, p);
+      final track = trackFromPlugin(
+        {'title': 'a', 'platform': '旧平台'},
+        origin: TrackOrigin.of(p),
+      );
       // 以来源插件为准，覆盖上一跳残留的值。
-      expect(tagged['platform'], '酷我音乐');
+      expect(track.raw['platform'], '酷我音乐');
       // 是公开字段：下发插件时不能剥掉。
-      expect(stripTrackOrigin(tagged)['platform'], '酷我音乐');
-      // 宿主内部标记仍然要剥掉。
-      expect(stripTrackOrigin(tagged).containsKey('_pluginId'), isFalse);
+      expect(trackPayload(track)['platform'], '酷我音乐');
+      // 宿主内部标记不存在。
+      expect(trackPayload(track).containsKey('_pluginId'), isFalse);
     });
   });
 
-  group('tagItemOrigin', () {
+  group('mediaItemFromPlugin 条目归一', () {
     test('歌单/专辑/歌手条目也注入 platform 与插件 id', () {
       final p = _plugin(id: 'kwplugin', platform: '酷我音乐');
-      final tagged = tagItemOrigin({'id': 's1', 'title': '歌单'}, p);
-      expect(tagged['platform'], '酷我音乐');
-      expect(tagged['_pluginId'], 'kwplugin');
+      final item = mediaItemFromPlugin(
+        {'id': 's1', 'title': '歌单'},
+        kind: MediaKind.sheet,
+        origin: TrackOrigin.of(p),
+      );
+      expect(item.raw['platform'], '酷我音乐');
+      expect(item.pluginId, 'kwplugin');
       // 集合类型不参与取链兜底，不打音源 key。
-      expect(tagged.containsKey('_sourceKey'), isFalse);
+      expect(item.raw.containsKey('_sourceKey'), isFalse);
     });
 
     test('下发插件时平台保留、内部标记剥离', () {
       final p = _plugin(id: 'x', platform: '某平台');
-      final payload = stripTrackOrigin(tagItemOrigin({'id': '1'}, p));
+      final payload = mediaItemToPlugin(
+        mediaItemFromPlugin(
+          {'id': '1'},
+          kind: MediaKind.sheet,
+          origin: TrackOrigin.of(p),
+        ),
+      );
       expect(payload['platform'], '某平台');
       expect(payload.containsKey('_pluginId'), isFalse);
     });
@@ -126,24 +151,27 @@ void main() {
     }
 
     test('shared 源：identity = sourceKey:id，可跨插件合并', () {
-      final item = tagTrackOrigin(
+      final track = trackFromPlugin(
         {'id': '42', 'title': 'a', 'source': 'demo'},
-        pmPlugin(),
+        origin: TrackOrigin.of(pmPlugin()),
       );
-      expect(item['_identity'], 'demo:42');
+      expect(track.identity, 'demo:42');
     });
 
     test('private 源：identity 带插件 id，不跨插件合并', () {
-      final item = tagTrackOrigin(
+      final track = trackFromPlugin(
         {'id': '42', 'title': 'a', 'source': 'demo'},
-        pmPlugin(id: 'pm.b', idSpace: 'private'),
+        origin: TrackOrigin.of(pmPlugin(id: 'pm.b', idSpace: 'private')),
       );
-      expect(item['_identity'], 'pm.b:demo:42');
+      expect(track.identity, 'pm.b:demo:42');
     });
 
-    test('非 PM 插件不生成 _identity，老去重行为不变', () {
-      final item = tagTrackOrigin({'id': '42'}, _plugin(id: 'legacy'));
-      expect(item.containsKey('_identity'), isFalse);
+    test('非 PM 插件 identity 用 pluginId:id', () {
+      final track = trackFromPlugin(
+        {'id': '42'},
+        origin: TrackOrigin.of(_plugin(id: 'legacy')),
+      );
+      expect(track.identity, 'legacy:42');
     });
 
     test('多源时第一个声明源为主源', () {
@@ -160,8 +188,11 @@ void main() {
         ],
       );
       expect(primarySourceKey(p), 'a');
-      final tagged = tagTrackOrigin({'id': '1'}, p);
-      expect(tagged['_sourceKey'], 'a');
+      final track = trackFromPlugin(
+        {'id': '1'},
+        origin: TrackOrigin.of(p),
+      );
+      expect(track.sourceKey, 'a');
     });
   });
 
@@ -193,4 +224,3 @@ void main() {
     });
   });
 }
-

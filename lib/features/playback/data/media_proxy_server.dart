@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../../shared/logging/app_logger.dart';
+import '../../../shared/models/track.dart';
 
 /// 是否为可直接下载的远端 http(s) 地址。
 ///
@@ -212,7 +213,7 @@ class _RemoteEntry {
 class _TrackRef {
   const _TrackRef({required this.item, required this.quality});
 
-  final Map<String, dynamic> item;
+  final Track item;
   final String quality;
 }
 
@@ -241,7 +242,7 @@ enum MediaCacheHit {
 /// [onProgress] 用于上报阶段文案（如「兜底流程启动，当前尝试 XXX」）。
 typedef MediaTrackResolver =
     Future<ProxiedSource?> Function(
-      Map<String, dynamic> item,
+      Track item,
       String quality, {
       required void Function(MediaResolveProgress progress) onProgress,
     });
@@ -508,7 +509,7 @@ class MediaProxyServer {
   /// 由 [trackResolver] 负责。
   String registerTrack(
     String cacheKey, {
-    required Map<String, dynamic> item,
+    required Track item,
     required String quality,
   }) {
     _tracks[cacheKey] = _TrackRef(item: item, quality: quality);

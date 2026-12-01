@@ -76,7 +76,7 @@ pm.definePlugin({
 | `description` | string | 否 | 简介 |
 | `homepage` | string | 否 | 项目主页，仅 https |
 | `icon` | string | 否 | 列表头像，仅 https URL（v1 不做包内图标文件） |
-| `update` | `{ url, changelogUrl? }` | 否 | 更新检查地址（返回同格式 `.js`）与更新日志页 |
+| `update` | `{ url, changelogUrl?, log? }` | 否 | 更新检查地址（返回同格式 `.js`）、更新日志页，以及本次版本的更新说明 `log`（宿主发现新版本时展示） |
 | `capabilities` | string[] | 是 | 实现的方法名，只允许第 6 节列出的方法（14 个标准方法 + 可选方法：登录方法、`getRecommend`、`reportPlay`） |
 | `login` | object | 否 | 登录方式声明，见 6.1 |
 | `searchTypes` | string[] | 否 | `music` / `sheet` / `artist` / `album`，缺省全部 |
@@ -348,9 +348,13 @@ loginStart(method, inputs)
 
 | 方法 | params | 返回 |
 |---|---|---|
-| `getRecommend` | `{}` | `Sheet[]` |
+| `getRecommend` | `{}` | `Sheet[] \| RecommendGroup[]` |
+
+其中 `RecommendGroup = { title: string; items: Sheet[] }`。
 
 - 每一项按歌单语义（`Sheet`）展示，宿主在首页渲染成「为你推荐」区块。
+- 可以返回扁平 `Sheet[]`，也可以按组返回：每个分组渲染成独立区块，标题取 `group.title`；扁平返回等价于一个无标题分组，宿主兜底显示「为你推荐」。
+- 分组内只有一个条目时（如「每日推荐」），宿主直接展开该条目里的歌曲；多个条目时铺成封面网格。
 - 点开条目时宿主调用 `getMusicSheetInfo`；`sheet.id` 由插件自定义（如 `recom`、`history`、`cloud`、`pl:<id>`），插件在自己的 `getMusicSheetInfo` 里按前缀路由。
 - 依赖登录的条目在未登录时可以省略；若没有可用条目返回空数组即可，不要抛 `AUTH_REQUIRED`，推荐区保持静默。
 - `getRecommend` 与 `getTopLists` 互不替代：榜单只放排行榜，推荐位放个性化集合。二者可以只实现其一。
@@ -410,11 +414,13 @@ function ensureReady(ctx) {
 ### 8.2 身份规则
 
 ```text
-shared  源：identity = sourceKey + ':' + id
-private 源：identity = pluginId  + ':' + sourceKey + ':' + id
+PM shared  源：identity = sourceKey + ':' + id
+PM private 源：identity = pluginId  + ':' + sourceKey + ':' + id
+非 PM 插件  ：identity = pluginId  + ':' + id
 ```
 
-`_pluginId` 不参与身份，只是**归属标记**：合并时取谁的数据、播放时优先找谁、兜底时排除谁。
+`pluginId` 不参与 PM shared 源的身份，只是**归属标记**：合并时取谁的数据、播放时优先找谁、兜底时排除谁。
+宿主模型里对应字段就是 `Track.pluginId`（不是插件契约字段）。
 
 ### 8.3 宿主行为
 
@@ -474,13 +480,14 @@ v1 记录的主键 `id` 直接取声明的 `id`；不做任何平台名推断。
 ### 9.4 更新
 
 - `GET update.url`（同 9.3 保护规则）→ 探测新版本 → `version` 逐段数字比较 → 替换 `source`。
+- 有新版本时，更新弹窗展示新版本声明的 `update.log`（本次更新说明）；未提供时退回 `description`。
 - 更新保留：`enabled`、`allowFallback`、用户设置值、排序位置。
 - 设置合并规则：同 `key` 同 `type` 保留旧值；`type` 变化重置为 `default`；schema 删除的 key 丢弃。
 - `changelogUrl` 存在时详情页展示“查看更新日志”。
 
 ## 10. 构建规范
 
-**运行时**：modules/quickjs_engine 内置 **QuickJS-NG 0.14.0**（`native/CMakeLists.txt` 的 `CONFIG_VERSION="ng-0.14.0"`）。
+**运行时**：packages/quickjs_engine 内置 **QuickJS-NG 0.14.0**（`native/CMakeLists.txt` 的 `CONFIG_VERSION="ng-0.14.0"`）。
 
 **构建目标**：esbuild 固定如下配置：
 
@@ -518,21 +525,21 @@ await build({
 | lib/features/plugins/runtime/pomelo_plugin_runtime.dart | v1 分支：14 方法参数对象化，`Page<T>` 与实体映射到内部模型 |
 | lib/features/plugins/domain/plugin_record.dart | 新增 9.2 节字段 |
 | lib/features/plugins/data/plugin_repository.dart | 校验后落库；`update.url` 检查更新；v1 不做平台名推断 |
-| lib/features/plugins/domain/track_origin.dart + source_keys.dart | 按 identity 规则打标记；删除 v1 的平台推断，保留 legacy 推断不动 |
+| `lib/shared/models/track.dart`（`identity`/`pluginId`/`sourceKey` 字段）+ `lib/features/plugins/compat/track_adapter.dart` + `domain/source_keys.dart` | 按 identity 规则在兼容层打标记；删除 v1 的平台推断，保留 legacy 推断不动 |
 | 搜索聚合 / play_queue / 收藏 | 去重 key 换成第 8 节 identity 函数（单一工具方法） |
 | lib/features/plugins/presentation/plugin_manager_screen.dart | `PM` / `MusicFree` / `LX` 徽章；安装预览弹窗；详情页展示 sources/capabilities/homepage；设置表单按 schema 渲染 |
 | lib/features/playback/application/player_actions.dart | 按 `error.code` 分流兜底；owner-first 逻辑沿用 |
-| lib/features/home/presentation/home_sections.dart | 榜单按 `TopListGroup` 分组渲染；新增「为你推荐」区块消费可选方法 `getRecommend` |
+| lib/features/home/presentation/home_sections.dart | 榜单按 `TopListGroup` 分组渲染；「为你推荐」区块消费 `getRecommend`，按其分组逐组渲染 |
 | lib/features/plugins/presentation/toplists_screen.dart | 榜单页按分组渲染 |
 | docs/plugin-template.js | 改为指向本文档的占位说明 |
 
-## 12. 模板项目 modules/pomelo-plugin
+## 12. 模板项目 packages/pomelo-plugin
 
 > 该目录是**独立仓库**，不纳入主项目版本管理（主仓库 `.gitignore` 已排除）。
-> 本地开发时检出到 `modules/pomelo-plugin` 即可。
+> 本地开发时检出到 `packages/pomelo-plugin` 即可。
 
 ```text
-modules/pomelo-plugin/
+packages/pomelo-plugin/
 ├── package.json          # build / test；"pm": { "apiVersion": 1 }
 ├── tsconfig.json
 ├── src/
@@ -546,7 +553,7 @@ modules/pomelo-plugin/
 └── README.md             # 从 clone 到装进 App 的完整步骤
 ```
 
-- 不是 Dart 包，不进 `pubspec.yaml`；modules/PATCHES.md 开头注明它是独立仓库的工具项目。
+- 不是 Dart 包，不进 `pubspec.yaml`；packages/PATCHES.md 开头注明它是独立仓库的工具项目。
 - Flutter 侧 `test/plugins/pm_template_contract_test.dart`：用真实 `PomeloPluginRuntime` 加载模板 `dist/plugin.js`，断言声明解析、搜索、取链通过；模板未检出或未构建时自动跳过。
 - 模板仓库 CI：`npm ci → npm run build → npm test`。需要跑 Dart 契约测试时，先检出模板仓库再执行 `flutter test`。
 
@@ -569,11 +576,11 @@ modules/pomelo-plugin/
 3. 两个声明同一 shared key 的插件，搜索结果按 identity 合并、队列去重生效。
 4. 老 MusicFree / LX 插件行为与改动前完全一致。
 5. `flutter analyze` 无告警，契约测试与全部单测通过。
-6. 插件返回 `TopListGroup[]` 时首页与榜单页按组展示；实现 `getRecommend` 的插件在首页出现「为你推荐」区块。
+6. 插件返回 `TopListGroup[]` 时首页与榜单页按组展示；实现 `getRecommend` 的插件在首页出现推荐区块，返回扁平 `Sheet[]` 兜底为一个「为你推荐」区块，返回 `RecommendGroup[]` 时逐组展示。
 
 ## 15. 实施顺序
 
-1. 本文档 + `modules/pomelo-plugin`（不动宿主，先能产出合法插件）。
+1. 本文档 + `packages/pomelo-plugin`（不动宿主，先能产出合法插件）。
 2. `pm` 注入、`definePlugin` 捕获、`PomeloDefinition` 校验。
 3. ctx 桥 + v1 调用的 14 个方法适配。
 4. 安装校验、设置表单、徽章、错误码分流、identity 去重。

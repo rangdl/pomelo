@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:pomelo/features/plugins/runtime/pomelo_plugin_runtime.dart';
+import 'package:pomelo/shared/models/track.dart';
 import 'package:quickjs_engine/extensions/xhr.dart';
 
 /// 端到端跑通 `scripts/` 下的两个**真实**音源脚本：
@@ -86,19 +87,19 @@ void main() {
         return;
       }
       final res = await rt.search('周杰伦', type: 'music');
-      final list = res['data'] as List;
+      final list = res.data;
       expect(list, isNotEmpty, reason: '搜索应返回结果');
 
-      final first = Map<String, dynamic>.from(list.first as Map);
+      final first = list.first as Track;
       // ignore: avoid_print
-      print('qs 搜索首条: ${first['title']} - ${first['artist']}');
+      print('qs 搜索首条: ${first.title} - ${first.artist}');
 
       final src = await rt.getMediaSource(first, '320k');
       expect(src, isNotNull, reason: '应返回播放地址');
-      expect(src!['url'], isA<String>());
-      expect(src['url'], startsWith('http'));
+      expect(src!.url, isA<String>());
+      expect(src.url, startsWith('http'));
       // ignore: avoid_print
-      print('qs 播放直链: ${src['url']}');
+      print('qs 播放直链: ${src.url}');
     }, timeout: longTimeout);
   });
 
@@ -131,19 +132,23 @@ void main() {
         return;
       }
       final src = await rt.getMediaSource(
-        {
-          'id': '7568318335513184283',
-          'songmid': '7568318335513184283',
-          'name': '周杰伦新歌',
-          'singer': '李晨阳',
-          'albumName': '周杰伦新歌',
-          'interval': '03:27',
-        },
+        Track(
+          id: '7568318335513184283',
+          title: '周杰伦新歌',
+          raw: {
+            'id': '7568318335513184283',
+            'songmid': '7568318335513184283',
+            'name': '周杰伦新歌',
+            'singer': '李晨阳',
+            'albumName': '周杰伦新歌',
+            'interval': '03:27',
+          },
+        ),
         'high',
         sourceKey: 'qs',
       );
       expect(src, isNotNull);
-      final url = src!['url'];
+      final url = src!.url;
       expect(url, startsWith('http'));
       // ignore: avoid_print
       print('LX 播放直链: $url');

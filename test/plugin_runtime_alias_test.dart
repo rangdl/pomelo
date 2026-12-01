@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pomelo/features/plugins/domain/plugin_record.dart';
 import 'package:pomelo/features/plugins/runtime/pomelo_plugin_runtime.dart';
+import 'package:pomelo/shared/models/track.dart';
 
 /// 跨插件兜底时，曲目来自自有格式插件（title/artist/album/duration），
 /// LX 脚本却按 songmid/hash/name/singer/albumName/interval 取值。
@@ -28,21 +29,25 @@ void main() {
     expect(rt.initialized, isTrue, reason: rt.initError ?? '');
 
     final source = await rt.getMediaSource(
-      {
-        'id': 'abc',
-        'title': '标题',
-        'artist': '歌手',
-        'album': '专辑',
-        'duration': 245,
-        // 宿主内部标记必须被剔除，不能传给脚本。
-        '_pluginId': 'other',
-        '_sourceKey': 'kw',
-      },
+      Track(
+        id: 'abc',
+        title: '标题',
+        raw: {
+          'id': 'abc',
+          'title': '标题',
+          'artist': '歌手',
+          'album': '专辑',
+          'duration': 245,
+          // 宿主内部标记必须被剔除，不能传给脚本。
+          '_pluginId': 'other',
+          '_sourceKey': 'kw',
+        },
+      ),
       'high',
       sourceKey: 'kw',
     );
 
-    final url = Uri.parse(source!['url'] as String);
+    final url = Uri.parse(source!.url);
     final fields = Uri.decodeComponent(url.path.substring(1)).split('|');
     expect(fields[0], 'abc'); // songmid ← id
     expect(fields[1], 'abc'); // hash ← id
@@ -78,12 +83,16 @@ void main() {
     await rt.loadPlugin(_argEchoScript, name: 'args');
 
     final source = await rt.getMediaSource(
-      {'id': 'abc', '_pluginId': 'x'},
+      Track(
+        id: 'abc',
+        title: 'abc',
+        raw: {'id': 'abc', '_pluginId': 'x'},
+      ),
       'high',
       sourceKey: 'kw',
     );
     // 脚本把 arguments.length 与 musicItem.sourceKey 一起回显。
-    expect(source!['url'], 'https://example.test/2|kw');
+    expect(source!.url, 'https://example.test/2|kw');
   });
 
   test('支持的搜索类型从 supportedSearchType 反射，缺省不限制', () async {
@@ -93,10 +102,10 @@ void main() {
 
     expect(loaded.supportedSearchTypes, ['music']);
     // 声明外的类型被裁剪成空，且不打网络。
-    expect((await rt.search('x', type: 'sheet'))['data'], isEmpty);
-    expect((await rt.search('x', type: 'music'))['data'], isNotEmpty);
+    expect((await rt.search('x', type: 'sheet')).data, isEmpty);
+    expect((await rt.search('x', type: 'music')).data, isNotEmpty);
     // isEnd 缺省视为已到末页。
-    expect((await rt.search('x', type: 'music'))['isEnd'], isTrue);
+    expect((await rt.search('x', type: 'music')).isEnd, isTrue);
   });
 }
 

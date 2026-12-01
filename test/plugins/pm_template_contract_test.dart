@@ -4,17 +4,18 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pomelo/features/plugins/domain/plugin_definition.dart';
 import 'package:pomelo/features/plugins/runtime/pomelo_plugin_runtime.dart';
+import 'package:pomelo/shared/models/track.dart';
 
-/// PM 模板契约测试：用真实运行时加载 `modules/pomelo-plugin/dist/plugin.js`。
+/// PM 模板契约测试：用真实运行时加载 `packages/pomelo-plugin/dist/plugin.js`。
 ///
-/// 前置条件：先在 modules/pomelo-plugin 下执行 `npm run build`。
+/// 前置条件：先在 packages/pomelo-plugin 下执行 `npm run build`。
 /// CI 顺序：`npm ci → npm run build → flutter test`。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   // 模板项目是独立仓库：未检出或未构建时跳过，避免主仓库 CI 失败。
   final templateReady = File(
-    'modules/pomelo-plugin/dist/plugin.js',
+    'packages/pomelo-plugin/dist/plugin.js',
   ).existsSync();
 
   late HttpServer server;
@@ -53,7 +54,7 @@ void main() {
     'PM 模板：声明解析、搜索、取链、歌词',
     () async {
     final source = File(
-      'modules/pomelo-plugin/dist/plugin.js',
+      'packages/pomelo-plugin/dist/plugin.js',
     ).readAsStringSync();
     final rt = await PomeloPluginRuntime.create();
     addTearDown(rt.dispose);
@@ -83,15 +84,20 @@ void main() {
     expect(definition.settingsSchema.length, 3);
 
     final search = await rt.search('测试');
-    expect(search['data'], isA<List>());
-    expect((search['data'] as List).first['title'], '歌名');
+    expect(search.data, isA<List>());
+    expect((search.data.first as Track).title, '歌名');
 
-    final media = await rt.getMediaSource({'id': '1'}, '320k');
+    final media = await rt.getMediaSource(
+      Track(id: '1', title: '1', raw: {'id': '1'}),
+      '320k',
+    );
     expect(media, isNotNull);
-    expect(media!['url'], 'https://mock/a.mp3');
+    expect(media!.url, 'https://mock/a.mp3');
 
-    final lyric = await rt.getLyric({'id': '1'});
-    expect('$lyric', contains('[00:00.00]'));
+    final lyric = await rt.getLyric(
+      Track(id: '1', title: '1', raw: {'id': '1'}),
+    );
+    expect(lyric!.content, contains('[00:00.00]'));
     },
     skip: templateReady ? null : '模板项目未检出或未构建',
   );

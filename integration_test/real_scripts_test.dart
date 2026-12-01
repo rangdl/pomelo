@@ -2,6 +2,7 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:pomelo/features/plugins/runtime/pomelo_plugin_runtime.dart';
+import 'package:pomelo/shared/models/track.dart';
 
 /// 真机集成测试：在 Android 设备上用真实 JS 运行时（APK 内打包的 quickjs 原生库）
 /// + 真实网络，端到端跑通 `scripts/` 下的两个真实音源脚本：
@@ -42,19 +43,19 @@ void main() {
 
     test('搜索 -> getMediaSource 取到播放直链', () async {
       final res = await rt.search('周杰伦', type: 'music');
-      final list = res['data'] as List;
+      final list = res.data;
       expect(list, isNotEmpty, reason: '搜索应返回结果');
 
-      final first = Map<String, dynamic>.from(list.first as Map);
+      final first = list.first as Track;
       // ignore: avoid_print
-      print('[真机] qs 搜索首条: ${first['title']} - ${first['artist']}');
+      print('[真机] qs 搜索首条: ${first.title} - ${first.artist}');
 
       final src = await rt.getMediaSource(first, '320k');
       expect(src, isNotNull, reason: '应返回播放地址');
-      expect(src!['url'], isA<String>());
-      expect(src['url'], startsWith('http'));
+      expect(src!.url, isA<String>());
+      expect(src.url, startsWith('http'));
       // ignore: avoid_print
-      print('[真机] qs 播放直链: ${src['url']}');
+      print('[真机] qs 播放直链: ${src.url}');
     }, timeout: longTimeout);
   });
 
@@ -83,19 +84,23 @@ void main() {
 
     test('取播放地址（汽水 qs，端到端走后端令牌 + 取链）', () async {
       final src = await rt.getMediaSource(
-        {
-          'id': '7568318335513184283',
-          'songmid': '7568318335513184283',
-          'name': '周杰伦新歌',
-          'singer': '李晨阳',
-          'albumName': '周杰伦新歌',
-          'interval': '03:27',
-        },
+        Track(
+          id: '7568318335513184283',
+          title: '周杰伦新歌',
+          raw: {
+            'id': '7568318335513184283',
+            'songmid': '7568318335513184283',
+            'name': '周杰伦新歌',
+            'singer': '李晨阳',
+            'albumName': '周杰伦新歌',
+            'interval': '03:27',
+          },
+        ),
         'high',
         sourceKey: 'qs',
       );
       expect(src, isNotNull);
-      final url = src!['url'];
+      final url = src!.url;
       expect(url, startsWith('http'));
       // ignore: avoid_print
       print('[真机] LX 播放直链: $url');

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:pomelo/features/plugins/runtime/pomelo_plugin_runtime.dart';
+import 'package:pomelo/shared/models/track.dart';
 import 'package:quickjs_engine/extensions/xhr.dart';
 
 /// 验证「插件取链失败 → LX 同源兜底」链路的可行性：
@@ -68,19 +69,19 @@ void main() {
 
         // 1) 插件搜索拿真实曲目（取链失败无妨，兜底不依赖插件取链）。
         final rt = await PomeloPluginRuntime.create();
-        late Map<String, dynamic> first;
+        late Track first;
         try {
           await rt.loadPlugin(pluginFile.readAsStringSync(), name: file);
           final res = await rt.search(term);
-          final list = res['data'] as List;
+          final list = res.data;
           if (list.isEmpty) {
             markTestSkipped('$file 无搜索结果，跳过');
             return;
           }
-          first = Map<String, dynamic>.from(list.first as Map);
+          first = list.first as Track;
           // ignore: avoid_print
           print(
-            '[$file] 搜到: ${first['title']} - ${first['artist']} id=${first['id']}',
+            '[$file] 搜到: ${first.title} - ${first.artist} id=${first.id}',
           );
         } finally {
           rt.dispose();
@@ -97,16 +98,22 @@ void main() {
           expect(lx.sources.keys, contains(lxSource));
 
           final src = await lx.getMediaSource(
-            {
-              'songmid': '${first['id'] ?? ''}',
-              'hash': '${first['hash'] ?? first['id'] ?? ''}',
-              'name': '${first['title'] ?? ''}',
-              'singer': '${first['artist'] ?? ''}',
-            },
+            Track(
+              id: first.id,
+              title: first.title,
+              artists: first.artists,
+              raw: {
+                ...first.raw,
+                'songmid': first.id,
+                'hash': '${first.raw['hash'] ?? first.id}',
+                'name': first.title,
+                'singer': first.artist,
+              },
+            ),
             'high',
             sourceKey: lxSource,
           );
-          final url = src?['url'];
+          final url = src?.url;
           expect(url, isA<String>());
           expect(url as String, startsWith('http'));
           // ignore: avoid_print

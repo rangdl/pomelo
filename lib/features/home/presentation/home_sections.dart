@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../shared/layout/window_class.dart';
+import '../../../shared/models/media_item.dart';
+import '../../../shared/models/track.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/settings/open_player_on_play.dart';
 import '../../../shared/widgets/top_toast.dart';
@@ -10,7 +12,6 @@ import '../../../shared/widgets/widgets.dart';
 import '../../playback/application/player_actions.dart';
 import '../../playback/presentation/player_sheet.dart';
 import '../../plugins/domain/plugin_record.dart';
-import '../../plugins/domain/track_origin.dart';
 import '../../plugins/presentation/discover_providers.dart';
 import '../../plugins/presentation/plugin_providers.dart';
 import '../../plugins/presentation/toplists_providers.dart';
@@ -112,18 +113,17 @@ class HomeCoverSection extends StatelessWidget {
   });
 
   final String title;
-  final List<Map<String, dynamic>> items;
+  final List<MediaItem> items;
   final VoidCallback onMore;
 
   /// 是否有独立「更多」页；推荐位没有目录页时置 false。
   final bool showMore;
 
   /// 打开条目详情（榜单 → 榜单歌曲页，歌单 → 歌单页）。
-  final void Function(Map<String, dynamic> item) onOpen;
+  final void Function(MediaItem item) onOpen;
 
   /// 单条目时把条目内歌曲拉出来展示。
-  final Future<List<Map<String, dynamic>>> Function(Map<String, dynamic> item)
-  trackLoader;
+  final Future<List<Track>> Function(MediaItem item) trackLoader;
 
   @override
   Widget build(BuildContext context) {
@@ -149,8 +149,8 @@ class HomeCoverSection extends StatelessWidget {
 class _CoverStrip extends StatelessWidget {
   const _CoverStrip({required this.items, required this.onOpen});
 
-  final List<Map<String, dynamic>> items;
-  final void Function(Map<String, dynamic> item) onOpen;
+  final List<MediaItem> items;
+  final void Function(MediaItem item) onOpen;
 
   /// 封面边长与文字区的实际高度（用固定尺寸而不是比例，避免不同屏幕下
   /// 网格单元格被算矮导致 PosterCard 溢出）。
@@ -197,16 +197,16 @@ class _Cell extends StatelessWidget {
     required this.onOpen,
   });
 
-  final Map<String, dynamic> item;
+  final MediaItem item;
   final double size;
   final double height;
-  final void Function(Map<String, dynamic> item) onOpen;
+  final void Function(MediaItem item) onOpen;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final cover = trackArtwork(item);
-    final desc = '${item['description'] ?? item['playCount'] ?? ''}';
+    final cover = item.artwork;
+    final desc = item.description;
     return SizedBox(
       width: size,
       height: height,
@@ -240,7 +240,7 @@ class _Cell extends StatelessWidget {
             ),
             const SizedBox(height: AppSpacing.xs + 2),
             Text(
-              '${item['title'] ?? item['name'] ?? '未命名'}',
+              item.title.isEmpty ? '未命名' : item.title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
@@ -272,16 +272,15 @@ class _Cell extends StatelessWidget {
 class _SingleItemTracks extends ConsumerStatefulWidget {
   const _SingleItemTracks({required this.item, required this.loader});
 
-  final Map<String, dynamic> item;
-  final Future<List<Map<String, dynamic>>> Function(Map<String, dynamic> item)
-  loader;
+  final MediaItem item;
+  final Future<List<Track>> Function(MediaItem item) loader;
 
   @override
   ConsumerState<_SingleItemTracks> createState() => _SingleItemTracksState();
 }
 
 class _SingleItemTracksState extends ConsumerState<_SingleItemTracks> {
-  List<Map<String, dynamic>>? _tracks;
+  List<Track>? _tracks;
   Object? _error;
 
   @override
@@ -368,7 +367,7 @@ class _SingleItemTracksState extends ConsumerState<_SingleItemTracks> {
     );
   }
 
-  Future<void> _play(List<Map<String, dynamic>> tracks, int index) async {
+  Future<void> _play(List<Track> tracks, int index) async {
     try {
       await ref.read(playerActionsProvider).playFromList(tracks, index);
       if (mounted && ref.read(openPlayerOnPlayProvider)) {
@@ -384,7 +383,7 @@ class _SingleItemTracksState extends ConsumerState<_SingleItemTracks> {
 class _TrackCell extends StatelessWidget {
   const _TrackCell({required this.item, required this.onTap});
 
-  final Map<String, dynamic> item;
+  final Track item;
   final VoidCallback onTap;
 
   static const double _cover = 32;
@@ -403,7 +402,7 @@ class _TrackCell extends StatelessWidget {
               width: _cover,
               height: _cover,
               child: CoverImage(
-                url: trackArtwork(item),
+                url: item.artwork,
                 decodeWidth: _cover,
                 iconSize: 16,
               ),
@@ -412,7 +411,7 @@ class _TrackCell extends StatelessWidget {
           const SizedBox(width: AppSpacing.sm),
           Expanded(
             child: Text(
-              '${item['title'] ?? '未知'}',
+              item.title.isEmpty ? '未知' : item.title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
@@ -434,9 +433,8 @@ class _TrackCell extends StatelessWidget {
 
 /// 首页榜单区块。
 ///
-/// 插件 `getTopLists` 可返回 `TopList[]` 或分组的 `TopListGroup[]`，运行时
-/// 统一成 `[{title, items}]`；这里按分组各铺一个封面区块，右上角「更多」
-/// 进完整榜单页。
+/// 运行时把插件返回的 TopList / TopListGroup 统一成
+/// `[{title, items}]`；这里按分组各铺一个封面区块，右上角「更多」进完整榜单页。
 class HomeTopListSection extends ConsumerWidget {
   const HomeTopListSection({super.key});
 
@@ -451,13 +449,9 @@ class HomeTopListSection extends ConsumerWidget {
       data: (groups) {
         final sections = <Widget>[];
         for (final group in groups) {
-          final items = (group['items'] as List?)
-                  ?.whereType<Map>()
-                  .map((e) => e.cast<String, dynamic>())
-                  .toList() ??
-              const <Map<String, dynamic>>[];
+          final items = group.items;
           if (items.isEmpty) continue;
-          final groupTitle = '${group['title'] ?? ''}'.trim();
+          final groupTitle = group.title.trim();
           sections.add(
             HomeCoverSection(
               title: groupTitle.isEmpty ? '榜单' : groupTitle,
@@ -477,14 +471,14 @@ class HomeTopListSection extends ConsumerWidget {
     );
   }
 
-  Future<List<Map<String, dynamic>>> _loadTopListTracks(
+  Future<List<Track>> _loadTopListTracks(
     WidgetRef ref,
     PluginRecord plugin,
-    Map<String, dynamic> item,
+    MediaItem item,
   ) async {
     final rt = await ref.read(pluginRuntimeProvider(plugin.id).future);
     final page = await rt.getTopListDetailPage(item, page: 1);
-    return page.data.map((s) => tagTrackOrigin(s, plugin)).toList();
+    return page.data;
   }
 }
 
@@ -495,7 +489,7 @@ class HomeTopListSection extends ConsumerWidget {
 Future<void> openTopList(
   BuildContext context,
   PluginRecord plugin,
-  Map<String, dynamic> item,
+  MediaItem item,
 ) {
   return context.push(
     '/toplist-detail',
@@ -522,24 +516,31 @@ class HomeRecommendSection extends ConsumerWidget {
     return items.when(
       loading: () => const SizedBox.shrink(),
       error: (_, _) => const SizedBox.shrink(),
-      data: (sheets) {
-        if (sheets.isEmpty) return const SizedBox.shrink();
-        return HomeCoverSection(
-          title: '为你推荐',
-          items: sheets,
-          showMore: false,
-          onMore: () {},
-          onOpen: (sheet) => context.push('/sheet', extra: sheet),
-          trackLoader: (sheet) => _loadSheetTracks(ref, plugin, sheet),
+      data: (groups) {
+        final visible = groups.where((g) => g.items.isNotEmpty).toList();
+        if (visible.isEmpty) return const SizedBox.shrink();
+        // 每组独立成一个区块：组内只有一个条目时直接列歌曲，多个条目时铺封面。
+        return Column(
+          children: [
+            for (final group in visible)
+              HomeCoverSection(
+                title: group.title.isEmpty ? '为你推荐' : group.title,
+                items: group.items,
+                showMore: false,
+                onMore: () {},
+                onOpen: (sheet) => context.push('/sheet', extra: sheet),
+                trackLoader: (sheet) => _loadSheetTracks(ref, plugin, sheet),
+              ),
+          ],
         );
       },
     );
   }
 
-  Future<List<Map<String, dynamic>>> _loadSheetTracks(
+  Future<List<Track>> _loadSheetTracks(
     WidgetRef ref,
     PluginRecord plugin,
-    Map<String, dynamic> sheet,
+    MediaItem sheet,
   ) async {
     final res = await ref
         .read(playerActionsProvider)
@@ -576,10 +577,10 @@ class HomeSheetSection extends ConsumerWidget {
     );
   }
 
-  Future<List<Map<String, dynamic>>> _loadSheetTracks(
+  Future<List<Track>> _loadSheetTracks(
     WidgetRef ref,
     PluginRecord plugin,
-    Map<String, dynamic> sheet,
+    MediaItem sheet,
   ) async {
     final res = await ref
         .read(playerActionsProvider)

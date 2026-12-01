@@ -3,52 +3,44 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../shared/layout/window_class.dart';
+import '../../../shared/models/media_item.dart';
+import '../../../shared/models/track.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../../playback/application/player_actions.dart';
+import '../compat/media_adapter.dart';
 import '../domain/plugin_record.dart';
 import 'plugin_providers.dart';
 import 'track_list_view.dart';
 
-/// 从条目上的 `_pluginId` 解析出来源插件。
-PluginRecord? pluginOf(WidgetRef ref, Map<String, dynamic> item) {
+/// 按插件 id 找出来源插件（已移除/停用时返回 null）。
+PluginRecord? _pluginOf(WidgetRef ref, String? pluginId) {
   final repo = ref.watch(pluginRepositoryProvider).value;
-  final id = item['_pluginId'];
-  if (repo == null || id is! String) return null;
-  return repo.plugins.where((p) => p.id == id).firstOrNull;
-}
-
-String _text(
-  Map<String, dynamic> item,
-  List<String> keys, [
-  String fallback = '',
-]) {
-  for (final k in keys) {
-    final v = item[k];
-    if (v != null && '$v'.trim().isNotEmpty) return '$v';
-  }
-  return fallback;
+  if (repo == null || pluginId == null) return null;
+  return repo.plugins.where((p) => p.id == pluginId).firstOrNull;
 }
 
 /// 歌单详情。
 class SheetScreen extends ConsumerWidget {
   const SheetScreen({super.key, required this.item});
 
-  final Map<String, dynamic> item;
+  /// 由路由 extra 传入；缺失时按「内容不可用」处理。
+  final MediaItem? item;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final title = _text(item, const ['title', 'name'], '歌单');
-    final plugin = pluginOf(ref, item);
-    if (plugin == null) return _Unavailable(title: title);
+    final item = this.item;
+    if (item == null) return const _Unavailable(title: '');
+    final plugin = _pluginOf(ref, item.pluginId);
+    if (plugin == null) return _Unavailable(title: item.title);
     final actions = ref.read(playerActionsProvider);
     return Scaffold(
-      appBar: AppBar(title: Text(title)),
+      appBar: AppBar(title: Text(item.title.isEmpty ? '歌单' : item.title)),
       body: TrackListView(
         header: CollectionHeader(
-          title: title,
-          subtitle: _text(item, const ['description', 'desc']),
-          coverUrl: trackArtwork(item),
+          title: item.title.isEmpty ? '歌单' : item.title,
+          subtitle: item.description,
+          coverUrl: item.artwork,
         ),
         loader: (page) => actions.fetchSheetSongs(plugin, item, page: page),
       ),
@@ -60,48 +52,39 @@ class SheetScreen extends ConsumerWidget {
 class AlbumScreen extends ConsumerWidget {
   const AlbumScreen({super.key, required this.item});
 
-  final Map<String, dynamic> item;
+  /// 由路由 extra 传入；缺失时按「内容不可用」处理。
+  final MediaItem? item;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final title = _text(item, const ['title', 'name'], '专辑');
-    final plugin = pluginOf(ref, item);
-    if (plugin == null) return _Unavailable(title: title);
+    final item = this.item;
+    if (item == null) return const _Unavailable(title: '');
+    final plugin = _pluginOf(ref, item.pluginId);
+    if (plugin == null) return _Unavailable(title: item.title);
     final actions = ref.read(playerActionsProvider);
-    final artistName = _text(item, const ['artist', 'artistName']);
-    final date = _text(item, const ['date', 'releaseDate', 'publishTime']);
-    // 专辑条目自带歌手 id 时提供「查看歌手」入口(部分插件才有)。
-    final rawArtist = item['artist'];
-    final artistId =
-        item['artistId'] ?? (rawArtist is Map ? rawArtist['id'] : null);
+    final album = item is AlbumItem ? item : null;
+    final artistItem = album == null ? null : artistFromAlbum(album);
     return Scaffold(
-      appBar: AppBar(title: Text(title)),
+      appBar: AppBar(title: Text(item.title.isEmpty ? '专辑' : item.title)),
       body: TrackListView(
         header: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             CollectionHeader(
-              title: title,
-              subtitle: [
-                artistName,
-                date,
-              ].where((e) => e.isNotEmpty).join(' · '),
-              coverUrl: trackArtwork(item),
+              title: item.title.isEmpty ? '专辑' : item.title,
+              subtitle: item.description,
+              coverUrl: item.artwork,
             ),
-            if (artistId != null)
+            if (artistItem != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: AppSpacing.sm),
                 child: TextButton.icon(
-                  onPressed: () => context.push(
-                    '/artist',
-                    extra: {
-                      'id': artistId,
-                      'name': artistName,
-                      '_pluginId': item['_pluginId'],
-                    },
-                  ),
+                  onPressed: () =>
+                      context.push('/artist', extra: artistItem),
                   icon: const Icon(Icons.person_rounded, size: 18),
-                  label: Text(artistName.isEmpty ? '查看歌手' : artistName),
+                  label: Text(
+                    artistItem.title.isEmpty ? '查看歌手' : artistItem.title,
+                  ),
                 ),
               ),
           ],
@@ -116,15 +99,17 @@ class AlbumScreen extends ConsumerWidget {
 class ArtistScreen extends ConsumerWidget {
   const ArtistScreen({super.key, required this.item});
 
-  final Map<String, dynamic> item;
+  /// 由路由 extra 传入；缺失时按「内容不可用」处理。
+  final MediaItem? item;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final name = _text(item, const ['name', 'title'], '歌手');
-    final plugin = pluginOf(ref, item);
-    if (plugin == null) return _Unavailable(title: name);
+    final item = this.item;
+    if (item == null) return const _Unavailable(title: '');
+    final plugin = _pluginOf(ref, item.pluginId);
+    if (plugin == null) return _Unavailable(title: item.title);
     final actions = ref.read(playerActionsProvider);
-    final avatar = _text(item, const ['avatar', 'artwork', 'coverImgUrl']);
+    final name = item.title.isEmpty ? '歌手' : item.title;
     return DefaultTabController(
       length: 2,
       child: Builder(
@@ -145,10 +130,10 @@ class ArtistScreen extends ConsumerWidget {
                       child: SizedBox(
                         width: 72,
                         height: 72,
-                        child: avatar.isEmpty
+                        child: item.artwork.isEmpty
                             ? _avatarPlaceholder(context)
                             : CoverImage(
-                                url: avatar,
+                                url: item.artwork,
                                 decodeWidth: 72,
                                 icon: Icons.person_rounded,
                                 iconSize: 30,
@@ -169,12 +154,9 @@ class ArtistScreen extends ConsumerWidget {
                               fontWeight: FontWeight.w700,
                             ),
                           ),
-                          if (_text(item, const [
-                            'fans',
-                            'description',
-                          ]).isNotEmpty)
+                          if (item.description.isNotEmpty)
                             Text(
-                              _text(item, const ['fans', 'description']),
+                              item.description,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -201,8 +183,17 @@ class ArtistScreen extends ConsumerWidget {
                   children: [
                     TrackListView(
                       emptyHint: '暂无单曲',
-                      loader: (page) =>
-                          actions.fetchArtistWorks(plugin, item, page: page),
+                      loader: (page) async {
+                        final res = await actions.fetchArtistWorks(
+                          plugin,
+                          item,
+                          page: page,
+                        );
+                        return (
+                          data: res.data.whereType<Track>().toList(),
+                          isEnd: res.isEnd,
+                        );
+                      },
                     ),
                     _ArtistAlbums(plugin: plugin, artist: item),
                   ],
@@ -230,14 +221,14 @@ class _ArtistAlbums extends ConsumerStatefulWidget {
   const _ArtistAlbums({required this.plugin, required this.artist});
 
   final PluginRecord plugin;
-  final Map<String, dynamic> artist;
+  final MediaItem artist;
 
   @override
   ConsumerState<_ArtistAlbums> createState() => _ArtistAlbumsState();
 }
 
 class _ArtistAlbumsState extends ConsumerState<_ArtistAlbums> {
-  final List<Map<String, dynamic>> _items = [];
+  final List<MediaItem> _items = [];
   int _page = 0;
   bool _end = false;
   bool _loading = false;
@@ -267,7 +258,7 @@ class _ArtistAlbumsState extends ConsumerState<_ArtistAlbums> {
       if (!mounted) return;
       setState(() {
         _page += 1;
-        _items.addAll(res.data);
+        _items.addAll(res.data.whereType<MediaItem>());
         _end = res.isEnd || res.data.isEmpty;
       });
     } catch (e) {
@@ -341,7 +332,7 @@ class _Unavailable extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(title)),
+      appBar: AppBar(title: Text(title.isEmpty ? '详情' : title)),
       body: const EmptyState(
         icon: Icons.extension_off_rounded,
         title: '插件不可用',

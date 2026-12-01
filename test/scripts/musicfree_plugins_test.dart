@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:pomelo/features/plugins/runtime/pomelo_plugin_runtime.dart';
+import 'package:pomelo/shared/models/track.dart';
 import 'package:quickjs_engine/extensions/xhr.dart';
 
 /// 端到端验证 `scripts/musicfree-plugins/` 下的**上游原样** MusicFree 插件：
@@ -97,15 +98,15 @@ void main() {
         }
 
         // 搜索（多关键词探测，取有结果的那个）
-        Map<String, dynamic>? hit;
+        Track? hit;
         String? usedTerm;
         for (final term in probe.terms) {
           final res = await rt.search(term, page: 1);
-          final data = (res['data'] as List);
+          final data = res.data;
           // ignore: avoid_print
           print('[${probe.file}] search("$term") => ${data.length} 条');
           if (data.isNotEmpty) {
-            hit = Map<String, dynamic>.from(data.first as Map);
+            hit = data.first as Track;
             usedTerm = term;
             break;
           }
@@ -132,16 +133,16 @@ void main() {
 
         // ignore: avoid_print
         print(
-          '[${probe.file}] 首条(${usedTerm!}): ${hit['title']} - ${hit['artist']}',
+          '[${probe.file}] 首条(${usedTerm!}): ${hit.title} - ${hit.artist}',
         );
 
         // 取播放地址（只对单曲型插件；部分插件需要真实 id）
         try {
           final src = await rt.getMediaSource(hit, 'standard');
           // ignore: avoid_print
-          print('[${probe.file}] getMediaSource => ${src?['url']}');
+          print('[${probe.file}] getMediaSource => ${src?.url}');
           expect(src, isNotNull);
-          expect(src!['url'], isA<String>());
+          expect(src!.url, isA<String>());
         } catch (e) {
           // ignore: avoid_print
           print('[${probe.file}] getMediaSource 跳过(需真实曲目): $e');

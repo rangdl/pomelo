@@ -220,8 +220,11 @@ plugin pipeline, so the macOS plugin's prebuilt dylib isn't auto-linked
 into the test process. Two fixes:
 
 ```bash
-# Option A: build it once. The Dart-side ffi.dart loader looks under
-#   packages/quickjs_engine/native/build/  next to your project.
+# Option A: build it once. The Dart-side ffi.dart loader searches
+#   packages/quickjs_engine/native/build/ (including Release/ and Debug/),
+#   then the Flutter desktop build output (e.g.
+#   build/windows/x64/quickjs_engine_native/Debug/), so a previous
+#   `flutter run` / `flutter build` is often enough with no extra step.
 sh tool/build_native.sh
 
 # Option B: point at an arbitrary copy via env var.

@@ -1,12 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../../shared/models/track.dart';
 import '../ui/duration_fmt.dart';
 import '../ui/tokens.dart';
 import 'cover_image.dart';
-
-/// 从曲目 Map 中取封面 URL(各插件字段不统一,按常见 key 依次尝试)。
-String trackArtwork(Map<String, dynamic> item) =>
-    '${item['artwork'] ?? item['coverImgUrl'] ?? item['coverImg'] ?? item['cover'] ?? item['picUrl'] ?? ''}';
 
 /// 歌曲列表行:40×40 封面 + 标题 + 歌手。点击即播放,不带 chevron。
 ///
@@ -21,7 +18,7 @@ class TrackTile extends StatelessWidget {
     this.isPlaying = false,
   });
 
-  final Map<String, dynamic> item;
+  final Track item;
   final Widget? trailing;
   final VoidCallback? onTap;
 
@@ -34,9 +31,8 @@ class TrackTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final artwork = trackArtwork(item);
     final duration = _durationText();
-    final artist = '${item['artist'] ?? ''}';
+    final artist = item.artist;
     final subtitle = [
       if (artist.isNotEmpty) artist,
       if (duration.isNotEmpty) duration,
@@ -53,7 +49,11 @@ class TrackTile extends StatelessWidget {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              CoverImage(url: artwork, decodeWidth: coverSize, iconSize: 20),
+              CoverImage(
+                url: item.artwork,
+                decodeWidth: coverSize,
+                iconSize: 20,
+              ),
               if (isPlaying)
                 const ColoredBox(
                   color: Colors.black45,
@@ -68,7 +68,7 @@ class TrackTile extends StatelessWidget {
         ),
       ),
       title: Text(
-        '${item['title'] ?? '未知'}',
+        item.title.isEmpty ? '未知' : item.title,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
@@ -91,9 +91,8 @@ class TrackTile extends StatelessWidget {
   }
 
   String _durationText() {
-    final raw = item['duration'];
-    final seconds = raw is int ? raw : int.tryParse('${raw ?? ''}') ?? 0;
-    if (seconds <= 0) return '';
-    return formatDuration(Duration(seconds: seconds));
+    final duration = item.duration;
+    if (duration == null || duration <= Duration.zero) return '';
+    return formatDuration(duration);
   }
 }

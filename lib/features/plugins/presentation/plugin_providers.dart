@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/logging/app_logger.dart';
 import '../../../shared/settings/settings_store.dart';
+import '../compat/track_adapter.dart';
 import '../data/plugin_repository.dart';
 import '../domain/plugin_record.dart';
 import '../runtime/pomelo_plugin_runtime.dart';
@@ -110,6 +111,9 @@ final pluginRuntimeProvider =
         await rt.dispose();
         rethrow;
       }
+
+      // 注入归属信息：运行时据此把插件条目转成宿主模型（含 identity 规则）。
+      rt.origin = TrackOrigin.of(plugin);
 
       // 闲置回收：每个插件独占一个 Isolate，长期驻留会累积内存。
       // 每次调用都重置计时，10 分钟无活动即销毁实例（下次使用会重新加载）。

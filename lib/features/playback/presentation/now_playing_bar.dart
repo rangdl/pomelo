@@ -69,9 +69,9 @@ class NowPlayingBar extends ConsumerWidget {
     if (item == null) return const SizedBox.shrink();
     final player = ref.watch(audioPlayerProvider);
     final scheme = Theme.of(context).colorScheme;
-    final artwork = trackArtwork(item);
-    final title = '${item['title'] ?? '未知歌曲'}';
-    final artist = '${item['artist'] ?? ''}'.trim();
+    final artwork = item.artwork;
+    final title = item.title.isEmpty ? '未知歌曲' : item.title;
+    final artist = item.artist;
     final label = artist.isEmpty ? title : '$title - $artist';
     final stage = ref.watch(playbackStageProvider);
     // 点击后立即按用户意图显示，等播放器真实状态追上再交还。

@@ -48,8 +48,8 @@ app.*.map.json
 .widget_preview/
 
 # vendored quickjs_engine 构建缓存
-modules/quickjs_engine/android/.cxx/
-modules/quickjs_engine/native/build/
+packages/quickjs_engine/android/.cxx/
+packages/quickjs_engine/native/build/
 
 # iOS / CocoaPods
 **/ios/Pods/
@@ -61,6 +61,6 @@ modules/quickjs_engine/native/build/
 **/ios/Flutter/flutter_export_environment.sh
 
 # 插件模板是独立仓库，不纳入主项目版本管理
-modules/pomelo-plugin/
+packages/pomelo-plugin/
 # 抓包产物，不入库
 *.har

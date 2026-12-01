@@ -166,7 +166,7 @@ URL、没有主机名、没有曲目、没有插件，**用户报问题时给不
      '来源插件取链失败，转入兜底',
      fields: {
        'track': _trackLabel(item),      // 哪首歌
-       'plugin': owner.platform,        // 哪个插件
+       'plugin': item.pluginId ?? '未知',  // 哪个插件
        'kind': describeError(e),        // 错误归类
      },
      exception: e,

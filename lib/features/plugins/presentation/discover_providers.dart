@@ -1,8 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../shared/models/media_item.dart';
 import '../../playback/application/player_actions.dart';
 import '../domain/plugin_record.dart';
-import '../domain/track_origin.dart';
 import 'plugin_providers.dart';
 
 /// 当前可浏览「推荐歌单」的插件。
@@ -36,26 +36,19 @@ final recommendPluginProvider = Provider<PluginRecord?>((ref) {
   return list.where((p) => p.id == selectedId).firstOrNull;
 });
 
-/// 首页「为你推荐」预览：插件返回的推荐位（每日推荐 / 最近收听 / 我的歌单）。
+/// 首页「为你推荐」预览：插件返回的推荐位分组（每日推荐 / 最近收听 / 我的歌单）。
 final recommendPreviewProvider =
-    FutureProvider.family<List<Map<String, dynamic>>, String>((
-      ref,
-      pluginId,
-    ) async {
+    FutureProvider.family<List<RecommendGroup>, String>((ref, pluginId) async {
       final list = ref.watch(pluginListProvider).value ?? const [];
       final plugin = list.where((p) => p.id == pluginId).firstOrNull;
       if (plugin == null) return const [];
       final rt = await ref.watch(pluginRuntimeProvider(plugin.id).future);
-      final sheets = await rt.getRecommend();
-      return [for (final sheet in sheets) tagItemOrigin(sheet, plugin)];
+      return rt.getRecommend();
     });
 
 /// 首页推荐歌单预览：取第一个标签的第一页歌单（首页只展示少量）。
 final recommendSheetsPreviewProvider =
-    FutureProvider.family<List<Map<String, dynamic>>, String>((
-      ref,
-      pluginId,
-    ) async {
+    FutureProvider.family<List<MediaItem>, String>((ref, pluginId) async {
       final list = ref.watch(pluginListProvider).value ?? const [];
       final plugin = list.where((p) => p.id == pluginId).firstOrNull;
       if (plugin == null) return const [];

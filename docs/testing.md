@@ -4,29 +4,34 @@
 
 ```bash
 source ./env.sh   # 提供 FLUTTER_HOME 等本机路径
-export LIBQUICKJSC_TEST_PATH=$PWD/modules/quickjs_engine/native/build/libquickjs_c_bridge_plugin.so
 flutter test
 ```
 
-## 为什么必须设置 `LIBQUICKJSC_TEST_PATH`
+## 原生库怎么找（通常无需手动设置）
 
-插件运行时基于 QuickJS 的 FFI 原生库。`flutter test` 直接跑时，Dart 找不到
-`libquickjs_c_bridge_plugin.so`（Android）/`.dylib`（macOS）/`.dll`（Windows），
-所有依赖插件运行时的测试都会失败。
+插件运行时基于 QuickJS 的 FFI 原生库。`flutter test` 不会走 Flutter 的桌面打包流程
+（不执行插件 CMake、不把动态库拷到工作目录），所以 `_openTestLib` 会按以下顺序自动查找
+（见 `packages/quickjs_engine/lib/quickjs/ffi.dart`）：
 
-不设置该变量时的报错会明确提示如何构建与设置（见
-`modules/quickjs_engine/lib/quickjs/ffi.dart` 的 `_openTestLib`），不再是裸的
-`cannot open shared object file`。
+1. 环境变量 `LIBQUICKJSC_TEST_PATH` 指定的路径（显式覆盖，优先级最高）；
+2. `packages/quickjs_engine/native/build/`（手动 `cmake` 构建的产物，含 `Release`/`Debug` 子目录）；
+3. Flutter 桌面构建输出：`build/windows/x64/quickjs_engine_native/{Release,Debug}/`、
+   `build/windows/x64/runner/{Release,Debug}/`。
 
-## 首次构建原生库
+也就是说，只要本机 `flutter run -d windows` / `flutter build windows` 成功过一次，
+`flutter test` 就能直接复用那份 DLL，**不需要设置环境变量**。都不存在时报错会给出构建指引。
+
+## 首次构建原生库（可选）
+
+如果从未在本机构建过桌面版，也可以单独编译一份原生库：
 
 ```bash
-cd modules/quickjs_engine/native
+cd packages/quickjs_engine/native
 cmake -B build && cmake --build build
 ```
 
-产物在 `modules/quickjs_engine/native/build/` 下。之后设 `LIBQUICKJSC_TEST_PATH`
-指向它即可，无需每次重建。
+产物在 `packages/quickjs_engine/native/build/` 下，会被自动命中。也可以不构建，
+直接跑一次 `flutter build windows` 复用其产物。
 
 ## 真实脚本集成测试
 

@@ -6,22 +6,26 @@ import 'package:flutter/foundation.dart' show consolidateHttpClientResponseBytes
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/logging/app_logger.dart';
+import '../../../shared/models/comment.dart';
+import '../../../shared/models/lyric_doc.dart';
+import '../../../shared/models/media_item.dart';
+import '../../../shared/models/media_source.dart';
+import '../../../shared/models/track.dart';
 import '../../../shared/settings/audio_quality.dart';
 import '../../../shared/settings/playback_resilience.dart';
 import '../../../shared/settings/theme_mode.dart';
+import '../../plugins/compat/lyric_adapter.dart';
+import '../../plugins/compat/source_adapter.dart';
 import '../../plugins/data/plugin_repository.dart';
 import '../../plugins/domain/fallback_chain.dart';
 import '../../plugins/domain/plugin_record.dart';
 import '../../plugins/domain/source_keys.dart';
-import '../../plugins/domain/track_origin.dart';
 import '../../plugins/presentation/library_providers.dart';
 import '../../plugins/presentation/plugin_providers.dart';
 import '../../plugins/runtime/plugin_worker.dart' show PluginCallException;
 import '../../search/presentation/search_providers.dart';
 import '../data/audio_player_service.dart';
 import '../data/media_proxy_server.dart';
-import '../domain/direct_source.dart';
-import '../domain/lyric_fields.dart';
 import '../domain/play_mode.dart';
 import 'playback_generation.dart';
 import '../presentation/playback_providers.dart';
@@ -34,19 +38,11 @@ class ResolvedSource {
   final String url;
   final Map<String, String>? headers;
 
-  /// 插件显式指定的 UA（优先于 headers 里的 user-agent）。
+  /// 插件显式指定的 UA（已同时写进 headers，这里保留便于日志）。
   final String? userAgent;
 
   /// 插件回填的实际音质；未声明时为 null。
   final String? quality;
-}
-
-/// 一次歌词结果：原文 + 可选翻译（两者都是带时间戳的 LRC）。
-class LyricResult {
-  const LyricResult(this.raw, {this.translation});
-
-  final String raw;
-  final String? translation;
 }
 
 class PlayerActions {
@@ -74,17 +70,9 @@ class PlayerActions {
       final result = await rt.search(query, page: page, type: type);
       // 期间又发起了新的搜索，丢弃这次结果。
       if (generation != _searchGeneration) return;
-      final data = (result['data'] as List).cast<dynamic>();
-      final mapped = _dedupeTracks([
-        for (final e in data)
-          // 曲目与歌词条目本身就是可播放的单曲，走完整来源标记（含音源 key）；
-          // 歌单 / 专辑 / 歌手只标记平台与插件（官方对所有类型都写 platform）。
-          type == 'music' || type == 'lyric'
-              ? tagTrackOrigin(Map<String, dynamic>.from(e as Map), plugin)
-              : tagItemOrigin(Map<String, dynamic>.from(e as Map), plugin),
-      ]);
+      final mapped = _dedupeItems(result.data);
       // 记录是否还有下一页，供「加载更多」判断。
-      _searchHasMore = result['isEnd'] != true && mapped.isNotEmpty;
+      _searchHasMore = !result.isEnd && mapped.isNotEmpty;
       if (page <= 1) {
         results.set(AsyncValue.data(mapped));
       } else {
@@ -106,17 +94,20 @@ class PlayerActions {
   bool _searchHasMore = false;
   bool get searchHasMore => _searchHasMore;
 
-  /// 同一次返回内按 identity 去重；只有 PM 条目带 `_identity`。
-  static List<Map<String, dynamic>> _dedupeTracks(
-    List<Map<String, dynamic>> items,
-  ) {
+  /// 同一次返回内去重：曲目按宿主 identity，集合条目按「插件 + id」。
+  static List<Object> _dedupeItems(List<Object> items) {
     final seen = <String>{};
-    final out = <Map<String, dynamic>>[];
+    final out = <Object>[];
     for (final item in items) {
-      final identity = item['_identity'];
-      if (identity is String && identity.isNotEmpty && !seen.add(identity)) {
-        continue;
+      final String key;
+      if (item is Track) {
+        key = item.identity ?? '${item.pluginId ?? ''}:${item.id}';
+      } else if (item is MediaItem) {
+        key = '${item.pluginId ?? ''}:${item.id}';
+      } else {
+        key = '';
       }
+      if (key.isNotEmpty && key != ':' && !seen.add(key)) continue;
       out.add(item);
     }
     return out;
@@ -132,7 +123,7 @@ class PlayerActions {
   ///
   /// [auto] 为 true 表示这是「顺序播放自动切下一首」触发的：只有这种场景
   /// 才会累计连续失败数并在达到上限时停止，用户手动点播不受影响。
-  Future<void> playItem(Map<String, dynamic> item, {bool auto = false}) async {
+  Future<void> playItem(Track item, {bool auto = false}) async {
     // 同步自增，保证「后点的歌」代次更高（不能放在 await 之后）。
     final generation = _gen.start();
     // 开启一条播放链路：从点歌到出声的所有日志都带同一个 trace。用
@@ -142,8 +133,8 @@ class PlayerActions {
         LogModule.playback,
         auto ? '自动切歌' : '开始播放',
         fields: {
-          'track': _trackLabel(item),
-          'plugin': '${item['_pluginId'] ?? '未知'}',
+          ..._trackFields(item),
+          'plugin': item.pluginId ?? '未知',
           'quality': _ref.read(audioQualityProvider).musicFreeValue,
         },
         trace: trace,
@@ -154,7 +145,7 @@ class PlayerActions {
 
   /// [playItem] 的实际流程（已进入 trace zone）。
   Future<void> _playItemBody(
-    Map<String, dynamic> item, {
+    Track item, {
     required bool auto,
     required int generation,
   }) async {
@@ -207,12 +198,13 @@ class PlayerActions {
         AppLogger.instance.info(
           LogModule.playback,
           '已开始播放',
-          fields: {'track': _trackLabel(item)},
+          fields: {..._trackFields(item)},
           trace: trace,
         );
         unawaited(prefetchNext());
-        final art = '${item['artwork'] ?? ''}';
-        if (art.isNotEmpty) unawaited(proxy.prefetchCover(art));
+        if (item.artwork.isNotEmpty) {
+          unawaited(proxy.prefetchCover(item.artwork));
+        }
         return;
       } catch (e) {
         if (_gen.isStale(generation)) return;
@@ -269,14 +261,14 @@ class PlayerActions {
           LogModule.resolve,
           '强制刷新后仍取链失败，放弃本次播放',
           fields: {
-            'track': _trackLabel(item),
-            'plugin': '${item['_pluginId'] ?? '未知'}',
+            ..._trackFields(item),
+            'plugin': item.pluginId ?? '未知',
             'kind': describeError(e2),
           },
           exception: e2,
           trace: trace,
         );
-        _toast('播放失败: ${item['title'] ?? ''}（$e2）');
+        _toast('播放失败: ${item.title}（$e2）');
         if (auto) _onAutoPlayResolveFailed();
         return;
       }
@@ -298,7 +290,8 @@ class PlayerActions {
       unawaited(prefetchNext());
     } catch (e) {
       if (_gen.isStale(generation)) return;
-      final wasLocal = MediaProxyServer.instance?.hadLocalAudio(cacheKey) ?? false;
+      final wasLocal =
+          MediaProxyServer.instance?.hadLocalAudio(cacheKey) ?? false;
       MediaLinkCache.instance?.remove(cacheKey);
       if (wasLocal) await MediaProxyServer.instance?.evictAudio(cacheKey);
       if (_gen.isStale(generation)) return;
@@ -322,17 +315,26 @@ class PlayerActions {
     }
   }
 
-  /// 日志用的曲目标签：歌名 - 歌手。只保留能定位的信息，避免日志行过长。
-  String _trackLabel(Map<String, dynamic> item) {
-    final title = '${item['title'] ?? ''}'.trim();
-    final artist = '${item['artist'] ?? ''}'.trim();
-    if (title.isEmpty) return '未知曲目';
-    return artist.isEmpty ? title : '$title - $artist';
+  /// 日志用的曲目字段：音源、歌名、歌手、曲目 id。
+  ///
+  /// 字段顺序固定为 source → track → artist → id，便于扫读和检索。
+  Map<String, String> _trackFields(Track? item) {
+    if (item == null) return const {};
+    final title = item.title.trim();
+    final artist = item.artist;
+    final id = item.id.trim();
+    final source = (item.sourceKey ?? '').trim();
+    return {
+      if (source.isNotEmpty) 'source': source,
+      'track': title.isEmpty ? '未知曲目' : title,
+      if (artist.isNotEmpty) 'artist': artist,
+      if (id.isNotEmpty) 'id': id,
+    };
   }
 
-  /// 该曲目是否走本地代理（有插件 id 或音源 key 才能兜底解析）。
-  bool _canProxyTrack(Map<String, dynamic> item) {
-    final owner = '${item['_pluginId'] ?? ''}';
+  /// 该曲目是否走本地代理（有来源插件 id 才能兜底解析）。
+  bool _canProxyTrack(Track item) {
+    final owner = item.pluginId ?? '';
     return owner.isNotEmpty;
   }
 
@@ -345,7 +347,7 @@ class PlayerActions {
   /// [isStale] 用于代次守卫：`refetch()` 可能走完整条兜底链（数十秒），期间
   /// 用户若点了新歌，旧请求不能再 `open` 旧曲顶掉新播放。返回 true 即放弃。
   Future<void> _openAndVerify(
-    Map<String, dynamic> item,
+    Track item,
     ResolvedSource source, {
     Future<ResolvedSource> Function()? refetch,
     bool Function()? isStale,
@@ -382,42 +384,36 @@ class PlayerActions {
   }
 
   /// 用已解析出的地址打开播放器（含本地代理登记与封面地址改写）。
-  Future<void> _openSource(
-    Map<String, dynamic> item,
-    ResolvedSource source,
-  ) async {
+  Future<void> _openSource(Track item, ResolvedSource source) async {
     final player = _ref.read(audioPlayerProvider);
     final proxyServer = MediaProxyServer.instance;
     // 虚拟路径（127.0.0.1 的 /stream/ 地址）已经由代理托管，不能再套一层。
     final alreadyProxied =
         proxyServer != null && source.url.startsWith(proxyServer.baseUrl);
-    final proxy = (!alreadyProxied && _canProxy(source.url))
-        ? proxyServer
-        : null;
+    final proxy = (!alreadyProxied && _canProxy(source.url)) ? proxyServer : null;
     // 有本地服务就让播放器只连 127.0.0.1：取链、防盗链头、边播边存都在服务端。
     final streamUrl = proxy == null
         ? source.url
         : proxy.streamUrl(_mediaKey(item), source.url, source.headers);
-    final art = '${item['artwork'] ?? ''}';
     // 封面只接受 http(s)：data: 内联图与本地路径交给系统媒体控件会取不到。
-    final coverUri = isRemoteHttpUrl(art)
-        ? Uri.tryParse(cachedArtworkUrl(art))
+    final coverUri = isRemoteHttpUrl(item.artwork)
+        ? Uri.tryParse(cachedArtworkUrl(item.artwork))
         : null;
     await player.open(
       streamUrl,
       headers: proxy == null ? source.headers : null,
       meta: MediaMeta(
-        id: '${item['id'] ?? source.url}',
-        title: '${item['title'] ?? '未知歌曲'}',
-        artist: '${item['artist'] ?? ''}',
-        album: '${item['album'] ?? ''}',
+        id: item.id.isNotEmpty ? item.id : source.url,
+        title: item.title.isEmpty ? '未知歌曲' : item.title,
+        artist: item.artist,
+        album: item.album,
         artUri: coverUri,
-        duration: _durationOf(item),
+        duration: item.duration,
       ),
     );
   }
 
-  void _recordHistory(Map<String, dynamic> item) {
+  void _recordHistory(Track item) {
     try {
       // 延迟读取，避免引入硬循环依赖；失败静默。
       _ref.read(historyProvider.notifier).record(item);
@@ -434,8 +430,8 @@ class PlayerActions {
   }
 
   /// 把「真正开始播放」通知给来源插件，用于平台侧的最近收听/播放历史。
-  Future<void> _reportPlay(Map<String, dynamic> item) async {
-    final pluginId = '${item['_pluginId'] ?? ''}';
+  Future<void> _reportPlay(Track item) async {
+    final pluginId = item.pluginId ?? '';
     if (pluginId.isEmpty) return;
     try {
       final repo = await _ref.read(pluginRepositoryProvider.future);
@@ -448,39 +444,29 @@ class PlayerActions {
     }
   }
 
-  Duration? _durationOf(Map<String, dynamic> item) {
-    final raw = item['duration'];
-    final secs = raw is int ? raw : int.tryParse('${raw ?? ''}');
-    if (secs == null || secs <= 0) return null;
-    return Duration(seconds: secs);
-  }
-
   /// 歌词缓存（曲目 id → 歌词，null 表示「确认无歌词」避免重复拉取）。
-  final Map<String, LyricResult?> _lyricCache = {};
+  final Map<String, LyricDoc?> _lyricCache = {};
 
   /// 获取歌词（原文 + 翻译）。
   ///
   /// 顺序与 MusicFree 官方一致：**条目自带歌词** → 来源插件的 `getLyric` →
   /// 按音源 key 找其它声明了 `getLyric` 的插件兜底。拿不到返回 null。
-  ///
-  /// 条目自带的 `rawLrc` / `lrc` 在官方是第一步就用的（`musicItem.rawLrc`），
-  /// 因为 `lyric` 搜索类型的条目在搜索阶段就带回了歌词，再问一次插件纯属浪费。
-  Future<LyricResult?> fetchLyric(Map<String, dynamic> item) async {
+  Future<LyricDoc?> fetchLyric(Track item) async {
     final cacheKey =
-        '${item['_pluginId'] ?? ''}:${item['id'] ?? item['title'] ?? ''}';
+        '${item.pluginId ?? ''}:${item.id.isNotEmpty ? item.id : item.title}';
     if (_lyricCache.containsKey(cacheKey)) return _lyricCache[cacheKey];
 
-    final embeddedLyricResult = await _embeddedLyric(item);
-    if (embeddedLyricResult != null && embeddedLyricResult.raw.isNotEmpty) {
-      _lyricCache[cacheKey] = embeddedLyricResult;
-      return embeddedLyricResult;
+    // 条目自带的歌词优先（歌词搜索类型在搜索阶段就带回了歌词）。
+    final embedded = embeddedLyricOf(item.raw);
+    if (embedded != null && !embedded.isEmpty) {
+      final materialized = await _materializeLyric(embedded);
+      _lyricCache[cacheKey] = materialized;
+      return materialized;
     }
 
     final repo = await _ref.read(pluginRepositoryProvider.future);
-
-    final ownerId = item['_pluginId'] as String?;
-    final sourceKey = _sourceKeyOf(repo, item);
-    final payload = stripTrackOrigin(item);
+    final ownerId = item.pluginId;
+    final sourceKey = item.sourceKey;
 
     final candidates = <PluginRecord>[];
     final owner = repo.plugins.where((p) => p.id == ownerId).firstOrNull;
@@ -501,21 +487,23 @@ class PlayerActions {
     for (final plugin in candidates) {
       try {
         final rt = await _ref.read(pluginRuntimeProvider(plugin.id).future);
-        final raw = await rt.getLyric(
-          payload,
+        final doc = await rt.getLyric(
+          item,
           sourceKey: sourceKey,
           timeout: const Duration(seconds: 30),
         );
-        final lyric = await _extractLyric(raw);
-        if (lyric != null && lyric.raw.isNotEmpty) {
-          _lyricCache[cacheKey] = lyric;
-          return lyric;
+        if (doc != null && !doc.isEmpty) {
+          final materialized = await _materializeLyric(doc);
+          if (materialized != null) {
+            _lyricCache[cacheKey] = materialized;
+            return materialized;
+          }
         }
       } catch (e) {
         AppLogger.instance.warn(
           LogModule.lyric,
           '插件获取歌词失败',
-          fields: {'plugin': plugin.platform, 'kind': describeError(e)},
+          fields: {'plugin': plugin.id, 'kind': describeError(e)},
           exception: e,
         );
       }
@@ -526,16 +514,14 @@ class PlayerActions {
   }
 
   /// 单曲详情（来源插件实现了 getMusicInfo 才有值）。
-  Future<Map<String, dynamic>?> fetchMusicInfo(
-    Map<String, dynamic> item,
-  ) async {
+  Future<Track?> fetchMusicInfo(Track item) async {
     final plugin = await _ownerPlugin(item);
     if (plugin == null || !plugin.supportedMethods.contains('getMusicInfo')) {
       return null;
     }
     try {
       final rt = await _ref.read(pluginRuntimeProvider(plugin.id).future);
-      return await rt.getMusicInfo(stripTrackOrigin(item));
+      return await rt.getMusicInfo(item);
     } catch (e) {
       AppLogger.instance.warn(
         LogModule.plugin,
@@ -551,15 +537,12 @@ class PlayerActions {
   ///
   /// `isEnd` 透传插件的分页信号，避免用「这一页是空的」来猜结束
   /// （部分平台的空页也可能还有下一页）。
-  Future<({List<Map<String, dynamic>> data, bool isEnd})> fetchMusicComments(
-    Map<String, dynamic> item, {
+  Future<({List<Comment> data, bool isEnd})> fetchMusicComments(
+    Track item, {
     int page = 1,
     String sort = 'hot',
   }) async {
-    const empty = (
-      data: <Map<String, dynamic>>[],
-      isEnd: true,
-    );
+    const empty = (data: <Comment>[], isEnd: true);
     final plugin = await _ownerPlugin(item);
     if (plugin == null ||
         !plugin.supportedMethods.contains('getMusicComments')) {
@@ -567,11 +550,7 @@ class PlayerActions {
     }
     try {
       final rt = await _ref.read(pluginRuntimeProvider(plugin.id).future);
-      return await rt.getMusicComments(
-        stripTrackOrigin(item),
-        page: page,
-        sort: sort,
-      );
+      return await rt.getMusicComments(item, page: page, sort: sort);
     } catch (e) {
       AppLogger.instance.warn(
         LogModule.plugin,
@@ -585,8 +564,8 @@ class PlayerActions {
 
   /// 导入分享链接（歌单/单曲），依次尝试支持导入的插件。
   ///
-  /// 返回带来源标记的曲目列表；没有插件能处理时返回空列表。
-  Future<List<Map<String, dynamic>>> importShared(String url) async {
+  /// 返回带来源信息的曲目列表；没有插件能处理时返回空列表。
+  Future<List<Track>> importShared(String url) async {
     final repo = await _ref.read(pluginRepositoryProvider.future);
     for (final plugin in repo.enabledPlugins) {
       final canSheet = plugin.supportedMethods.contains('importMusicSheet');
@@ -596,21 +575,17 @@ class PlayerActions {
         final rt = await _ref.read(pluginRuntimeProvider(plugin.id).future);
         if (canSheet) {
           final tracks = await rt.importMusicSheet(url);
-          if (tracks.isNotEmpty) {
-            return tracks.map((t) => tagTrackOrigin(t, plugin)).toList();
-          }
+          if (tracks.isNotEmpty) return tracks;
         }
         if (canItem) {
           final track = await rt.importMusicItem(url);
-          if (track != null) {
-            return [tagTrackOrigin(track, plugin)];
-          }
+          if (track != null) return [track];
         }
       } catch (e) {
         AppLogger.instance.warn(
           LogModule.plugin,
           '导入分享链接失败',
-          fields: {'plugin': plugin.platform, 'kind': describeError(e)},
+          fields: {'plugin': plugin.id, 'kind': describeError(e)},
           exception: e,
         );
       }
@@ -618,130 +593,79 @@ class PlayerActions {
     return const [];
   }
 
-  /// 推荐歌单标签。返回的每个标签都带 `_pluginId`，便于后续按插件拉歌单；
-  /// 同时带上 `platform`，与官方 `resetMediaItem` 一致（标签也算条目）。
-  Future<List<Map<String, dynamic>>> fetchRecommendSheetTags(
+  /// 推荐歌单标签。
+  Future<List<MediaItem>> fetchRecommendSheetTags(
     PluginRecord plugin,
   ) async {
     try {
       final rt = await _ref.read(pluginRuntimeProvider(plugin.id).future);
-      final tags = await rt.getRecommendSheetTags();
-      return [for (final t in tags) tagItemOrigin(t, plugin)];
+      return await rt.getRecommendSheetTags();
     } catch (e) {
       AppLogger.instance.warn(
         LogModule.plugin,
         '获取推荐歌单标签失败',
-        fields: {'plugin': plugin.platform, 'kind': describeError(e)},
+        fields: {'plugin': plugin.id, 'kind': describeError(e)},
         exception: e,
       );
       return const [];
     }
   }
 
-  /// 按标签分页获取推荐歌单（[tag] 为标签对象）。
-  Future<({List<Map<String, dynamic>> data, bool isEnd})> fetchRecommendSheets(
+  /// 按标签分页获取推荐歌单。
+  Future<({List<MediaItem> data, bool isEnd})> fetchRecommendSheets(
     PluginRecord plugin,
-    Map<String, dynamic> tag, {
+    MediaItem tag, {
     int page = 1,
   }) async {
     final rt = await _ref.read(pluginRuntimeProvider(plugin.id).future);
-    final res = await rt.getRecommendSheetsByTag(
-      stripTrackOrigin(tag),
-      page: page,
-    );
-    return (
-      data: [for (final s in res.data) tagItemOrigin(s, plugin)],
-      isEnd: res.isEnd,
-    );
+    return rt.getRecommendSheetsByTag(tag, page: page);
   }
 
   /// 歌单详情（歌曲列表）。
-  Future<({List<Map<String, dynamic>> data, bool isEnd})> fetchSheetSongs(
+  Future<({List<Track> data, bool isEnd})> fetchSheetSongs(
     PluginRecord plugin,
-    Map<String, dynamic> sheet, {
+    MediaItem sheet, {
     int page = 1,
   }) async {
     final rt = await _ref.read(pluginRuntimeProvider(plugin.id).future);
-    final res = await rt.getMusicSheetInfo(stripTrackOrigin(sheet), page: page);
-    return (
-      data: [for (final s in res.data) tagTrackOrigin(s, plugin)],
-      isEnd: res.isEnd,
-    );
+    return rt.getMusicSheetInfo(sheet, page: page);
   }
 
   /// 歌手作品（单曲 / 专辑）。
-  Future<({List<Map<String, dynamic>> data, bool isEnd})> fetchArtistWorks(
+  Future<({List<Object> data, bool isEnd})> fetchArtistWorks(
     PluginRecord plugin,
-    Map<String, dynamic> artist, {
+    MediaItem artist, {
     int page = 1,
     String type = 'music',
   }) async {
     final rt = await _ref.read(pluginRuntimeProvider(plugin.id).future);
-    final res = await rt.getArtistWorks(
-      stripTrackOrigin(artist),
-      page: page,
-      type: type,
-    );
-    return (
-      data: [
-        for (final s in res.data)
-          type == 'music'
-              ? tagTrackOrigin(s, plugin)
-              : tagItemOrigin(s, plugin),
-      ],
-      isEnd: res.isEnd,
-    );
+    return rt.getArtistWorks(artist, page: page, type: type);
   }
 
   /// 专辑详情（歌曲列表）。
-  Future<({List<Map<String, dynamic>> data, bool isEnd})> fetchAlbumSongs(
+  Future<({List<Track> data, bool isEnd})> fetchAlbumSongs(
     PluginRecord plugin,
-    Map<String, dynamic> album, {
+    MediaItem album, {
     int page = 1,
   }) async {
     final rt = await _ref.read(pluginRuntimeProvider(plugin.id).future);
-    final res = await rt.getAlbumInfo(stripTrackOrigin(album), page: page);
-    return (
-      data: [for (final s in res.data) tagTrackOrigin(s, plugin)],
-      isEnd: res.isEnd,
-    );
+    return rt.getAlbumInfo(album, page: page);
   }
 
-  Future<PluginRecord?> _ownerPlugin(Map<String, dynamic> item) async {
+  Future<PluginRecord?> _ownerPlugin(Track item) async {
     final repo = await _ref.read(pluginRepositoryProvider.future);
-    final ownerId = item['_pluginId'] as String?;
+    final ownerId = item.pluginId;
     if (ownerId == null) return null;
     return repo.plugins.where((p) => p.id == ownerId).firstOrNull;
   }
 
-  /// 条目自带的歌词（MusicFree 官方 `getLyric` 的第一步）。
-  ///
-  /// 候选字段的优先级集中在 [embeddedLyric] 里；这里只负责把可能是 URL 的值
-  /// 真正下载下来。
-  Future<LyricResult?> _embeddedLyric(Map<String, dynamic> item) async {
-    final draft = embeddedLyric(item);
-    return draft == null ? null : _materializeLyric(draft);
-  }
-
-  /// 从脚本返回值里提取歌词原文与翻译。
-  ///
-  /// 兼容字符串 / `{lyric|rawLrc|lrc}` / `{translation|trans}` 等形态，
-  /// 以及 MusicFree 的 `{rawLrc, translation}`（两者都是带时间戳的 LRC）。
-  ///
-  /// `lrc` 在官方是**已废弃的歌词 URL**，部分插件（如咪咕）仍返回地址而非文本。
-  /// 直接当文本显示会把 URL 渲染成歌词，这里识别出 http(s) 后先下载再解析。
-  Future<LyricResult?> _extractLyric(dynamic raw) async {
-    final draft = parseLyricPayload(raw);
-    return draft == null ? null : _materializeLyric(draft);
-  }
-
-  /// 把歌词草稿里的 URL 下载成文本，再组装成 [LyricResult]。
-  Future<LyricResult?> _materializeLyric(LyricDraft draft) async {
-    final main = await _resolveLrcText(draft.main);
-    if (main.isEmpty) return null;
-    final trans = draft.translation;
-    return LyricResult(
-      main,
+  /// 把歌词草稿里的 URL 下载成文本，再组装成 [LyricDoc]。
+  Future<LyricDoc?> _materializeLyric(LyricDoc doc) async {
+    final main = await _resolveLrcText(doc.content);
+    if (main.trim().isEmpty) return null;
+    final trans = doc.translation;
+    return LyricDoc(
+      content: main,
       translation: trans == null ? null : await _resolveLrcText(trans),
     );
   }
@@ -790,12 +714,11 @@ class PlayerActions {
   /// 一首歌的稳定缓存键：来源插件 + 曲目 id + 音质。
   ///
   /// 播放地址会变（带签名），但同一首歌应复用同一份链接缓存与音频缓存。
-  String _mediaKey(Map<String, dynamic> item, [AudioQuality? quality]) {
+  String _mediaKey(Track item, [AudioQuality? quality]) {
     final AudioQuality q = quality ?? _ref.read(audioQualityProvider);
-    final owner = '${item['_pluginId'] ?? ''}';
-    final id = '${item['id'] ?? item['title'] ?? ''}';
-    final artist = '${item['artist'] ?? ''}';
-    return '$owner:$id:$artist:${q.musicFreeValue}';
+    final owner = item.pluginId ?? '';
+    final id = item.id.isNotEmpty ? item.id : item.title;
+    return '$owner:$id:${item.artist}:${q.musicFreeValue}';
   }
 
   /// 预取队列里下一首的播放源（静默，不改队列、不发声）。
@@ -822,8 +745,7 @@ class PlayerActions {
           quality: _ref.read(audioQualityProvider).musicFreeValue,
         );
       }
-      final art = '${item['artwork'] ?? ''}';
-      if (art.isNotEmpty) await proxy.prefetchCover(art);
+      if (item.artwork.isNotEmpty) await proxy.prefetchCover(item.artwork);
     } catch (e) {
       AppLogger.instance.debug(
         LogModule.playback,
@@ -834,7 +756,7 @@ class PlayerActions {
   }
 
   /// 从列表的某一首开始播放：替换队列并定位。
-  Future<void> playFromList(List<Map<String, dynamic>> items, int index) async {
+  Future<void> playFromList(List<Track> items, int index) async {
     if (items.isEmpty) return;
     final queue = _ref.read(playQueueProvider.notifier);
     queue.setAll(items, index: index);
@@ -846,11 +768,10 @@ class PlayerActions {
   }
 
   /// 播放全部：替换队列并从第一首开始。
-  Future<void> playAll(List<Map<String, dynamic>> items) =>
-      playFromList(items, 0);
+  Future<void> playAll(List<Track> items) => playFromList(items, 0);
 
   /// 随机播放：打乱后从第一首开始。
-  Future<void> shufflePlay(List<Map<String, dynamic>> items) async {
+  Future<void> shufflePlay(List<Track> items) async {
     if (items.isEmpty) return;
     final queue = _ref.read(playQueueProvider.notifier);
     queue.setAll(items);
@@ -861,14 +782,14 @@ class PlayerActions {
   }
 
   /// 加入队列末尾（不打断当前播放）。
-  void enqueue(List<Map<String, dynamic>> items) {
+  void enqueue(List<Track> items) {
     if (items.isEmpty) return;
     _ref.read(playQueueProvider.notifier).appendAll(items);
     _toast('已加入播放队列（${items.length} 首）');
   }
 
   /// 设为下一首播放。
-  void playNext(List<Map<String, dynamic>> items) {
+  void playNext(List<Track> items) {
     if (items.isEmpty) return;
     _ref.read(playQueueProvider.notifier).insertNext(items);
     _toast(items.length > 1 ? '已将 ${items.length} 首设为下一首播放' : '已设为下一首播放');
@@ -884,7 +805,7 @@ class PlayerActions {
     final fallback = _ref.read(nowPlayingProvider);
     final target = current ?? fallback;
     if (target == null) return;
-    final currentId = '${target['id'] ?? ''}';
+    final currentId = target.id;
 
     // 以「用户看到的状态」为准：点击后图标已乐观切换，不能被播放器尚未
     // 更新的真实状态误判成同向重复点击。
@@ -1000,9 +921,9 @@ class PlayerActions {
   /// 可恢复的瞬时错误（如首次 open 的 "Failed to open"、分片重试），mpv 会
   /// 自行恢复。所以这里**不立即判死**：收到错误后延迟采样，若届时曲目已正常
   /// 推进/在播放，就忽略；只有确实卡住不动，才提示并自动跳下一首。
-  void _handlePlayError(Map<String, dynamic>? item, String message) {
+  void _handlePlayError(Track? item, String message) {
     // 去重：同一曲目只挂一个探测。
-    final id = '${item?['id'] ?? ''}';
+    final id = item?.id ?? '';
     if (_errorProbeTimer?.isActive == true && _errorProbeItemId == id) return;
 
     _errorProbeItemId = id;
@@ -1012,7 +933,7 @@ class PlayerActions {
 
     _errorProbeTimer = Timer(const Duration(seconds: 3), () {
       final cur = _ref.read(nowPlayingProvider);
-      if ('${cur?['id'] ?? ''}' != id) return; // 已经切走了
+      if (cur?.id != id) return; // 已经切走了
       final nowPos = player.position;
       final playing = player.playing;
       // 3 秒后仍在推进或处于播放态 → 说明 mpv 已自行恢复，忽略该错误。
@@ -1021,8 +942,6 @@ class PlayerActions {
       // 用户主动暂停导致的「不推进」不是故障，不能据此跳歌。
       if (player.userPaused) return;
       // 确实卡住：先提示，再等一段时间才跳下一首。
-      // 留出这段间隔，一是让用户看清失败原因，二是给仍在重试的链接一个机会
-      // （iOS 上偶发 Too many open files 会在几秒后自愈）。
       //
       // 这里必须落日志：用户看到的是 toast，关掉就没了；日志是事后唯一线索。
       final nowPlaying = _ref.read(nowPlayingProvider);
@@ -1030,8 +949,8 @@ class PlayerActions {
         LogModule.playback,
         '播放失败，稍后自动跳下一首',
         fields: {
-          'track': _trackLabel(nowPlaying ?? const {}),
-          'plugin': '${nowPlaying?['_pluginId'] ?? '未知'}',
+          ..._trackFields(nowPlaying),
+          'plugin': nowPlaying?.pluginId ?? '未知',
           'kind': describeError(message),
           'reason': elide(message, max: 160),
           'position': '${nowPos.inSeconds}s',
@@ -1048,7 +967,7 @@ class PlayerActions {
       _skipAfterFailureTimer = Timer(_failSkipDelay, () {
         // 期间用户可能已手动切歌或暂停，确认仍是同一首再跳。
         final current = _ref.read(nowPlayingProvider);
-        if ('${current?['id'] ?? ''}' != id) return;
+        if (current?.id != id) return;
         if (_ref.read(audioPlayerProvider).userPaused) return;
         skip(next: true, auto: true);
       });
@@ -1059,7 +978,7 @@ class PlayerActions {
   static const Duration _failSkipDelay = Duration(seconds: 5);
   Timer? _skipAfterFailureTimer;
 
-  void _reportPlayFailure(Map<String, dynamic> item, String message) {
+  void _reportPlayFailure(Track item, String message) {
     _markPlaybackFailed();
     _handlePlayError(item, message);
   }
@@ -1075,7 +994,7 @@ class PlayerActions {
     unawaited(_ref.read(audioPlayerProvider).stop());
   }
 
-  Future<void> safePlay(Map<String, dynamic> item, {bool auto = false}) async {
+  Future<void> safePlay(Track item, {bool auto = false}) async {
     try {
       await playItem(item, auto: auto);
     } catch (_) {
@@ -1132,7 +1051,7 @@ class PlayerActions {
       } catch (e) {
         if (_gen.isStale(generation)) return false;
         _markPlaybackFailed();
-        _toast('刷新播放链接失败: ${item['title'] ?? ''}（$e）');
+        _toast('刷新播放链接失败: ${item.title}（$e）');
         return false;
       }
       if (_gen.isStale(generation)) return false;
@@ -1142,7 +1061,7 @@ class PlayerActions {
       await _openSource(item, source);
       if (_gen.isStale(generation)) return false;
       // 尽量回到刷新前的位置；接近结尾则从头开始。
-      final total = _durationOf(item);
+      final total = item.duration;
       if (position > Duration.zero &&
           total != null &&
           position < total - const Duration(seconds: 2)) {
@@ -1169,13 +1088,13 @@ class PlayerActions {
 
   /// 代理需要取链时调用：复用 [_resolveUrl]，把阶段/插件名回报给代理。
   Future<ProxiedSource?> resolveForProxy(
-    Map<String, dynamic> item,
+    Track item,
     String quality, {
     required void Function(MediaResolveProgress progress) onProgress,
   }) async {
     final repo = await _ref.read(pluginRepositoryProvider.future);
     try {
-      final ownerId = item['_pluginId'] as String?;
+      final ownerId = item.pluginId;
       final owner = repo.plugins.where((p) => p.id == ownerId).firstOrNull;
       final source = await _resolveUrl(
         repo,
@@ -1193,7 +1112,7 @@ class PlayerActions {
       AppLogger.instance.error(
         LogModule.resolve,
         '代理取链最终失败',
-        fields: {'track': _trackLabel(item), 'kind': describeError(e)},
+        fields: {..._trackFields(item), 'kind': describeError(e)},
         exception: e,
       );
       onProgress(const ResolvingProgress());
@@ -1244,7 +1163,7 @@ class PlayerActions {
     AppLogger.instance.warn(
       LogModule.proxy,
       '播放链接已过期，淘汰缓存后重新取链',
-      fields: {'cacheId': cacheId, 'track': _trackLabel(item)},
+      fields: {'cacheId': cacheId, ..._trackFields(item)},
     );
   }
 
@@ -1254,14 +1173,13 @@ class PlayerActions {
   /// 「无法获取有效的播放链接」。
   Future<ResolvedSource> _resolveUrl(
     PluginRepository repo,
-    Map<String, dynamic> item, {
+    Track item, {
     bool forceRefresh = false,
     void Function(PlaybackStage stage)? onStage,
     void Function(String pluginName, int index, int total)? onPlugin,
   }) async {
-    final ownerId = item['_pluginId'] as String?;
+    final ownerId = item.pluginId;
     final quality = _ref.read(audioQualityProvider);
-    final payload = stripTrackOrigin(item);
     final owner = repo.plugins.where((p) => p.id == ownerId).firstOrNull;
 
     // 命中链接缓存（10 分钟内）直接复用，避免每次切歌都请求音源。
@@ -1277,8 +1195,8 @@ class PlayerActions {
         LogModule.resolve,
         '命中播放链接缓存',
         fields: {
-          'track': _trackLabel(item),
-          'plugin': owner?.platform ?? '未知',
+          ..._trackFields(item),
+          'plugin': owner?.id ?? '未知',
           'quality': quality.musicFreeValue,
         },
       );
@@ -1290,7 +1208,8 @@ class PlayerActions {
     // 认证/设置类错误不参与跨插件兜底：换插件也不会替用户填 Token。
     var allowFallback = true;
     // 音源 key 提前算好：主插件失败时也要按 (插件, key) 记熔断。
-    final sourceKeyForBreaker = _sourceKeyOf(repo, item);
+    final sourceKeyForBreaker =
+        item.sourceKey ?? (owner == null ? null : primarySourceKey(owner));
 
     // 1) 来源插件自带取链（用户可对该插件勾选「禁用取链」直接走兜底）。
     if (owner != null && owner.enabled && owner.canProvideMediaSource) {
@@ -1298,12 +1217,12 @@ class PlayerActions {
         AppLogger.instance.info(
           LogModule.resolve,
           '来源插件已禁用取链，直接走兜底',
-          fields: {'track': _trackLabel(item), 'plugin': owner.platform},
+          fields: {..._trackFields(item), 'plugin': owner.id},
         );
       } else {
         onStage?.call(PlaybackStage.resolving);
         try {
-          final source = await _resolveWith(owner, payload, quality);
+          final source = await _resolveWith(owner, item, quality);
           if (sourceKeyForBreaker != null) {
             _ref
                 .read(circuitBreakerProvider)
@@ -1313,8 +1232,8 @@ class PlayerActions {
             LogModule.resolve,
             '来源插件取链成功',
             fields: {
-              'track': _trackLabel(item),
-              'plugin': owner.platform,
+              ..._trackFields(item),
+              'plugin': owner.id,
               'quality': quality.musicFreeValue,
               'host': hostOf(source.url),
             },
@@ -1333,8 +1252,8 @@ class PlayerActions {
             LogModule.resolve,
             '来源插件取链失败，转入兜底',
             fields: {
-              'track': _trackLabel(item),
-              'plugin': owner.platform,
+              ..._trackFields(item),
+              'plugin': owner.id,
               'kind': describeError(e),
             },
             exception: e,
@@ -1345,7 +1264,7 @@ class PlayerActions {
             AppLogger.instance.info(
               LogModule.resolve,
               '插件取链失败，回退条目自带直链',
-              fields: {'track': _trackLabel(item), 'plugin': owner.platform},
+              fields: {..._trackFields(item), 'plugin': owner.id},
             );
             _remember(cacheKey, direct, cacheable: cacheable);
             return direct;
@@ -1360,7 +1279,7 @@ class PlayerActions {
         AppLogger.instance.info(
           LogModule.resolve,
           '使用条目自带直链',
-          fields: {'track': _trackLabel(item)},
+          fields: {..._trackFields(item)},
         );
         _remember(cacheKey, direct, cacheable: cacheable);
         return direct;
@@ -1392,7 +1311,7 @@ class PlayerActions {
           try {
             final source = await _resolveWith(
               candidate,
-              payload,
+              item,
               quality,
               sourceKey: key,
             );
@@ -1401,8 +1320,8 @@ class PlayerActions {
               LogModule.resolve,
               '兜底取链成功',
               fields: {
-                'track': _trackLabel(item),
-                'plugin': candidate.platform,
+                ..._trackFields(item),
+                'plugin': candidate.id,
                 'sourceKey': key,
                 'host': hostOf(source.url),
               },
@@ -1416,8 +1335,8 @@ class PlayerActions {
               LogModule.resolve,
               '兜底插件取链失败',
               fields: {
-                'track': _trackLabel(item),
-                'plugin': candidate.platform,
+                ..._trackFields(item),
+                'plugin': candidate.id,
                 'try': '${i + 1}/${candidates.length}',
                 'kind': describeError(e),
               },
@@ -1432,8 +1351,8 @@ class PlayerActions {
       LogModule.resolve,
       '全部取链方式失败',
       fields: {
-        'track': _trackLabel(item),
-        'plugin': owner?.platform ?? '未知',
+        ..._trackFields(item),
+        'plugin': owner?.id ?? '未知',
         'sourceKey': sourceKeyForBreaker ?? '无',
         'kind': describeError(primaryError),
       },
@@ -1456,32 +1375,11 @@ class PlayerActions {
   }
 
   /// 从条目自带的直链取播放地址（MusicFree 的兜底顺序）。
-  ///
-  /// 取值规则见 [directTrackUrl]；直链通常没有防盗链头，取不到就是真的播不了，
-  /// 交给上层继续兜底。
-  ResolvedSource? _directSource(
-    Map<String, dynamic> item,
-    AudioQuality quality,
-  ) {
-    final url = directTrackUrl(item, quality);
-    return url == null ? null : ResolvedSource(url);
-  }
-
-  /// 条目所属的音源标识：自身标记 → 旧数据的 lxSource → 插件声明的唯一 key。
-  String? _sourceKeyOf(PluginRepository repo, Map<String, dynamic> item) {
-    final tagged = item['_sourceKey'];
-    if (tagged is String && tagged.isNotEmpty) return tagged;
-
-    final legacy = item['lxSource'];
-    if (legacy is String && legacy.isNotEmpty) return legacy;
-
-    // 条目自带 source（聚合插件）时直接采用，不做任何平台名翻译。
-    final rawSource = item['source'];
-    if (rawSource is String && rawSource.isNotEmpty) return rawSource;
-
-    final ownerId = item['_pluginId'] as String?;
-    final owner = repo.plugins.where((p) => p.id == ownerId).firstOrNull;
-    return owner == null ? null : primarySourceKey(owner);
+  ResolvedSource? _directSource(Track item, AudioQuality quality) {
+    final source = directSourceOf(item, quality);
+    return source == null
+        ? null
+        : ResolvedSource(source.url, source.headers, null, source.quality);
   }
 
   /// 这些错误码换插件也无解，跳过跨插件兜底。
@@ -1494,7 +1392,7 @@ class PlayerActions {
 
   Future<ResolvedSource> _resolveWith(
     PluginRecord plugin,
-    Map<String, dynamic> payload,
+    Track track,
     AudioQuality quality, {
     String? sourceKey,
   }) async {
@@ -1503,40 +1401,19 @@ class PlayerActions {
     // 单次失败就切兜底会白白换掉一个本来可用的插件。
     final source = await _getMediaSourceWithRetry(
       () => rt.getMediaSource(
-        payload,
+        track,
         quality.musicFreeValue,
         sourceKey: sourceKey,
       ),
     );
-    if (source == null || source['url'] is! String) {
+    if (source == null || source.url.trim().isEmpty) {
       throw StateError('插件未返回可播放地址');
     }
-    final url = (source['url'] as String).trim();
-    // 插件可能"成功"返回空串（上游临时无链），同样视为失败。
-    if (url.isEmpty) {
-      throw StateError('插件返回空播放地址');
-    }
-    final headers = (source['headers'] as Map?)
-        ?.map((k, v) => MapEntry('$k', '$v'))
-        .cast<String, String>();
-    // UA 优先级：插件返回的 userAgent → headers 里的 user-agent（大小写不敏感）。
-    final rawUa = source['userAgent'];
-    final ua = (rawUa is String && rawUa.trim().isNotEmpty)
-        ? rawUa.trim()
-        : _headerValue(headers, 'user-agent');
-    // 把最终 UA 规范化写回 headers，代理与缓存链路无需再分支处理。
-    if (ua != null && ua.isNotEmpty) {
-      headers?['User-Agent'] = ua;
-    }
-    final rawQuality = source['quality'];
-    final qualityName = rawQuality is String && rawQuality.trim().isNotEmpty
-        ? rawQuality.trim()
-        : null;
     return ResolvedSource(
-      url,
-      headers,
-      ua?.isNotEmpty == true ? ua : null,
-      qualityName,
+      source.url.trim(),
+      source.headers.isEmpty ? null : source.headers,
+      _headerValue(source.headers, 'user-agent'),
+      source.quality,
     );
   }
 
@@ -1544,8 +1421,8 @@ class PlayerActions {
   ///
   /// 只重试"插件返回空/抛错"的情况；宿主调用超时会终止整个运行时，
   /// 那种情况下 [retry] 会直接抛出，不会重复等待一个已死掉的引擎。
-  Future<Map<String, dynamic>?> _getMediaSourceWithRetry(
-    Future<Map<String, dynamic>?> Function() retry,
+  Future<MediaSource?> _getMediaSourceWithRetry(
+    Future<MediaSource?> Function() retry,
   ) async {
     try {
       return await retry();
@@ -1561,8 +1438,7 @@ class PlayerActions {
   }
 
   /// 大小写不敏感地取请求头值。
-  String? _headerValue(Map<String, String>? headers, String name) {
-    if (headers == null) return null;
+  String? _headerValue(Map<String, String> headers, String name) {
     for (final entry in headers.entries) {
       if (entry.key.toLowerCase() == name) {
         return entry.value.trim().isEmpty ? null : entry.value.trim();

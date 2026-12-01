@@ -1,13 +1,13 @@
 # 本地 vendored 模块 —— 补丁记录
 
-本目录（`modules/`）存放**直接内嵌在仓库、允许就地修改**的第三方包。它们不是从
+本目录（`packages/`）存放**直接内嵌在仓库、允许就地修改**的第三方包。它们不是从
 pub.dev 拉取的普通依赖，而是以 `path:` 依赖接入（见 `pubspec.yaml`），随本项目一起
 提交、构建。
 
 之所以单独放这里而不是 `~/.pub-cache`：这些包需要打本地 patch 才能满足需求。
 **升级上游时必须逐条对照本文件重放/核对改动**，否则会丢失功能。
 
-> 例外：`modules/pomelo-plugin/` 是**独立仓库**（主仓库已 gitignore），不是
+> 例外：`packages/pomelo-plugin/` 是**独立仓库**（主仓库已 gitignore），不是
 > vendored 包，也不进 `pubspec.yaml`。它是 PM v1 插件作者用的工具项目
 > （TypeScript + esbuild），规范见 `docs/plugin-format.md`，改动无需在此记录。
 
@@ -15,11 +15,12 @@ pub.dev 拉取的普通依赖，而是以 `path:` 依赖接入（见 `pubspec.ya
 
 ## quickjs_engine
 
-- 当前位置：`modules/quickjs_engine/`
+- 当前位置：`packages/quickjs_engine/`
 - 版本：0.1.7
 - 上游：<https://github.com/denisnadey/flutter_full_svg_support>（`packages/quickjs_engine`，
   其本身是 `flutter_js` 对 QuickJS-NG 的 fork）
-- 本地改动涉及文件：`lib/extensions/xhr.dart`（其余文件保持上游原样）
+- 本地改动涉及文件：`lib/extensions/xhr.dart`（代码补丁，见补丁 1）；
+  `lib/quickjs/ffi.dart`（测试期原生库查找，见补丁 3）；`README.md`（Troubleshooting 同步说明）
 
 ### 补丁 1：XHR 增强为完整 HTTP 引擎
 
@@ -81,6 +82,25 @@ pub.dev 拉取的普通依赖，而是以 `path:` 依赖接入（见 `pubspec.ya
 
 **效果**：Dart 侧只剩一套 HTTP 执行路径（XHR），formData / 超时 / 取消 / charset
 解码全部惠及 LX 与 MusicFree 两类插件。LX 脚本对外接口（`lx.request`）不变。
+
+---
+
+### 补丁 3（包内）：测试期原生库查找
+
+**问题**：`flutter test` 不经过 Flutter 桌面打包流程（不执行插件 CMake、不把桥接库拷到工作目录），
+直接 `DynamicLibrary.open('quickjs_c_bridge_plugin.dll')` 会失败；上游只依赖系统默认查找路径。
+
+**改动**（`lib/quickjs/ffi.dart` 的 `_openTestLib`）：
+1. `FLUTTER_TEST=true` 时按顺序查找：`LIBQUICKJSC_TEST_PATH` → 包内
+   `native/build/`（含 `Release`/`Debug` 子目录）→ Flutter 桌面构建输出
+   `build/windows/x64/quickjs_engine_native/{Release,Debug}/`、
+   `build/windows/x64/runner/{Release,Debug}/`。
+2. 全部找不到时抛出带构建与设置指引的 `StateError`，而不是裸 dlopen 错误。
+
+**影响面**：只影响测试期加载；App 运行时仍走系统/插件 CMake 的默认加载，行为不变。
+
+**上游升级注意**：若上游重写了加载逻辑，核对候选路径仍包含上述目录，并保留
+`LIBQUICKJSC_TEST_PATH` 显式覆盖的优先级。
 
 ---
 

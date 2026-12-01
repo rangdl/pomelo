@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:pomelo/features/playback/data/media_proxy_server.dart';
+import 'package:pomelo/shared/models/track.dart';
 
 class _FakePathProvider extends PathProviderPlatform {
   _FakePathProvider(this.path);
@@ -67,7 +68,11 @@ void main() {
   });
 
   test('非零 Range 被原样透传，响应 206，不拼接本地残片', () async {
-    final item = {'id': 'song-r', 'title': 'song-r', '_pluginId': 'p1'};
+    const item = Track(
+      id: 'song-r',
+      title: 'song-r',
+      raw: {'_pluginId': 'p1'},
+    );
     final url = proxy.registerTrack('kr', item: item, quality: '320k');
 
     final client = HttpClient();

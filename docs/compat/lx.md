@@ -47,7 +47,10 @@
 
 ## 网络请求
 
-`lx.request(url, options, callback)` 由宿主专用桥 `LxHttp` 实现（`plugin_worker.dart`），不使用 `fetch` 垫片，因此能拿到真实字节：
+`lx.request(url, options, callback)` 复用宿主统一的 XHR 通道（`lx_compat.dart` 的
+`__lx_do_request` 走 `XMLHttpRequest`，Dart 侧实现在 `plugin_worker.dart` 的 XHR 桥），
+**不再有专用的 `LxHttp` 消息通道**，因此与 MusicFree 插件共享同一套 formData、超时、
+取消与 charset 解码能力：
 
 - 缺省补桌面 Chrome UA，部分接口会校验。
 - `options.form` 编码为 `x-www-form-urlencoded`；对象形式的 `body` 序列化为 JSON 并补 `Content-Type`。
@@ -107,7 +110,7 @@
 ## 测试与排查
 
 ```powershell
-$env:LIBQUICKJSC_TEST_PATH="<项目>/modules/quickjs_engine/native/build/Release/quickjs_c_bridge_plugin.dll"
+$env:LIBQUICKJSC_TEST_PATH="<项目>/packages/quickjs_engine/native/build/Release/quickjs_c_bridge_plugin.dll"
 flutter test test/scripts
 ```
 

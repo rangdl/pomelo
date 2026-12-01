@@ -59,6 +59,7 @@ class PomeloDefinition {
     this.icon,
     this.updateUrl,
     this.changelogUrl,
+    this.updateLog,
     this.searchTypes = const [],
     this.defaultSearchType = 'music',
     this.warning,
@@ -75,6 +76,9 @@ class PomeloDefinition {
   final String? icon;
   final String? updateUrl;
   final String? changelogUrl;
+
+  /// 本次版本的更新说明（`update.log`），宿主发现新版本时展示。
+  final String? updateLog;
   final List<String> capabilities;
   final List<PluginSource> sources;
   final List<Map<String, dynamic>> settingsSchema;
@@ -197,6 +201,7 @@ class PomeloDefinition {
     final changelogUrl = update is Map
         ? '${update['changelogUrl'] ?? ''}'.trim()
         : '';
+    final updateLog = update is Map ? '${update['log'] ?? ''}'.trim() : '';
 
     return PomeloDefinition(
       id: id,
@@ -210,6 +215,7 @@ class PomeloDefinition {
       icon: result.icon?.trim(),
       updateUrl: (updateUrl?.isEmpty ?? true) ? null : updateUrl,
       changelogUrl: changelogUrl.isEmpty ? null : changelogUrl,
+      updateLog: updateLog.isEmpty ? null : updateLog,
       capabilities: capabilities,
       sources: sources,
       settingsSchema: result.settingsSchema,

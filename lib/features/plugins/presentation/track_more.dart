@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../shared/layout/window_class.dart';
+import '../../../shared/models/comment.dart';
+import '../../../shared/models/track.dart';
+import '../../../shared/ui/duration_fmt.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/adaptive_dialog.dart';
 import '../../../shared/widgets/cover_image.dart';
-import '../../../shared/widgets/track_tile.dart';
 import '../../playback/application/player_actions.dart';
 import '../domain/comment_fields.dart';
 import 'plugin_providers.dart';
@@ -15,11 +18,11 @@ import 'plugin_providers.dart';
 class TrackMoreButton extends ConsumerWidget {
   const TrackMoreButton({super.key, required this.item});
 
-  final Map<String, dynamic> item;
+  final Track item;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final ownerId = item['_pluginId'] as String?;
+    final ownerId = item.pluginId;
     final repo = ref.watch(pluginRepositoryProvider).value;
     final plugin = ownerId == null
         ? null
@@ -53,7 +56,7 @@ class TrackMoreButton extends ConsumerWidget {
 Future<void> showTrackInfoSheet(
   BuildContext context,
   WidgetRef ref,
-  Map<String, dynamic> item,
+  Track item,
 ) {
   return showAppModal<void>(
     context: context,
@@ -66,14 +69,14 @@ Future<void> showTrackInfoSheet(
 class _TrackInfoSheet extends ConsumerStatefulWidget {
   const _TrackInfoSheet({required this.item});
 
-  final Map<String, dynamic> item;
+  final Track item;
 
   @override
   ConsumerState<_TrackInfoSheet> createState() => _TrackInfoSheetState();
 }
 
 class _TrackInfoSheetState extends ConsumerState<_TrackInfoSheet> {
-  Map<String, dynamic>? _info;
+  Track? _info;
   bool _loading = true;
   String? _errorText;
 
@@ -105,24 +108,19 @@ class _TrackInfoSheetState extends ConsumerState<_TrackInfoSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final merged = {...widget.item, ...?_info};
-    final artwork = trackArtwork(merged);
+    // 详情接口返回的是补齐后的宿主曲目；缺失时用原条目兜底。
+    final merged = _info ?? widget.item;
+    final artwork = merged.artwork;
+    final artistText = merged.artist;
     final rows = <MapEntry<String, String>>[
-      if (_text(merged['album'] ?? merged['albumName']) != null)
-        MapEntry('专辑', _text(merged['album'] ?? merged['albumName'])!),
-      if (_duration(merged) != null) MapEntry('时长', _duration(merged)!),
-      if (_text(merged['artist']) != null)
-        MapEntry('歌手', _text(merged['artist'])!),
-      if (_text(merged['genre']) != null)
-        MapEntry('流派', _text(merged['genre'])!),
-      if (_text(merged['releaseDate']) != null)
-        MapEntry('发行日期', _text(merged['releaseDate'])!),
-      if (_text(merged['bitrate']) != null)
-        MapEntry('码率', _text(merged['bitrate'])!),
-      if (_text(merged['format']) != null)
-        MapEntry('格式', _text(merged['format'])!),
-      if (_text(merged['_sourceKey']) != null)
-        MapEntry('音源', _text(merged['_sourceKey'])!),
+      if (merged.album.isNotEmpty) MapEntry('专辑', merged.album),
+      if (merged.duration != null) MapEntry('时长', formatDuration(merged.duration!)),
+      if (artistText.isNotEmpty) MapEntry('歌手', artistText),
+      if (merged.genre.isNotEmpty) MapEntry('流派', merged.genre),
+      if (merged.releaseDate.isNotEmpty) MapEntry('发行日期', merged.releaseDate),
+      if (merged.bitrate.isNotEmpty) MapEntry('码率', merged.bitrate),
+      if (merged.format.isNotEmpty) MapEntry('格式', merged.format),
+      if ((merged.sourceKey ?? '').isNotEmpty) MapEntry('音源', merged.sourceKey!),
     ];
 
     return SafeArea(
@@ -153,7 +151,7 @@ class _TrackInfoSheetState extends ConsumerState<_TrackInfoSheet> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '${merged['title'] ?? '未知'}',
+                        merged.title.isEmpty ? '未知' : merged.title,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -163,7 +161,7 @@ class _TrackInfoSheetState extends ConsumerState<_TrackInfoSheet> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '${merged['artist'] ?? ''}',
+                        artistText,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -229,25 +227,6 @@ class _TrackInfoSheetState extends ConsumerState<_TrackInfoSheet> {
       ),
     );
   }
-
-  String? _text(dynamic value) {
-    if (value == null) return null;
-    final text = '$value'.trim();
-    return text.isEmpty ? null : text;
-  }
-
-  String? _duration(Map<String, dynamic> data) {
-    final interval = _text(data['interval']);
-    if (interval != null) return interval;
-    final seconds = data['duration'];
-    if (seconds is num && seconds > 0) {
-      final d = Duration(seconds: seconds.round());
-      final mm = d.inMinutes.remainder(60).toString().padLeft(2, '0');
-      final ss = d.inSeconds.remainder(60).toString().padLeft(2, '0');
-      return d.inHours > 0 ? '${d.inHours}:$mm:$ss' : '$mm:$ss';
-    }
-    return null;
-  }
 }
 
 /// 评论弹层。
@@ -259,34 +238,46 @@ class _TrackInfoSheetState extends ConsumerState<_TrackInfoSheet> {
 Future<void> showTrackCommentsSheet(
   BuildContext context,
   WidgetRef ref,
-  Map<String, dynamic> item,
+  Track item,
 ) {
+  // 桌面端从右侧滑出面板，移动端仍用底部弹层。
+  if (context.windowClass == WindowClass.expanded) {
+    return showRightPanel<void>(
+      context: context,
+      title: '评论',
+      body: (ctx) => _CommentsSheet(item: item),
+    );
+  }
   return showAppModal<void>(
     context: context,
     title: '评论',
     isScrollControlled: true,
-    body: (ctx) => SizedBox(height: 520, child: _CommentsSheet(item: item)),
+    // 移动端底部弹层不做宽度限制，宽度由屏幕决定。
+    body: (ctx) => SizedBox(
+      height: 520,
+      child: _CommentsSheet(item: item),
+    ),
   );
 }
 
 class _CommentsSheet extends ConsumerStatefulWidget {
   const _CommentsSheet({required this.item});
 
-  final Map<String, dynamic> item;
+  final Track item;
 
   @override
   ConsumerState<_CommentsSheet> createState() => _CommentsSheetState();
 }
 
 class _CommentsSheetState extends ConsumerState<_CommentsSheet> {
-  final List<Map<String, dynamic>> _comments = [];
+  final List<Comment> _comments = [];
   int _page = 0;
   bool _loading = false;
   bool _end = false;
   String? _error;
 
-  /// 已展开楼中楼的评论 id 集合（默认折叠，避免刷屏）。
-  final Set<String> _expanded = {};
+  /// 已展开楼中楼的评论下标（默认折叠，避免刷屏）。
+  final Set<int> _expanded = {};
 
   @override
   void initState() {
@@ -368,12 +359,11 @@ class _CommentsSheetState extends ConsumerState<_CommentsSheet> {
                   itemBuilder: (context, index) {
                     if (index == _comments.length) return _buildFooter();
                     final comment = _comments[index];
-                    final id = '${comment['id'] ?? index}';
                     return _CommentTile(
                       comment: comment,
-                      expanded: _expanded.contains(id),
+                      expanded: _expanded.contains(index),
                       onToggleReplies: () => setState(() {
-                        if (!_expanded.remove(id)) _expanded.add(id);
+                        if (!_expanded.remove(index)) _expanded.add(index);
                       }),
                     );
                   },
@@ -427,23 +417,20 @@ class _CommentTile extends StatelessWidget {
     required this.onToggleReplies,
   });
 
-  final Map<String, dynamic> comment;
+  final Comment comment;
   final bool expanded;
   final VoidCallback onToggleReplies;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final author = commentAuthor(comment);
-    final body = commentBody(comment);
-    final avatar = commentAvatar(comment);
-    final location = commentLocation(comment);
-    final time = commentTimeText(
-      comment['createAt'] ?? comment['createdAt'] ?? comment['time'],
-    );
-    final likes = commentLikeCount(comment);
-    final replies = commentReplies(comment);
-    final replyCount = commentReplyCount(comment);
+    final author = comment.author;
+    final body = comment.body;
+    final location = comment.location;
+    final time = commentTimeText(comment.createAt);
+    final likes = comment.likes;
+    final replies = comment.replies;
+    final replyCount = comment.effectiveReplyCount;
 
     // 只拼接实际存在的部分，避免出现「 ·  · 」这种空占位。
     final meta = [time, location].where((e) => e.isNotEmpty).join(' · ');
@@ -456,7 +443,7 @@ class _CommentTile extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _Avatar(url: avatar),
+          _Avatar(url: comment.avatar),
           const SizedBox(width: AppSpacing.sm),
           Expanded(
             child: Column(
@@ -596,7 +583,7 @@ class _ReplySection extends StatelessWidget {
     required this.onToggle,
   });
 
-  final List<Map<String, dynamic>> replies;
+  final List<Comment> replies;
   final bool expanded;
   final VoidCallback onToggle;
 
@@ -656,14 +643,14 @@ class _ReplySection extends StatelessWidget {
                 ),
                 children: [
                   TextSpan(
-                    text: '${commentAuthor(reply)}：',
+                    text: '${reply.author}：',
                     style: TextStyle(
                       color: scheme.onSurfaceVariant,
                       fontWeight: FontWeight.w500,
                     ),
                   ),
                   TextSpan(
-                    text: commentBody(reply),
+                    text: reply.body,
                     style: TextStyle(color: scheme.onSurface),
                   ),
                 ],

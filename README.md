@@ -28,12 +28,14 @@ flutter run
 插件 JS 运行在**独立 Isolate** 中的 QuickJS 引擎里，原生桥接库需先编译一次：
 
 ```bash
-cmake -S modules/quickjs_engine/native -B modules/quickjs_engine/native/build
-cmake --build modules/quickjs_engine/native/build --config Release
+cmake -S packages/quickjs_engine/native -B packages/quickjs_engine/native/build
+cmake --build packages/quickjs_engine/native/build --config Release
 ```
 
-`flutter test` 里的插件脚本测试需要该原生库，可通过环境变量
-`LIBQUICKJSC_TEST_PATH` 指向生成的动态库；未提供时相关用例会快速失败。
+`flutter test` 里的插件脚本测试需要该原生库。加载器会自动查找
+`packages/quickjs_engine/native/build/` 与 Flutter 桌面构建输出目录，
+本机成功 `flutter run`/`build` 过一次即可直接跑测试；需要指定其它位置时再用
+`LIBQUICKJSC_TEST_PATH` 覆盖。
 
 ## 常用命令
 
@@ -50,8 +52,8 @@ adb install -r build/app/outputs/flutter-apk/app-debug.apk
 ```
 
 > 运行测试前请先阅读 [docs/testing.md](docs/testing.md)：插件运行时依赖 QuickJS
-> 原生库，需设置 `LIBQUICKJSC_TEST_PATH`（或直接用
-> `scripts/run_real_scripts_test.sh`），否则相关测试会失败。
+> 原生库，加载器会自动查找包内 `native/build/` 与 Flutter 桌面构建输出目录；
+> 需要指定其它位置时再用 `LIBQUICKJSC_TEST_PATH` 覆盖。
 
 debug 模式下 `flutter run` 支持热重载：终端按 `r` 热重载、`R` 热重启、`q` 退出。
 
@@ -88,7 +90,7 @@ fine-grained PAT。未配置时该步骤自动跳过，不影响构建与发布�
 lib/                        # Dart 源码（app / shared / features 分层）
 android/                    # Android 原生工程（包名 com.pomelo.pomelo）
 windows/                    # Windows 桌面工程
-modules/quickjs_engine/ # 内置 QuickJS JS 引擎（含原生桥接源码）
+packages/quickjs_engine/ # 内置 QuickJS JS 引擎（含原生桥接源码）
 scripts/                    # 真实插件脚本（测试与真机集成测试用）
 test/                       # 单元测试
 integration_test/           # 真机集成测试

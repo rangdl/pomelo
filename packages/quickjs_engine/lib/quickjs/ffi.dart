@@ -114,11 +114,10 @@ abstract base class JSRuntime extends Opaque {}
 abstract base class JSPropertyEnum extends Opaque {}
 
 // Resolution strategy:
-//   - Tests (FLUTTER_TEST=true): allow an env override (LIBQUICKJSC_TEST_PATH)
-//     for CI; otherwise locate the dylib we built under the package's own
-//     native/build directory. The fallback path is resolved relative to a
-//     pub-cache install or a path-dep — Dart resolves `package:quickjs_engine`
-//     URIs at runtime so we don't need to hardcode the workspace path.
+//   - Tests (FLUTTER_TEST=true): honor LIBQUICKJSC_TEST_PATH first, then look
+//     for the library under the package's own native/build directory and the
+//     Flutter desktop build output. Candidate paths are relative to
+//     Directory.current, which is the project root during `flutter test`.
 //   - App mode (plugin loaded): on Apple platforms symbols live in the host
 //     process (CocoaPods links the bridge into the .app); on Linux/Windows the
 //     plugin CMake places the shared library next to the executable; on
@@ -140,6 +139,13 @@ DynamicLibrary _openTestLib() {
     'packages/quickjs_engine/native/build/$libName',
     '../packages/quickjs_engine/native/build/$libName',
     'native/build/$libName',
+    'packages/quickjs_engine/native/build/Release/$libName',
+    'packages/quickjs_engine/native/build/Debug/$libName',
+    // Flutter 桌面构建产物：插件的 CMake 会把桥接库拷到这些目录。
+    'build/windows/x64/quickjs_engine_native/Release/$libName',
+    'build/windows/x64/quickjs_engine_native/Debug/$libName',
+    'build/windows/x64/runner/Release/$libName',
+    'build/windows/x64/runner/Debug/$libName',
   ];
   for (final p in candidates) {
     if (File(p).existsSync()) {
@@ -150,9 +156,9 @@ DynamicLibrary _openTestLib() {
   // （否则只会看到 "cannot open shared object file"，不知道要做什么）。
   throw StateError(
     '测试环境缺少 QuickJS 原生库（$libName）。请先构建：\n'
-    '  cd modules/quickjs_engine/native && cmake -B build && cmake --build build\n'
+    '  cd packages/quickjs_engine/native && cmake -B build && cmake --build build\n'
     '然后设置环境变量后重跑：\n'
-    '  export LIBQUICKJSC_TEST_PATH=\$PWD/modules/quickjs_engine/native/build/$libName\n'
+    '  export LIBQUICKJSC_TEST_PATH=\$PWD/packages/quickjs_engine/native/build/$libName\n'
     '或直接使用 scripts/run_real_scripts_test.sh（会自动完成构建与设置）。',
   );
 }

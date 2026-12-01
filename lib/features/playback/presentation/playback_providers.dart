@@ -4,6 +4,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../shared/models/track.dart';
 import '../../../shared/settings/lock_screen_lyric.dart';
 import '../application/player_actions.dart';
 import '../data/audio_player_service.dart';
@@ -26,9 +27,9 @@ final playbackSnapshotInitializerProvider = Provider<PlaybackSnapshot?>(
 // 当前播放
 // ---------------------------------------------------------------------------
 
-class NowPlaying extends Notifier<Map<String, dynamic>?> {
+class NowPlaying extends Notifier<Track?> {
   @override
-  Map<String, dynamic>? build() {
+  Track? build() {
     // 恢复上次播放的当前曲目（仅用于展示，不自动开声）。
     final snap = ref.watch(playbackSnapshotInitializerProvider);
     if (snap != null && snap.queue.isNotEmpty) {
@@ -36,16 +37,12 @@ class NowPlaying extends Notifier<Map<String, dynamic>?> {
       // 重启后引擎里没有媒体：把上次的进度连同曲目 id 交给播放器兜底，
       // 进度条与歌词才不会停在开头；首次播放时再 seek 回去。
       if (snap.position > Duration.zero) {
-        final raw = item['duration'];
-        final secs = raw is int ? raw : int.tryParse('${raw ?? ''}');
         ref
             .read(audioPlayerProvider)
             .setResumeState(
-              '${item['id'] ?? ''}',
+              item.id,
               snap.position,
-              duration: (secs != null && secs > 0)
-                  ? Duration(seconds: secs)
-                  : null,
+              duration: item.duration,
             );
       }
       return item;
@@ -53,19 +50,18 @@ class NowPlaying extends Notifier<Map<String, dynamic>?> {
     return null;
   }
 
-  void set(Map<String, dynamic>? item) => state = item;
+  void set(Track? item) => state = item;
 }
 
-final nowPlayingProvider = NotifierProvider<NowPlaying, Map<String, dynamic>?>(
-  NowPlaying.new,
-);
+final nowPlayingProvider = NotifierProvider<NowPlaying, Track?>(NowPlaying.new);
 
 // ---------------------------------------------------------------------------
 // 队列与播放模式
 // ---------------------------------------------------------------------------
 
-final playQueueProvider =
-    NotifierProvider<PlayQueue, List<Map<String, dynamic>>>(PlayQueue.new);
+final playQueueProvider = NotifierProvider<PlayQueue, List<Track>>(
+  PlayQueue.new,
+);
 
 class PlayModeNotifier extends Notifier<PlayMode> {
   @override
@@ -456,6 +452,6 @@ final lyricLinesProvider = FutureProvider<List<LyricLine>>((ref) async {
   final item = ref.watch(nowPlayingProvider);
   if (item == null) return const [];
   final result = await ref.read(playerActionsProvider).fetchLyric(item);
-  if (result == null || result.raw.trim().isEmpty) return const [];
-  return LrcParser.parse(result.raw, translation: result.translation);
+  if (result == null || result.content.trim().isEmpty) return const [];
+  return LrcParser.parse(result.content, translation: result.translation);
 });

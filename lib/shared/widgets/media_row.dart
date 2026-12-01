@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../shared/models/media_item.dart';
 import '../ui/tokens.dart';
-import 'track_tile.dart';
 import 'cover_image.dart';
 
 /// 歌单 / 专辑 / 歌手等「集合」类结果行:40 封面 + 标题 + 副标题 + 箭头。
@@ -16,7 +16,7 @@ class CollectionRow extends StatelessWidget {
     this.placeholderIcon = Icons.queue_music_rounded,
   });
 
-  final Map<String, dynamic> item;
+  final MediaItem item;
 
   /// 缺少标题字段时的占位文案(如「歌单」/「专辑」)。
   final String fallbackTitle;
@@ -27,7 +27,7 @@ class CollectionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cover = trackArtwork(item);
+    final cover = item.artwork;
     return ListTile(
       leading: ClipRRect(
         borderRadius: AppRadius.badgeBorder,
@@ -40,7 +40,7 @@ class CollectionRow extends StatelessWidget {
         ),
       ),
       title: Text(
-        firstText(item, const ['title', 'name'], fallbackTitle),
+        item.title.isEmpty ? fallbackTitle : item.title,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: const TextStyle(
@@ -49,15 +49,7 @@ class CollectionRow extends StatelessWidget {
         ),
       ),
       subtitle: Text(
-        firstText(item, const [
-          'description',
-          'desc',
-          'artist',
-          'artistName',
-          'creator',
-          'date',
-          'releaseDate',
-        ], ''),
+        item.description,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: const TextStyle(fontSize: AppText.rowSubtitle),
@@ -65,18 +57,5 @@ class CollectionRow extends StatelessWidget {
       trailing: const Icon(Icons.chevron_right_rounded),
       onTap: onTap,
     );
-  }
-
-  /// 依序取第一个非空字段,都没有时返回 [fallback]。
-  static String firstText(
-    Map<String, dynamic> item,
-    List<String> keys,
-    String fallback,
-  ) {
-    for (final key in keys) {
-      final value = item[key];
-      if (value != null && '$value'.trim().isNotEmpty) return '$value';
-    }
-    return fallback;
   }
 }

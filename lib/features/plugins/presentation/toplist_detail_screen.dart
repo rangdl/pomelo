@@ -3,13 +3,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../shared/layout/window_class.dart';
+import '../../../shared/models/media_item.dart';
+import '../../../shared/models/track.dart';
 import '../../../shared/settings/open_player_on_play.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../../playback/application/player_actions.dart';
 import '../../playback/presentation/player_sheet.dart';
-import '../domain/track_origin.dart';
 import 'track_more.dart';
 import 'track_list_view.dart';
 import 'plugin_providers.dart';
@@ -27,7 +28,9 @@ class TopListDetailScreen extends ConsumerStatefulWidget {
   });
 
   final String pluginId;
-  final Map<String, dynamic> item;
+
+  /// 由路由 extra 传入；缺失时按「内容不可用」处理。
+  final MediaItem? item;
 
   @override
   ConsumerState<TopListDetailScreen> createState() =>
@@ -35,7 +38,7 @@ class TopListDetailScreen extends ConsumerStatefulWidget {
 }
 
 class _TopListDetailScreenState extends ConsumerState<TopListDetailScreen> {
-  final List<Map<String, dynamic>> _songs = [];
+  final List<Track> _songs = [];
   int _page = 0;
   bool _loading = false;
   bool _end = false;
@@ -49,27 +52,19 @@ class _TopListDetailScreenState extends ConsumerState<TopListDetailScreen> {
 
   Future<void> _load() async {
     if (_loading || _end) return;
+    final item = widget.item;
+    if (item == null) return;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
       final rt = await ref.read(pluginRuntimeProvider(widget.pluginId).future);
-      final page = await rt.getTopListDetailPage(widget.item, page: _page + 1);
+      final page = await rt.getTopListDetailPage(item, page: _page + 1);
       if (!mounted) return;
-      final plugin = ref
-          .read(pluginListProvider)
-          .value
-          ?.where((p) => p.id == widget.pluginId)
-          .firstOrNull;
       setState(() {
         _page += 1;
-        // 统一补上来源标记（插件 id + 音源 key），保证能解析播放。
-        if (plugin != null) {
-          _songs.addAll(page.data.map((s) => tagTrackOrigin(s, plugin)));
-        } else {
-          _songs.addAll(page.data);
-        }
+        _songs.addAll(page.data);
         _end = page.isEnd || page.data.isEmpty;
       });
     } catch (e) {
@@ -81,14 +76,25 @@ class _TopListDetailScreenState extends ConsumerState<TopListDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final title = '${widget.item['title'] ?? '榜单'}';
+    final item = widget.item;
+    if (item == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('榜单')),
+        body: const EmptyState(
+          icon: Icons.extension_off_rounded,
+          title: '内容不可用',
+          message: '缺少榜单信息，请返回重新进入。',
+        ),
+      );
+    }
+    final title = item.title.isEmpty ? '榜单' : item.title;
     return Scaffold(
       appBar: AppBar(title: Text(title)),
-      body: _buildBody(title),
+      body: _buildBody(item, title),
     );
   }
 
-  Widget _buildBody(String title) {
+  Widget _buildBody(MediaItem item, String title) {
     if (_songs.isEmpty && _loading) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -119,10 +125,8 @@ class _TopListDetailScreenState extends ConsumerState<TopListDetailScreen> {
         children: [
           CollectionHeader(
             title: title,
-            subtitle: '${widget.item['description'] ?? ''}'.isEmpty
-                ? null
-                : '${widget.item['description']}',
-            coverUrl: trackArtwork(widget.item),
+            subtitle: item.description.isEmpty ? null : item.description,
+            coverUrl: item.artwork,
           ),
           Row(
             children: [
@@ -190,7 +194,7 @@ class _TopListDetailScreenState extends ConsumerState<TopListDetailScreen> {
 Future<void> pushTopListDetail(
   BuildContext context, {
   required String pluginId,
-  required Map<String, dynamic> item,
+  required MediaItem item,
 }) {
   return context.push(
     '/toplist-detail',

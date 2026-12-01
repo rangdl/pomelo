@@ -140,8 +140,8 @@ module.exports = {
 ''');
 
       final tags = await rt.getRecommendSheetTags();
-      expect(tags.map((t) => t['id']), ['hot', 'cn', 'en', 'pop']);
-      expect(tags.map((t) => t['_group']), ['推荐', '语种', '语种', '风格']);
+      expect(tags.map((t) => t.id), ['hot', 'cn', 'en', 'pop']);
+      expect(tags.map((t) => t.description), ['推荐', '语种', '语种', '风格']);
     });
 
     test('平铺 {data: [tag]} 与裸数组仍然兼容', () async {
@@ -153,7 +153,7 @@ module.exports = {
   },
 };
 ''');
-      expect((await flat.getRecommendSheetTags()).map((t) => t['id']), [
+      expect((await flat.getRecommendSheetTags()).map((t) => t.id), [
         'a',
         'b',
       ]);
@@ -166,7 +166,7 @@ module.exports = {
   },
 };
 ''');
-      expect((await bare.getRecommendSheetTags()).map((t) => t['id']), ['x']);
+      expect((await bare.getRecommendSheetTags()).map((t) => t.id), ['x']);
     });
 
     test('没有 id 的条目被丢弃（点了也没有意义）', () async {
@@ -178,7 +178,7 @@ module.exports = {
   },
 };
 ''');
-      expect((await rt.getRecommendSheetTags()).map((t) => t['id']), ['ok']);
+      expect((await rt.getRecommendSheetTags()).map((t) => t.id), ['ok']);
     });
   });
 

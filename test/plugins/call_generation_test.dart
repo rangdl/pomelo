@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pomelo/features/plugins/runtime/pomelo_plugin_runtime.dart';
+import 'package:pomelo/shared/models/track.dart';
 
 /// 验证 worker 的调用代数（generation）不会让上一次调用的结果污染下一次。
 ///
@@ -32,8 +33,8 @@ module.exports = {
     final r2 = await rt.search('b');
     final r3 = await rt.search('c');
 
-    String idOf(Map<String, dynamic> r) =>
-        '${(r['data'] as List).first['id']}';
+    String idOf(({List<Object> data, bool isEnd}) r) =>
+        (r.data.first as Track).id;
     expect(idOf(r1), '1');
     expect(idOf(r2), '2');
     expect(idOf(r3), '3');

@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../shared/models/media_item.dart';
 import '../domain/plugin_record.dart';
 import 'plugin_providers.dart';
 
@@ -22,12 +23,14 @@ final toplistPluginProvider = Provider<PluginRecord?>((ref) {
 ///
 /// 运行时统一返回分组结构 `[{title, items: TopList[]}]`；插件返回扁平
 /// `TopList[]` 时归入单个默认分组（title 为空，由 UI 兜底为「榜单」）。
-final topListsProvider = FutureProvider.family<List<Map<String, dynamic>>, String>(
-  (ref, pluginId) async {
-    final list = ref.watch(pluginListProvider).value ?? const [];
-    final plugin = list.where((p) => p.id == pluginId).firstOrNull;
-    if (plugin == null) return const [];
-    final rt = await ref.watch(pluginRuntimeProvider(plugin.id).future);
-    return rt.getTopLists();
-  },
-);
+final topListsProvider =
+    FutureProvider.family<List<({String title, List<MediaItem> items})>, String>((
+      ref,
+      pluginId,
+    ) async {
+      final list = ref.watch(pluginListProvider).value ?? const [];
+      final plugin = list.where((p) => p.id == pluginId).firstOrNull;
+      if (plugin == null) return const [];
+      final rt = await ref.watch(pluginRuntimeProvider(plugin.id).future);
+      return rt.getTopLists();
+    });
