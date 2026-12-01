@@ -43,9 +43,11 @@ class WebDavClient {
   static final _rand = Random();
 
   /// 已确认存在的远端目录（key 为完整 URI），避免重复 MKCOL。
-  /// 已确认存在的远端目录（key 为完整 URI），避免重复 MKCOL。
   /// 实例字段：不再跨实例共享，换服务器/换配置各用各的。
   final Set<String> _knownDirs = {};
+
+  /// [baseUrl] 自身路径是否已尝试建过（每次实例只做一次）。
+  bool _baseDirsEnsured = false;
 
   String get _authHeader {
     final raw = '$username:$password';
@@ -83,6 +85,7 @@ class WebDavClient {
     List<int>? body,
     Map<String, String>? headers,
     bool expectAnyStatus = false,
+    Uri? absoluteUri,
   }) async {
     var attempt = 0;
     while (true) {
@@ -92,7 +95,13 @@ class WebDavClient {
 
       ({int status, List<int> body, Duration? retryAfter}) res;
       try {
-        res = await _sendOnce(method, path, body: body, headers: headers);
+        res = await _sendOnce(
+          method,
+          path,
+          body: body,
+          headers: headers,
+          absoluteUri: absoluteUri,
+        );
       } on SocketException catch (e) {
         if (attempt < maxAttempts) {
           await _backoff(attempt, null);
@@ -125,12 +134,13 @@ class WebDavClient {
     String path, {
     List<int>? body,
     Map<String, String>? headers,
+    Uri? absoluteUri,
   }) async {
     final client = _newClient();
     try {
-      final req = await client.openUrl(method, _uriFor(path)).timeout(
-        _connectTimeout,
-      );
+      final req = await client
+          .openUrl(method, absoluteUri ?? _uriFor(path))
+          .timeout(_connectTimeout);
       req.headers.set(HttpHeaders.authorizationHeader, _authHeader);
       // 坚果云要求 User-Agent 非空；这里固定标识应用，便于服务端统计。
       req.headers.set(HttpHeaders.userAgentHeader, 'pomelo-backup/1.0');
@@ -203,10 +213,17 @@ class WebDavClient {
 
   /// 确保远端目录存在，不存在则逐级创建。
   ///
-  /// WebDAV 的 MKCOL 只能一次建一层，父目录不存在会 409。这里对
-  /// [relativeDir]（相对 [baseUrl] 的子路径）逐段 MKCOL；已存在（405）忽略。
-  /// 已成功建过的目录会记入 [_knownDirs]，后续调用不再重复请求。
+  /// WebDAV 的 MKCOL 只能一次建一层，父目录不存在会 409。这里分两段：
+  ///
+  /// 1. 先按 [baseUrl] 自身的路径逐段创建——用户很可能是手填
+  ///    `https://dav.jianguoyun.com/dav/bak`，而 `bak` 这一层压根没建过，
+  ///    此时直接 MKCOL `bak/pomelo` 必然 409（这就是「立即备份报父目录不存在」
+  ///    的根因）。
+  /// 2. 再建 [relativeDir] 的每一层。
+  ///
+  /// 已成功建过的目录记入 [_knownDirs]，后续调用不再重复请求。
   Future<void> ensureDirectory(String relativeDir) async {
+    await _ensureBaseDirs();
     final segs = relativeDir
         .split('/')
         .where((s) => s.trim().isNotEmpty)
@@ -222,6 +239,38 @@ class WebDavClient {
       if ((res.status >= 200 && res.status < 300) || res.status == 405) {
         _knownDirs.add(key);
       } else {
+        throw _mapError(res.status);
+      }
+    }
+  }
+
+  /// 逐段创建 [baseUrl] 路径上的目录。
+  ///
+  /// 注意这里的路径是**相对域名根**的（如 `/dav/bak`），不能用 [_uriFor]
+  /// 拼接——那个是相对 baseUrl 的，会拼出 `/dav/bak/dav/bak`。
+  /// **跳过首段**：那是服务器上的顶层集合（如坚果云的 `/dav`），由服务端
+  /// 预置、通常也不允许客户端创建，对它 MKCOL 没有参考价值。
+  Future<void> _ensureBaseDirs() async {
+    if (_baseDirsEnsured) return;
+    _baseDirsEnsured = true;
+    final base = Uri.parse(normalizedBase);
+    final segs = base.pathSegments.where((s) => s.trim().isNotEmpty).toList();
+    if (segs.length <= 1) return; // 只有顶层集合，无需创建
+    var built = segs.first;
+    for (final seg in segs.skip(1)) {
+      built = '$built/$seg';
+      // 相对域名根解析：base.replace(path: '/$built')。
+      final target = base.replace(path: '/$built');
+      final res = await _send(
+        'MKCOL',
+        '',
+        expectAnyStatus: true,
+        absoluteUri: target,
+      );
+      if ((res.status >= 200 && res.status < 300) || res.status == 405) {
+        _knownDirs.add(target.toString());
+      } else {
+        // 用户填的目标目录建不出来，说明配置有问题，直接报错。
         throw _mapError(res.status);
       }
     }

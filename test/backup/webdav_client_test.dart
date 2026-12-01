@@ -52,7 +52,10 @@ class _FakeWebDav {
           final parent = path.contains('/')
               ? path.substring(0, path.lastIndexOf('/'))
               : '';
-          final parentOk = parent.isEmpty || dirs.contains(parent) || parent == 'pomelo';
+          // 严格按 WebDAV 语义：父目录必须在 dirs 里真实存在过。
+          // 不设任何特判——之前这里对 'pomelo' 开了后门，正好掩盖了
+          // 「baseUrl 子目录不存在时 MKCOL 必 409」这个真实缺陷。
+          final parentOk = parent.isEmpty || dirs.contains(parent);
           if (!parentOk) {
             req.response.statusCode = 409;
           } else {
@@ -124,6 +127,25 @@ void main() {
     await c.ensureDirectory('pomelo');
     await c.ensureDirectory('pomelo'); // 第二次已存在，应静默
     expect(server.dirs, contains('pomelo'));
+  });
+
+  test('baseUrl 带子路径且该路径不存在时，自动逐级建出来', () async {
+    // 复现「立即备份报父目录不存在 409」：用户填
+    // https://host/dav/bak，而 bak 这层在服务器上还没建过。
+    // 旧实现直接 MKCOL bak/pomelo，父目录 bak 不存在 → 409。
+    final c = WebDavClient(
+      baseUrl: '${server.baseUrl}/bak',
+      username: 'u',
+      password: 'p',
+    );
+    await c.ensureDirectory('pomelo');
+    expect(server.dirs, contains('bak'));
+    expect(server.dirs, contains('bak/pomelo'));
+
+    // 建完之后能正常上传。
+    final payload = utf8.encode('{}');
+    await c.upload('pomelo/x.json', payload);
+    expect(await c.exists('pomelo/x.json'), isTrue);
   });
 
   test('upload + download 往返', () async {
