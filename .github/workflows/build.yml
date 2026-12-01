@@ -198,6 +198,8 @@ jobs:
 
       # 通知 TrollStore 源刷新（跨仓库，需要 PAT）。
       # 未配置 secret 时跳过，不影响发布本身。
+      # 触发失败只记 warning、不让 job 变红：Release 此时已经建好，
+      # 而 trollstore-source 的 refresh.yml 每 6 小时还会自己跑一次兜底。
       - name: Trigger TrollStore source refresh
         env:
           TROLLSTORE_PAT: ${{ secrets.TROLLSTORE_DISPATCH_TOKEN }}
@@ -210,4 +212,5 @@ jobs:
             -H "Accept: application/vnd.github+json" \
             https://api.github.com/repos/rangdl/trollstore-source/dispatches \
             -d '{"event_type":"app-release","client_payload":{"app":"pomelo"}}' \
-            && echo "已通知 trollstore-source 刷新"
+            && echo "已通知 trollstore-source 刷新" \
+            || echo "::warning::巨魔源刷新触发失败（检查 TROLLSTORE_DISPATCH_TOKEN 是否过期），将由定时任务补上"
