@@ -1,6 +1,6 @@
 ---
 name: pomelo-release
-description: 给 Pomelo（柚子音乐，/data/workspace/pomelo）发版时使用：对比上个 tag 以来的全部改动判定版本号类型（patch/minor/major），用 tool/bump.sh 升版本，打 tag 触发三平台构建，并验证 Release 与 TrollStore 源。凡用户说"发版""发一版""release""出个新版本"都走这里。
+description: 给 Pomelo（柚子音乐）发版时使用：对比上个 tag 以来的全部改动判定版本号类型（patch/minor/major），用 tool/bump.sh 升版本，打 tag 触发三平台构建，并验证 Release 与 TrollStore 源。凡用户说"发版""发一版""release""出个新版本"都走这里。
 ---
 
 # Pomelo 发版
@@ -10,7 +10,7 @@ description: 给 Pomelo（柚子音乐，/data/workspace/pomelo）发版时使�
 ## 0. 前置检查
 
 ```bash
-cd /data/workspace/pomelo
+cd "$(git rev-parse --show-toplevel)"   # 仓库根目录
 git fetch --all --tags --prune
 git status -sb                 # 必须干净；有未提交改动先问用户
 git log --oneline -1           # 确认在预期分支（当前工作分支，通常 feat/music-complete）
