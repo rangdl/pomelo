@@ -33,6 +33,19 @@ class PluginDetailScreen extends ConsumerStatefulWidget {
 class _PluginDetailScreenState extends ConsumerState<PluginDetailScreen> {
   bool _busy = false;
 
+  /// 「音源标识」弹层的输入框控制器。
+  ///
+  /// 由页面 State 持有并统一释放：弹层关闭动画期间 TextField 仍会重建，
+  /// 在 showAppModal 返回后立刻 dispose 会抛
+  /// "A TextEditingController was used after being disposed"。
+  final _sourceKeysController = TextEditingController();
+
+  @override
+  void dispose() {
+    _sourceKeysController.dispose();
+    super.dispose();
+  }
+
   PluginRecord? _find(List<PluginRecord> list) =>
       list.where((p) => p.id == widget.pluginId).firstOrNull;
 
@@ -65,7 +78,8 @@ class _PluginDetailScreenState extends ConsumerState<PluginDetailScreen> {
   /// 逗号或空格分隔多个。
   Future<void> _editSourceKeys(PluginRecord plugin) async {
     final effective = effectiveSourceKeys(plugin);
-    final controller = TextEditingController(text: effective.join(', '));
+    final controller = _sourceKeysController
+      ..text = effective.join(', ');
 
     final confirmed = await showAppModal<bool>(
       context: context,
@@ -112,7 +126,6 @@ class _PluginDetailScreenState extends ConsumerState<PluginDetailScreen> {
       ],
     );
     final raw = controller.text;
-    controller.dispose();
     if (confirmed != true) return;
     await _run((repo) async {
       final keys =
@@ -127,84 +140,9 @@ class _PluginDetailScreenState extends ConsumerState<PluginDetailScreen> {
     });
   }
 
-  /// 编辑插件变量（注入到 `env.userVariables`）。
-  ///
-  /// 变量定义来自插件自身声明（`userVariables: [{key, name, hint}]`），
-  /// 宿主不预设任何字段名。
-  Future<void> _editUserVariables(PluginRecord plugin) async {
-    final defs = plugin.userVariableDefs
-        .where((d) => '${d['key'] ?? ''}'.trim().isNotEmpty)
-        .toList();
-    if (defs.isEmpty) return;
-    final controllers = {
-      for (final d in defs)
-        '${d['key']}': TextEditingController(
-          text: plugin.userVariables['${d['key']}'] ?? '',
-        ),
-    };
-
-    final confirmed = await showAppModal<bool>(
-      context: context,
-      title: '插件变量',
-      body: (ctx) => SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '由插件声明的自定义变量，留空表示使用插件默认值。',
-              style: TextStyle(
-                fontSize: AppText.rowSubtitle,
-                color: Theme.of(ctx).colorScheme.onSurfaceVariant,
-              ),
-            ),
-            for (final d in defs) ...[
-              const SizedBox(height: AppSpacing.md),
-              TextField(
-                controller: controllers['${d['key']}'],
-                decoration: InputDecoration(
-                  labelText:
-                      '${(d['name'] as String?)?.isNotEmpty == true ? d['name'] : d['key']}',
-                  helperText: (d['hint'] as String?)?.isNotEmpty == true
-                      ? '${d['hint']}'
-                      : null,
-                  hintText: '${d['key']}',
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-      actions: (ctx) => [
-        TextButton(
-          onPressed: () => Navigator.pop(ctx, false),
-          child: const Text('取消'),
-        ),
-        TextButton(
-          onPressed: () {
-            for (final c in controllers.values) {
-              c.clear();
-            }
-            Navigator.pop(ctx, true);
-          },
-          child: const Text('全部清空'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(ctx, true),
-          child: const Text('保存'),
-        ),
-      ],
-    );
-    final values = {
-      for (final entry in controllers.entries) entry.key: entry.value.text,
-    };
-    for (final c in controllers.values) {
-      c.dispose();
-    }
-    if (confirmed != true) return;
-    await _run((repo) => repo.setUserVariables(plugin.id, values));
-    // 变量影响插件初始化（如默认音源），重载后才会生效。
-    ref.invalidate(pluginRuntimeProvider(plugin.id));
+  /// 编辑插件变量：输入框个数由插件声明决定，用子页面承载。
+  void _editUserVariables(PluginRecord plugin) {
+    context.push('/plugin-variables', extra: plugin.id);
   }
 
   Future<void> _openUrl(String url) async {

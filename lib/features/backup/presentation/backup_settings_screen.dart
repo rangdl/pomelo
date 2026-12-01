@@ -34,6 +34,24 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
   bool _busy = false;
   String? _lastResult;
 
+  /// 「WebDAV 连接」弹层里的三个输入框控制器。
+  ///
+  /// 由页面 State 持有并统一释放：弹层关闭动画期间 TextField 仍会重建，
+  /// 在 showAppModal 返回后立刻 dispose 会抛
+  /// "A TextEditingController was used after being disposed"（见
+  /// docs/pitfalls.md 第 2 条）。
+  final _urlCtrl = TextEditingController();
+  final _userCtrl = TextEditingController();
+  final _pwdCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _urlCtrl.dispose();
+    _userCtrl.dispose();
+    _pwdCtrl.dispose();
+    super.dispose();
+  }
+
   BackupService _service(BackupConfig config, String password) {
     final tls = ref.read(tlsPolicyProvider);
     return BackupService(
@@ -209,10 +227,10 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
     if (!mounted) return;
     final hasPassword = existingPwd != null && existingPwd.isNotEmpty;
 
-    // 控制器归方法所有，body 与 actions 共享同一份，闭包内随时读当前值。
-    final urlCtrl = TextEditingController(text: config.baseUrl);
-    final userCtrl = TextEditingController(text: config.username);
-    final pwdCtrl = TextEditingController();
+    // 每次打开时同步当前配置；密码框始终留空（留空表示不修改）。
+    final urlCtrl = _urlCtrl..text = config.baseUrl;
+    final userCtrl = _userCtrl..text = config.username;
+    final pwdCtrl = _pwdCtrl..clear();
 
     final result = await showAppModal<bool>(
       context: context,
@@ -259,13 +277,10 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
       ],
     );
 
-    // 无论保存还是取消，先取出值再释放控制器。
+    // 无论保存还是取消，先取出值（控制器由 State 持有，这里不释放）。
     final newBaseUrl = urlCtrl.text.trim();
     final newUsername = userCtrl.text.trim();
     final newPassword = pwdCtrl.text;
-    urlCtrl.dispose();
-    userCtrl.dispose();
-    pwdCtrl.dispose();
 
     if (result != true || !mounted) return;
 

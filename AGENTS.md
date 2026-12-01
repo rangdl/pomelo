@@ -45,8 +45,11 @@ Isolate 里的 QuickJS 引擎中，支持自有的 PM 格式以及 MusicFree、�
    `showSelectionSheet`（都在 `lib/shared/widgets/`）。三者都按 `windowClass` 分支——
    移动端底部弹出、桌面端居中对话框。新增弹层照着它们的形态写，别直接裸调
    `showDialog` / `showModalBottomSheet`。
-5. **状态用 Riverpod 3。** 没有 `StateProvider`，用 `NotifierProvider`。
-6. **魔法数字进 tokens。** 新的间距/圆角/字号先加到 `lib/shared/ui/tokens.dart`。
+5. **弹层里的输入框不超过 3 个**。超过 3 个就不要再塞进弹层，改成独立子页面
+   （底部弹层配上键盘，可用高度不够，输入框会被挤到屏幕外）。数量由数据或插件
+   动态决定的表单，一律按子页面处理。
+6. **状态用 Riverpod 3。** 没有 `StateProvider`，用 `NotifierProvider`。
+7. **魔法数字进 tokens。** 新的间距/圆角/字号先加到 `lib/shared/ui/tokens.dart`。
 
 ## 常用命令
 

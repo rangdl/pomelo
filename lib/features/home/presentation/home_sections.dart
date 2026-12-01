@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../shared/layout/window_class.dart';
+import '../../../shared/logging/app_logger.dart';
 import '../../../shared/models/media_item.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/ui/tokens.dart';
@@ -15,6 +16,7 @@ import '../../plugins/domain/plugin_record.dart';
 import '../../plugins/presentation/discover_providers.dart';
 import '../../plugins/presentation/plugin_providers.dart';
 import '../../plugins/presentation/toplists_providers.dart';
+import '../../plugins/runtime/plugin_worker.dart';
 
 // ---------------------------------------------------------------------------
 // 首页区块通用外壳
@@ -293,21 +295,64 @@ class _SingleItemTracksState extends ConsumerState<_SingleItemTracks> {
     try {
       final tracks = await widget.loader(widget.item);
       if (mounted) setState(() => _tracks = tracks);
-    } catch (e) {
+    } catch (e, s) {
+      // 界面上只给可操作提示，原始错误写日志，排查时还能看到真实原因。
+      AppLogger.instance.warn(
+        LogModule.plugin,
+        '首页推荐位歌曲加载失败',
+        fields: {
+          'title': widget.item.title,
+          'kind': describeError(e),
+        },
+        exception: e,
+        stack: s,
+      );
       if (mounted) setState(() => _error = e);
     }
+  }
+
+  /// 插件按协议在缺凭证时抛 `AUTH_REQUIRED`（见 docs/plugin-format.md）。
+  /// 兼容层也可能把它包成普通异常，所以再按文案兜一次。
+  bool _looksLikeAuthError(Object? error) {
+    if (error is PluginCallException && error.code == 'AUTH_REQUIRED') {
+      return true;
+    }
+    final text = '$error';
+    return text.contains('AUTH_REQUIRED') ||
+        text.contains('需要登录') ||
+        text.contains('登录已失效') ||
+        text.contains('未登录') ||
+        text.contains('凭证');
   }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     if (_error != null) {
-      return Text(
-        '加载失败: $_error',
-        style: TextStyle(
-          fontSize: AppText.rowSubtitle,
-          color: scheme.onSurfaceVariant,
-        ),
+      // 不把插件抛的原始异常直接显示给用户（形如「酷狗接口返回失败」），
+      // 那既看不出该怎么处理，也把内部实现暴露在界面上。这里按登录态给
+      // 出可操作的建议，原始错误留在日志里供排查。
+      final needLogin = _looksLikeAuthError(_error);
+      return Row(
+        children: [
+          Icon(
+            needLogin
+                ? Icons.lock_outline_rounded
+                : Icons.cloud_off_rounded,
+            size: 16,
+            color: scheme.onSurfaceVariant,
+          ),
+          const SizedBox(width: AppSpacing.xs),
+          Expanded(
+            child: Text(
+              needLogin ? '登录已失效，请到插件管理重新登录' : '加载失败，稍后再试',
+              style: TextStyle(
+                fontSize: AppText.rowSubtitle,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ],
       );
     }
     final tracks = _tracks;

@@ -14,18 +14,29 @@ const _desktopContentWidth = 400.0;
 ///   而 `ListView`/`ReorderableListView` 等滚动视口不支持该查询。桌面端这里
 ///   会统一给 content 套固定宽度来短路该查询，移动端不做宽度限制；
 /// - [actions] 用 builder 形式给出，移动端与桌面端都能正确关闭；
+/// - [forceCenter] 移动端也改用居中对话框。**输入框超过 3 个的表单必须传
+///   true**（见下方规则），否则键盘弹起后底部弹层可用高度不够，输入框会被
+///   挤到屏幕外；
 /// - [isScrollControlled] 已废弃：移动端弹层现在恒为 true（键盘避让需要
 ///   整屏可用高度），传了也不再生效，保留参数只为不改动既有调用点。
+///
+/// ## 输入框数量规则
+///
+/// 弹层里 **≤ 3 个输入框**：正常走本入口（移动端底部弹出）。
+/// 弹层里 **> 3 个输入框**：不要用弹层，改为独立子页面——表单一旦变长，
+/// 底部弹层配键盘既难受又容易溢出，而且提交/取消的语义也更适合页面级返回。
+/// 动态生成输入框的（数量由插件/数据决定）一律按子页面处理。
 Future<T?> showAppModal<T>({
   required BuildContext context,
   required String title,
   WidgetBuilder? body,
   List<Widget> Function(BuildContext context)? actions,
   bool? isScrollControlled,
+  bool forceCenter = false,
 }) {
   final compact = context.windowClass == WindowClass.compact;
 
-  if (!compact) {
+  if (!compact || forceCenter) {
     return showDialog<T>(
       context: context,
       useRootNavigator: true,

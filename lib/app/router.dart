@@ -7,6 +7,7 @@ import '../features/plugins/presentation/library_screen.dart';
 import '../features/plugins/presentation/fallback_chain_screen.dart';
 import '../features/plugins/presentation/plugin_abilities_screen.dart';
 import '../features/plugins/presentation/plugin_detail_screen.dart';
+import '../features/plugins/presentation/plugin_variables_screen.dart';
 import '../features/plugins/presentation/plugin_manager_screen.dart';
 import '../features/plugins/presentation/sheets_browse_screen.dart';
 import '../features/plugins/presentation/toplists_screen.dart';
@@ -108,6 +109,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/plugin-abilities',
         builder: (context, state) => ShellDetailScaffold(
           child: PluginAbilitiesScreen(pluginId: '${state.extra ?? ''}'),
+        ),
+      ),
+      // 插件变量：输入框数量由插件声明决定，用子页面而非弹层。
+      GoRoute(
+        path: '/plugin-variables',
+        builder: (context, state) => ShellDetailScaffold(
+          child: PluginVariablesScreen(pluginId: '${state.extra ?? ''}'),
         ),
       ),
       GoRoute(
