@@ -45,9 +45,18 @@ Future<void> main() async {
   // 全局兜底：未捕获的异步异常也写入日志，桌面端不至于无痕退出。
   runZonedGuarded(
     () async {
+      // 启动分段计时：卡住时能从日志看出停在哪一步。
+      final bootWatch = Stopwatch()..start();
+      void mark(String stage) => AppLogger.instance.info(
+        LogModule.app,
+        '启动阶段',
+        fields: {'stage': stage, 'elapsedMs': '${bootWatch.elapsedMilliseconds}'},
+      );
+
       WidgetsFlutterBinding.ensureInitialized();
       // 日志最先初始化：之后所有模块的 AppLogger 调用都能落盘。
       await AppLogger.instance.init();
+      mark('日志初始化');
       // 同一时间只允许一个播放器实例，避免两个进程抢音频设备与缓存文件。
       if (!await _acquireSingleInstance()) {
         AppLogger.instance.warn(
@@ -56,14 +65,33 @@ Future<void> main() async {
         );
         exit(0);
       }
+      mark('单实例锁');
       MediaKit.ensureInitialized();
       // 插件 env.appVersion 需要真实版本号；提前取好，首次加载插件就不为空。
       await PomeloPluginRuntime.primeAppVersion();
+      mark('读取版本号');
       if (_supportsWindowManager) {
         await _setUpWindow();
+        mark('窗口初始化');
       }
-      // 预加载 shader 字节码，避免首帧卡顿（移动端底部导航栏仍用玻璃）
-      await LiquidGlassWidgets.initialize();
+      // 预加载 shader 字节码，避免首帧卡顿（移动端底部导航栏仍用玻璃）。
+      //
+      // 必须带超时：iOS 走 Metal 多趟 shader 预加载，某些设备/系统状态下
+      // 这个 Future 可能一直不完成（表现为「白屏但进程还活着」）。超时后
+      // 跳过预热继续启动——玻璃组件会在首次渲染时按需加载 shader，
+      // 最坏情况只是首帧略慢，不会挡住整个应用。
+      await LiquidGlassWidgets.initialize()
+          .timeout(const Duration(seconds: 8))
+          .catchError((Object e, StackTrace s) {
+            AppLogger.instance.warn(
+              LogModule.app,
+              '玻璃效果初始化失败或超时，已跳过预热',
+              fields: {'kind': describeError(e)},
+              exception: e,
+              stack: s,
+            );
+          });
+      mark('玻璃效果预热');
       final settingsStore = await SettingsStore.open();
       final initialThemeMode = await loadThemeModeOption(settingsStore);
       final initialThemeColor = await loadThemeColor(settingsStore);
@@ -81,6 +109,7 @@ Future<void> main() async {
       // 自定义字体在这里完成注册，首帧就用用户选中的字体。
       final initialFont = await loadAppFontSelection(settingsStore);
       final playbackSnapshot = await loadPlaybackSnapshot();
+      mark('读取设置与快照');
 
       // 插件初始化搬到首帧之后：plugins.json 含全部插件源码，可能数 MB，
       // 串行 await 会拉长白屏。pluginRepositoryProvider 已是 FutureProvider，
@@ -94,6 +123,7 @@ Future<void> main() async {
       // 用户选择放宽证书校验时，启动即按该策略新建连接。
       MediaProxyServer.instance?.allowInvalidCertificate =
           initialTlsPolicy.allowInvalidCertificate;
+      mark('媒体服务启动');
       // 环境快照：用户报问题时导出的日志会带上这些，省去一轮来回追问。
       // 放在媒体服务启动之后，才能记录到实际监听的端口。
       unawaited(_recordLogEnvironment());
@@ -103,15 +133,9 @@ Future<void> main() async {
       );
 
       // 播放下沉到前台 Service：切后台 / 锁屏也能继续播放并可被系统控制。
-      final audioHandler = await AudioService.init<AudioPlayerService>(
-        builder: () => AudioPlayerService(),
-        config: const AudioServiceConfig(
-          androidNotificationChannelId: 'com.pomelo.pomelo.audio',
-          androidNotificationChannelName: 'Pomelo 播放',
-          androidNotificationOngoing: true,
-          androidStopForegroundOnPause: true,
-        ),
-      );
+      // 平台侧激活音频会话可能长时间不回，见 [_initAudioService] 的超时降级。
+      final audioHandler = await _initAudioService();
+      mark('音频服务初始化');
 
       // 恢复上次的音量与播放速度。
       final savedVolume = settingsStore.read<num>('volume')?.toDouble();
@@ -123,6 +147,7 @@ Future<void> main() async {
         await audioHandler.setSpeed(savedSpeed);
       }
 
+      mark('准备 runApp');
       runApp(
         ProviderScope(
           overrides: [
@@ -178,7 +203,46 @@ Future<void> main() async {
   );
 }
 
-/// 后台预热插件仓库：加载 plugins.json 并做老数据的类型归一化。
+/// 初始化音频前台服务，并对平台侧应答加超时。
+///
+/// [AudioService.init] 里真正可能长时间不返回的是 `_platform.configure`
+/// （iOS 上即 AVAudioSession 激活）。这类挂起在真机上并不罕见，而它恰好
+/// 发生在 `runApp` 之前——没有超时就是永久白屏。
+///
+/// 超时后降级为直接构造的 [AudioPlayerService]：播放、歌词、队列全部照常，
+/// 只是不再经过音频服务桥接——即没有锁屏/通知栏媒体控制、切后台可能被
+/// 系统回收。这比卡在白屏上要好得多，用户至少能进应用并导出日志。
+Future<AudioPlayerService> _initAudioService() async {
+  try {
+    return await AudioService.init<AudioPlayerService>(
+      builder: () => AudioPlayerService(),
+      config: const AudioServiceConfig(
+        androidNotificationChannelId: 'com.pomelo.pomelo.audio',
+        androidNotificationChannelName: 'Pomelo 播放',
+        androidNotificationOngoing: true,
+        androidStopForegroundOnPause: true,
+      ),
+    ).timeout(const Duration(seconds: 10));
+  } on TimeoutException {
+    AppLogger.instance.warn(
+      LogModule.app,
+      '音频服务初始化超时，降级为无媒体控制的播放器',
+      fields: {'seconds': '10'},
+    );
+    return AudioPlayerService();
+  } catch (e, s) {
+    AppLogger.instance.error(
+      LogModule.app,
+      '音频服务初始化失败，降级为无媒体控制的播放器',
+      fields: {'kind': describeError(e)},
+      exception: e,
+      stack: s,
+    );
+    return AudioPlayerService();
+  }
+}
+
+/// 后台预热插件仓库：加载 plugins.json 做老数据的类型归一化。
 ///
 /// 放在首帧之后执行（unawaited），避免数 MB 的插件源码读取阻塞启动。
 Future<void> _bootstrapPlugins() async {

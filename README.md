@@ -88,7 +88,7 @@ fine-grained PAT。未配置时该步骤自动跳过，不影响构建与发布�
 
 ```
 lib/                        # Dart 源码（app / shared / features 分层）
-android/                    # Android 原生工程（包名 com.pomelo.pomelo）
+android/                    # Android 原生工程（包名 io.github.rangdl.pomelo）
 windows/                    # Windows 桌面工程
 packages/quickjs_engine/ # 内置 QuickJS JS 引擎（含原生桥接源码）
 scripts/                    # 真实插件脚本（测试与真机集成测试用）
