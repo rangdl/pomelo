@@ -148,4 +148,59 @@ void main() {
     );
     expect(server.files, isEmpty);
   });
+
+  group('恢复兜底：正式文件缺失时读 .tmp', () {
+    /// 造出「覆盖式 MOVE 中断」的中间态：只有 .tmp，没有正式名。
+    Future<void> seedTmpOnly(String id) async {
+      await seedFavorites(id);
+      await service().backup(); // 先正常备份一次拿到合法字节
+      final bytes = server.files.remove('pomelo/pomelo-backup-latest.json')!;
+      server.files['pomelo/pomelo-backup-latest.json.tmp'] = bytes;
+    }
+
+    test('只剩 .tmp 时仍能恢复（MOVE 中断不会丢备份）', () async {
+      await seedTmpOnly('from-tmp');
+      expect(server.files.keys, ['pomelo/pomelo-backup-latest.json.tmp']);
+
+      // 清空本地，模拟换机 / 重装。
+      await File(
+        '${tmp.path}/favorites.json',
+      ).writeAsString(jsonEncode({'schemaVersion': 1, 'data': <dynamic>[]}));
+
+      await service().restore();
+
+      final raw =
+          jsonDecode(await File('${tmp.path}/favorites.json').readAsString())
+              as Map;
+      expect(((raw['data'] as List).single as Map)['id'], 'from-tmp');
+    });
+
+    test('.tmp 是半截文件时不用它，仍报 404', () async {
+      // 中断留下的残缺 JSON：不能当备份恢复进本地。
+      server.files['pomelo/pomelo-backup-latest.json.tmp'] = utf8.encode(
+        '{"manifest":{"format":1,"conta',
+      );
+      await expectLater(
+        service().restore(),
+        throwsA(
+          isA<WebDavException>().having((e) => e.statusCode, 'status', 404),
+        ),
+      );
+    });
+
+    test('两个文件都不存在时报 404', () async {
+      await expectLater(
+        service().restore(),
+        throwsA(
+          isA<WebDavException>().having((e) => e.statusCode, 'status', 404),
+        ),
+      );
+    });
+
+    test('hasRemoteBackup 认 .tmp（否则恢复入口会被误禁用）', () async {
+      expect(await service().hasRemoteBackup(), isFalse);
+      await seedTmpOnly('x');
+      expect(await service().hasRemoteBackup(), isTrue);
+    });
+  });
 }
