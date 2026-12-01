@@ -197,3 +197,48 @@ URL、没有主机名、没有曲目、没有插件，**用户报问题时给不
 
 **自检标准**：看到一条 error，能不能只凭它说出「谁、在哪一步、和什么有关、
 大概是什么方向」。说不出来就是日志不合格。
+
+---
+
+## 8. WebDAV 覆盖式 MOVE 在坚果云上返回 409
+
+**现象**：WebDAV 备份**第一次成功，之后每次都失败**，报「父目录不存在（409）」，
+且远端目录里残留一个 `pomelo-backup-latest.json.tmp`。
+
+**根因**：备份的写入流程是「PUT 到 `.tmp` → MOVE 覆盖正式名」，为了断网时
+不截断唯一一份备份。问题出在最后那步 MOVE：
+
+- MKCOL 建目录早就成功了（已存在返回 405，代码里容忍了）；
+- PUT `.tmp` 也成功了（所以残留文件在）；
+- **MOVE 覆盖一个已存在的目标时，坚果云无视 `Overwrite: T`，直接返回 409。**
+
+409 被一路抛给用户，而文案又把它写死成「父目录不存在」，于是所有排查都
+被引向建目录逻辑——实际跟目录一点关系没有。第一次备份时目标文件还不存在，
+MOVE 直接成功，所以「第一次总是好的」。
+
+**正确做法**：MOVE 遇到 409 时，先 DELETE 目标再重试一次；`overwrite: false`
+时不要删（那是「目标存在就失败」的正常语义）。
+
+```dart
+try {
+  await _send('MOVE', from, headers: {'Destination': ..., 'Overwrite': 'T'});
+} on WebDavException catch (e) {
+  if (e.statusCode != 409 || !overwrite) rethrow;
+  await _deleteQuietly(to);   // 坚果云不认 Overwrite，只能自己清目标
+  await _send('MOVE', from, headers: {'Destination': ..., 'Overwrite': 'T'});
+}
+```
+
+**教训**：
+
+1. **409 不能一律翻译成「父目录不存在」**。同一个状态码在 MKCOL/PUT 是缺父
+   目录，在 MOVE/COPY 是目标冲突。文案写死会把排查带偏。
+2. **测试替身不能开特判**。之前的 fake 服务器在 MKCOL 里对 `pomelo` 写了
+   `|| parent == 'pomelo'` 的后门，正好掩盖了「baseUrl 子目录不存在」缺陷；
+   后来又没实现 MOVE，于是这个缺陷也测不出来。替身要按**真实服务器的怪癖**
+   写，不是按理想规范写。
+3. **有临时文件残留时，先看它属于哪一步**。`.tmp` 还在 = PUT 成功、MOVE 失败，
+   直接排除掉建目录和上传，范围立刻缩到一半。
+
+---
+

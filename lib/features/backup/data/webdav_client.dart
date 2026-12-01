@@ -316,21 +316,56 @@ class WebDavClient {
   /// 移动/重命名远端文件（WebDAV MOVE），目标存在时覆盖。
   ///
   /// 用于「先 PUT 到临时名、再 MOVE 到正式名」的原子替换：避免直接 PUT 覆盖
-  /// 时中途断网把唯一的备份文件截断。部分服务器不实现 MOVE（405/501），
-  /// 此时由调用方决定回退策略。
+  /// 时中途断网把唯一的备份文件截断。
+  ///
+  /// **`Overwrite: T` 不是所有服务器都认。** 坚果云等实现在目标已存在时
+  /// 直接返回 409，无视 Overwrite 头——这正是「第一次备份成功、之后每次
+  /// 都报父目录不存在 409、且远端残留一个 .tmp」的根因：MKCOL 早就成功了，
+  /// 报错的是这里的 MOVE。遇到 409 就先删目标再重试一次。
+  ///
+  /// [overwrite] 为 false 时语义是「目标存在就失败」，此时不删目标，直接
+  /// 把 409 抛给调用方。
+  ///
+  /// 部分服务器不实现 MOVE（405/501），此时抛给调用方决定回退策略。
   Future<void> move(
     String from,
     String to, {
     bool overwrite = true,
   }) async {
-    await _send(
-      'MOVE',
-      from,
-      headers: {
-        'Destination': _uriFor(to).toString(),
-        'Overwrite': overwrite ? 'T' : 'F',
-      },
-    );
+    try {
+      await _send(
+        'MOVE',
+        from,
+        headers: {
+          'Destination': _uriFor(to).toString(),
+          'Overwrite': overwrite ? 'T' : 'F',
+        },
+      );
+    } on WebDavException catch (e) {
+      if (e.statusCode != 409 || !overwrite) rethrow;
+      // 目标已存在：先删掉再 MOVE。删完仍失败就把原始错误抛出去，
+      // 不要用删除的失败盖住 MOVE 的失败。
+      await _deleteQuietly(to);
+      await _send(
+        'MOVE',
+        from,
+        headers: {
+          'Destination': _uriFor(to).toString(),
+          'Overwrite': 'T',
+        },
+      );
+    }
+  }
+
+  /// 删除远端文件，目标不存在等失败一律忽略。
+  ///
+  /// 用在「覆盖式 MOVE 前先清目标」这类**尽力而为**的场景。
+  Future<void> _deleteQuietly(String relativePath) async {
+    try {
+      await _send('DELETE', relativePath, expectAnyStatus: true);
+    } catch (_) {
+      // 网络抖动等：交给后续 MOVE 自己报错，这里不掩盖。
+    }
   }
 
   /// 远端文件是否存在。
@@ -345,12 +380,15 @@ class WebDavClient {
   }
 
   WebDavException _mapError(int status) {
+    // 409 的含义取决于方法：MKCOL/PUT 是父目录不存在，MOVE 是目标冲突。
+    // 统一说成「父目录不存在」会把用户和排查者一起带偏——本项目就曾因为
+    // 这句文案，把 MOVE 冲突误判成建目录问题，连查两轮。
     final message = switch (status) {
       401 => '账号或密码错误（401）',
       403 => '没有访问权限（403）',
       404 => '远端路径不存在（404）',
       405 => '操作不被允许（405）',
-      409 => '父目录不存在（409）',
+      409 => '远端冲突（409）：目录缺失或目标文件被占用',
       429 => '请求过于频繁（429），请稍后再试（坚果云限制：30 分钟 600 次）',
       503 => '服务器暂时不可用（503），请稍后再试',
       507 => '服务器存储空间不足（507）',

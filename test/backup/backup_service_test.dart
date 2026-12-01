@@ -1,0 +1,151 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+import 'package:pomelo/features/backup/data/backup_config.dart';
+import 'package:pomelo/features/backup/data/backup_service.dart';
+import 'package:pomelo/features/backup/data/webdav_client.dart';
+import 'package:pomelo/features/backup/domain/backup_manifest.dart';
+
+import 'fake_webdav_server.dart';
+
+/// 把 ApplicationSupport 目录指向临时目录。
+class _FakePathProvider extends PathProviderPlatform {
+  _FakePathProvider(this.path);
+  final String path;
+
+  @override
+  Future<String?> getApplicationSupportPath() async => path;
+}
+
+/// 备份服务的端到端测试：真实 HTTP 往返 + 真实临时目录。
+///
+/// 之前 [BackupService] 没有任何测试，而「连续备份」这条最容易出问题的
+/// 路径恰恰没被走过——结果「第一次成功、之后每次都报 409」直接漏到了
+/// 真机上。这里补上：同一个服务连备两次必须都成功。
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late Directory tmp;
+  late FakeWebDavServer server;
+
+  setUp(() async {
+    // TestWidgetsFlutterBinding 会把所有 HTTP 请求拦成 400（并警告
+    // "no network request will actually be made"）。这里要的是真实
+    // 到本地 mock 服务器的往返，所以清掉它装的 HttpOverrides。
+    HttpOverrides.global = null;
+    // 关掉限流的最小间隔，避免测试被节流拖慢。
+    WebDavClient.resetThrottleForTest(minInterval: Duration.zero);
+    tmp = await Directory.systemTemp.createTemp('pomelo_backup_svc_test');
+    PathProviderPlatform.instance = _FakePathProvider(tmp.path);
+    PackageInfo.setMockInitialValues(
+      appName: 'pomelo',
+      packageName: 'io.github.rangdl.pomelo',
+      version: '0.2.4',
+      buildNumber: '26',
+      buildSignature: '',
+    );
+    server = FakeWebDavServer('/dav');
+    await server.start();
+  });
+
+  tearDown(() async {
+    await server.stop();
+    if (await tmp.exists()) await tmp.delete(recursive: true);
+  });
+
+  BackupService service({String? baseUrl}) => BackupService(
+    config: BackupConfig(
+      baseUrl: baseUrl ?? server.baseUrl,
+      username: 'u',
+      selectedSections: {BackupSection.favorites.key},
+    ),
+    password: 'p',
+    allowInvalidCertificate: false,
+  );
+
+  /// 在本地写入一项收藏，让每次备份的内容可区分。
+  Future<void> seedFavorites(String id) async {
+    final f = File('${tmp.path}/favorites.json');
+    await f.parent.create(recursive: true);
+    await f.writeAsString(
+      jsonEncode({
+        'schemaVersion': 1,
+        'data': [
+          {'id': id},
+        ],
+      }),
+    );
+  }
+
+  test('连续备份两次都成功，远端只保留最新一份', () async {
+    await seedFavorites('first');
+    await service().backup();
+    expect(server.files.keys, contains('pomelo/pomelo-backup-latest.json'));
+
+    // 第二次：正式文件已存在。这是真机上必失败的那条路径。
+    await seedFavorites('second');
+    await service().backup();
+
+    // 远端有且只有正式文件，不该残留 .tmp。
+    expect(server.files.keys, ['pomelo/pomelo-backup-latest.json']);
+    final remote =
+        jsonDecode(
+              utf8.decode(server.files['pomelo/pomelo-backup-latest.json']!),
+            )
+            as Map;
+    final favorites = remote[BackupSection.favorites.key] as List;
+    expect((favorites.single as Map)['id'], 'second');
+  });
+
+  test('备份 + 恢复往返：远端内容能写回本地', () async {
+    await seedFavorites('roundtrip');
+    await service().backup();
+
+    // 清空本地，再从远端恢复。
+    await File(
+      '${tmp.path}/favorites.json',
+    ).writeAsString(jsonEncode({'schemaVersion': 1, 'data': <dynamic>[]}));
+    await service().restore();
+
+    final raw =
+        jsonDecode(await File('${tmp.path}/favorites.json').readAsString())
+            as Map;
+    expect(((raw['data'] as List).single as Map)['id'], 'roundtrip');
+  });
+
+  test('baseUrl 带不存在的子目录时也能备份（自动建目录）', () async {
+    await seedFavorites('subdir');
+    await service(baseUrl: '${server.baseUrl}/bak').backup();
+    expect(server.dirs, contains('bak'));
+    expect(server.dirs, contains('bak/pomelo'));
+    expect(
+      server.files.keys,
+      contains('bak/pomelo/pomelo-backup-latest.json'),
+    );
+  });
+
+  test('凭据错误时抛可读异常，不会写入任何文件', () async {
+    await seedFavorites('nope');
+    final bad = BackupService(
+      config: BackupConfig(
+        baseUrl: server.baseUrl,
+        username: 'u',
+        selectedSections: {BackupSection.favorites.key},
+      ),
+      password: 'wrong',
+      allowInvalidCertificate: false,
+    );
+    // 必须确认是「真的 401」而不是被测试环境拦出来的 400——
+    // 否则这条用例在任何网络故障下都会假通过。
+    await expectLater(
+      bad.backup(),
+      throwsA(
+        isA<WebDavException>().having((e) => e.statusCode, 'status', 401),
+      ),
+    );
+    expect(server.files, isEmpty);
+  });
+}
