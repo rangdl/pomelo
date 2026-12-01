@@ -1,0 +1,89 @@
+# AGENTS.md
+
+给在本仓库工作的 AI 智能体（Claude Code / Codex / Copilot / Cursor 等）的约定。
+人也可以读，但不是给人类的入门文档——入门看 [README.md](README.md)，架构看
+[ARCHITECTURE.md](ARCHITECTURE.md)。
+
+## 项目速览
+
+Pomelo（柚子音乐）是一个跨平台音乐播放器：Flutter 3.47.9 / Dart 3.13.7，
+目标平台 Android / iOS / Windows。核心是可插拔音源插件——插件是 JS，跑在独立
+Isolate 里的 QuickJS 引擎中，支持自有的 PM 格式以及 MusicFree、洛雪（LX）两种
+第三方格式。
+
+## 语言
+
+- 所有面向用户的输出（回复、计划、总结、提交信息、UI 文案、代码注释）用**简体中文**。
+- 技术术语、代码标识符、命令、文件路径保留英文原文。
+
+## 提交信息
+
+严格按 [.trae/rules/git-commit-message.md](.trae/rules/git-commit-message.md) 的格式：
+`<类型>: <描述>`，中文，短而准。类型限 `feat` / `fix` / `docs` / `refactor` / `test`。
+发版提交用 `chore(release): x.y.z+build`。
+
+## 动手前先读
+
+| 要碰的东西 | 先读 |
+|---|---|
+| 任何 UI / 布局 / 新页面 | [ARCHITECTURE.md](ARCHITECTURE.md) §2（断点与分层规则） |
+| 间距离散值、圆角、字号 | [UI_DESIGN.md](UI_DESIGN.md)、`lib/shared/ui/tokens.dart` |
+| 插件运行时 / 插件格式 | [docs/plugin-format.md](docs/plugin-format.md)、[docs/compat/](docs/compat/) |
+| 写测试 / 跑测试 | [docs/testing.md](docs/testing.md) |
+| 修 bug 之前 | [docs/pitfalls.md](docs/pitfalls.md)（已经踩过的坑，别踩第二次） |
+
+## 架构硬规则
+
+这些是分层约束，破坏了会导致代码审查退回，不是风格偏好：
+
+1. **断点只从 `window_class.dart` 来。** 页面层禁止自己写 `MediaQuery.size.width > 600`
+   之类的判断，用 `WindowClassBuilder` 或 `context.windowClass`。
+2. **布局决策只在壳层做。** 页面只管内容，不要判断"我是桌面所以左边留 rail"。
+3. **插件 ↔ 宿主模型的转换只允许在 `lib/features/plugins/compat/` 完成。**
+   UI、播放、存储不得读写 `Track.raw`，也不得感知 `platform` / `codec` 这类插件契约字段。
+4. **弹层统一走自适应入口**：确认类用 `showAppModal` / `showAppConfirm`，单选列表用
+   `showSelectionSheet`（都在 `lib/shared/widgets/`）。三者都按 `windowClass` 分支——
+   移动端底部弹出、桌面端居中对话框。新增弹层照着它们的形态写，别直接裸调
+   `showDialog` / `showModalBottomSheet`。
+5. **状态用 Riverpod 3。** 没有 `StateProvider`，用 `NotifierProvider`。
+6. **魔法数字进 tokens。** 新的间距/圆角/字号先加到 `lib/shared/ui/tokens.dart`。
+
+## 常用命令
+
+先 `source ./env.sh`（设置 `FLUTTER_HOME=/opt/flutter`、Android SDK、国内镜像）。
+
+```bash
+flutter analyze          # 静态检查，提交前必跑
+flutter test             # 单元测试
+flutter run -d windows   # 桌面跑起来看效果
+```
+
+测试需要 QuickJS 原生库，加载器会自动找 `packages/quickjs_engine/native/build/`
+和 Flutter 桌面构建输出；本机 `flutter run`/`build` 成功过一次就能直接跑测试。
+细节见 [docs/testing.md](docs/testing.md)。
+
+## 目录约定
+
+- `lib/` 按 `app/`（装配）、`shared/`（跨 feature）、`features/`（纵向切分）分层。
+- `packages/` 放本地包与 vendored 依赖：`quickjs_engine`（含原生桥接源码）、
+  `pomelo-plugin`（插件模板，**独立 git 仓库**，主仓库 `.gitignore` 已排除）。
+- 曾经叫 `modules/`，已整体迁移到 `packages/`，看到旧路径就是过时文档。
+
+## 发版
+
+走 `.agents/skills/pomelo-release/SKILL.md`，别凭记忆操作。要点：
+
+1. 对比上个 tag 以来的实际 diff 判定 patch / minor / major（不能只看 commit message）；
+2. `tool/bump.sh <patch|minor|major>` 升版本（构建号自动 +1）；
+3. 提交 + 打轻量 tag `vX.Y.Z` + 推 tag，触发三平台构建；
+4. 等三平台全绿，核对 Release 三个资产齐全；
+5. 核实巨魔源 `source-cn.json` 里版本列表真的更新了——**dispatch 失败只出 warning，
+   CI 绿不代表源已刷新**。
+
+## 给智能体的行为约束
+
+- **不要自作主张修改与本任务无关的文件。** 发现别的问题先说出来，等确认。
+- **不要用 `rm -rf` 清理目录。** 需要清构建产物时说明清楚删什么、为什么可删。
+- **不要捏造验证结果。** 没跑过的测试就说没跑，没上真机就说没上；构建通过 ≠ 功能验证通过。
+- **改动要能自证。** 声称修好了，附上命令输出或复现路径。
+- 提交前看 `git status`：有不该提交的改动（临时文件、他人未完成的修改）就停下来问。
