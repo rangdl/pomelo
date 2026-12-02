@@ -7,6 +7,7 @@ import '../features/plugins/presentation/library_screen.dart';
 import '../features/plugins/presentation/fallback_chain_screen.dart';
 import '../features/plugins/presentation/plugin_abilities_screen.dart';
 import '../features/plugins/presentation/plugin_detail_screen.dart';
+import '../features/plugins/presentation/plugin_settings_screen.dart';
 import '../features/plugins/presentation/plugin_variables_screen.dart';
 import '../features/plugins/presentation/plugin_manager_screen.dart';
 import '../features/plugins/presentation/sheets_browse_screen.dart';
@@ -118,6 +119,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           child: PluginVariablesScreen(pluginId: '${state.extra ?? ''}'),
         ),
       ),
+      // 插件设置：字段个数由 settingsSchema 决定，同样用子页面。
+      GoRoute(
+        path: '/plugin-settings',
+        builder: (context, state) => ShellDetailScaffold(
+          child: PluginSettingsScreen(pluginId: '${state.extra ?? ''}'),
+        ),
+      ),
       GoRoute(
         path: '/fallback-chain',
         builder: (context, state) =>
@@ -133,7 +141,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/toplists',
         builder: (context, state) => ShellDetailScaffold(
           child: TopListsScreen(
-            initialItem: state.extra is MediaItem ? state.extra as MediaItem : null,
+            initialItem: state.extra is MediaItem
+                ? state.extra as MediaItem
+                : null,
           ),
         ),
       ),

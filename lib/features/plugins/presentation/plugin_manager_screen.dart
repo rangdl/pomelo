@@ -39,9 +39,13 @@ class _PluginManagerScreenState extends ConsumerState<PluginManagerScreen> {
   /// "A TextEditingController was used after being disposed"。
   final TextEditingController _urlController = TextEditingController();
 
+  /// 「导入分享链接」弹层里的输入框控制器（同样由页面 State 持有）。
+  final TextEditingController _importController = TextEditingController();
+
   @override
   void dispose() {
     _urlController.dispose();
+    _importController.dispose();
     super.dispose();
   }
 
@@ -92,7 +96,7 @@ class _PluginManagerScreenState extends ConsumerState<PluginManagerScreen> {
   /// 输入框下方展示各插件声明的 `hints`（官方在导入面板做同样的事）：
   /// 咪咕的版权说明、汽水的复制方式等，属于"导入前必须知道"的信息。
   Future<void> _importShared() async {
-    final controller = TextEditingController();
+    final controller = _importController..clear();
     final importable = (ref.read(pluginListProvider).value ?? const [])
         .where(
           (p) =>
@@ -118,9 +122,7 @@ class _PluginManagerScreenState extends ConsumerState<PluginManagerScreen> {
           children: [
             TextField(
               controller: controller,
-              decoration: const InputDecoration(
-                hintText: '粘贴插件分享的歌单/单曲链接或口令',
-              ),
+              decoration: const InputDecoration(hintText: '粘贴插件分享的歌单/单曲链接或口令'),
             ),
             if (hintLines.isNotEmpty) ...[
               const SizedBox(height: AppSpacing.md),
@@ -150,8 +152,8 @@ class _PluginManagerScreenState extends ConsumerState<PluginManagerScreen> {
         ),
       ],
     );
-    // 对话框关闭后输入框已销毁，及时释放 controller。
-    controller.dispose();
+    // controller 由页面 State 持有，此处不释放：弹层关闭动画期间 TextField
+    // 仍会重建，提前 dispose 会红屏（见 docs/pitfalls.md 第 2 条）。
     if (url == null || url.trim().isEmpty) return;
 
     setState(() => _busy = true);
@@ -289,10 +291,8 @@ class _PluginManagerScreenState extends ConsumerState<PluginManagerScreen> {
         source,
         fallbackName: Uri.parse(url.trim()).pathSegments.isEmpty
             ? 'plugin'
-            : Uri.parse(url.trim()).pathSegments.last.replaceAll(
-                RegExp(r'\.(js|txt)$', caseSensitive: false),
-                '',
-              ),
+            : Uri.parse(url.trim()).pathSegments.last
+                  .replaceAll(RegExp(r'\.(js|txt)$', caseSensitive: false), ''),
       );
       if (r != null && mounted) _toast('已安装${_typeOf(r)}: ${r.name}');
     });

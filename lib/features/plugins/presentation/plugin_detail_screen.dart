@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -78,8 +79,7 @@ class _PluginDetailScreenState extends ConsumerState<PluginDetailScreen> {
   /// 逗号或空格分隔多个。
   Future<void> _editSourceKeys(PluginRecord plugin) async {
     final effective = effectiveSourceKeys(plugin);
-    final controller = _sourceKeysController
-      ..text = effective.join(', ');
+    final controller = _sourceKeysController..text = effective.join(', ');
 
     final confirmed = await showAppModal<bool>(
       context: context,
@@ -155,93 +155,13 @@ class _PluginDetailScreenState extends ConsumerState<PluginDetailScreen> {
     }
   }
 
-  /// 按 PM 的 settings schema 渲染设置表单。
-  Future<void> _editSettings(PluginRecord plugin) async {
-    final schema = plugin.settingsSchema;
-    if (schema.isEmpty) return;
-
-    final controllers = <String, TextEditingController>{};
-    final bools = <String, bool>{};
-    final selects = <String, String>{};
-    for (final item in schema) {
-      final key = '${item['key'] ?? ''}';
-      if (key.isEmpty) continue;
-      final value = plugin.settings[key] ?? item['default'];
-      switch (item['type']) {
-        case 'boolean':
-          bools[key] = value == true;
-          break;
-        case 'select':
-          final options = (item['options'] as List?)?.map((e) => '$e').toList();
-          selects[key] =
-              value is String && (options?.contains(value) ?? false)
-              ? value
-              : (options?.isNotEmpty == true ? options!.first : '');
-          break;
-        default:
-          controllers[key] = TextEditingController(
-            text: value == null ? '' : '$value',
-          );
-      }
-    }
-
-    final confirmed = await showAppModal<bool>(
-      context: context,
-      title: '插件设置',
-      body: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (final item in schema)
-                if ('${item['key'] ?? ''}'.isNotEmpty) ...[
-                  const SizedBox(height: AppSpacing.md),
-                  _buildSettingField(
-                    item,
-                    controllers,
-                    bools,
-                    selects,
-                    setModalState,
-                  ),
-                ],
-            ],
-          ),
-        ),
-      ),
-      actions: (ctx) => [
-        TextButton(
-          onPressed: () => Navigator.pop(ctx, false),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(ctx, true),
-          child: const Text('保存'),
-        ),
-      ],
-    );
-
-    final values = <String, dynamic>{};
-    for (final item in schema) {
-      final key = '${item['key'] ?? ''}';
-      if (key.isEmpty) continue;
-      switch (item['type']) {
-        case 'boolean':
-          values[key] = bools[key] ?? false;
-          break;
-        case 'select':
-          values[key] = selects[key] ?? '';
-          break;
-        default:
-          values[key] = controllers[key]?.text ?? '';
-      }
-    }
-    for (final c in controllers.values) {
-      c.dispose();
-    }
-    if (confirmed != true) return;
-    await _run((repo) => repo.setSettings(plugin.id, values));
-    ref.invalidate(pluginRuntimeProvider(plugin.id));
+  /// 编辑插件设置：字段个数由插件的 settingsSchema 决定，用子页面承载。
+  ///
+  /// 曾用 showAppModal 内嵌表单，字段一多移动端就会被键盘挤出屏幕
+  /// （见 docs/pitfalls.md 第 1 条）。
+  void _editSettings(PluginRecord plugin) {
+    if (plugin.settingsSchema.isEmpty) return;
+    context.push('/plugin-settings', extra: plugin.id);
   }
 
   /// 登录：宿主按插件声明的 login.methods 渲染统一登录弹窗。
@@ -249,6 +169,10 @@ class _PluginDetailScreenState extends ConsumerState<PluginDetailScreen> {
     // 先确认运行时可用（失败直接提示，不进弹窗）。
     await ref.read(pluginRuntimeProvider(plugin.id).future);
     if (!mounted) return;
+    // 例外说明：登录弹层不是「≤3 个输入框的简单表单」，而是带扫码轮询与
+    // 多步骤状态的专用对话框（内部以 provider 自持运行时）。它的布局不随
+    // 输入框数量变化，套 showAppModal 反而会破坏内部对 context 的假设，
+    // 故这里保留 showDialog，并显式加宽以适配桌面。
     final outcome = await showDialog<_LoginOutcome>(
       context: context,
       barrierDismissible: false,
@@ -272,9 +196,8 @@ class _PluginDetailScreenState extends ConsumerState<PluginDetailScreen> {
       await _run((repo) => repo.clearAuth(plugin.id));
       ref.invalidate(pluginRuntimeProvider(plugin.id));
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('已退出登录')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('已退出登录')));
       return;
     }
 
@@ -284,72 +207,13 @@ class _PluginDetailScreenState extends ConsumerState<PluginDetailScreen> {
         (result['credentials'] as Map?)?.cast<String, dynamic>() ?? {};
     final profile = (result['profile'] as Map?)?.cast<String, dynamic>();
     await _run(
-      (repo) => repo.setAuth(
-        plugin.id,
-        credentials: credentials,
-        profile: profile,
-      ),
+      (repo) =>
+          repo.setAuth(plugin.id, credentials: credentials, profile: profile),
     );
     ref.invalidate(pluginRuntimeProvider(plugin.id));
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('登录成功')),
-    );
-  }
-
-  Widget _buildSettingField(
-    Map<String, dynamic> item,
-    Map<String, TextEditingController> controllers,
-    Map<String, bool> bools,
-    Map<String, String> selects,
-    void Function(void Function()) setModalState,
-  ) {
-    final key = '${item['key']}';
-    final label = '${item['label'] ?? key}';
-    final description = item['description'];
-    final helper = (description is String && description.isNotEmpty)
-        ? description
-        : null;
-    final required = item['required'] == true;
-
-    switch (item['type']) {
-      case 'boolean':
-        return SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(label),
-          subtitle: helper == null ? null : Text(helper),
-          value: bools[key] ?? false,
-          onChanged: (v) => setModalState(() => bools[key] = v),
-        );
-      case 'select':
-        final options =
-            (item['options'] as List?)?.map((e) => '$e').toList() ??
-            const <String>[];
-        final current = selects[key];
-        return DropdownButtonFormField<String>(
-          initialValue: options.contains(current) ? current : null,
-          decoration: InputDecoration(labelText: label, helperText: helper),
-          items: [
-            for (final o in options)
-              DropdownMenuItem(value: o, child: Text(o)),
-          ],
-          onChanged: (v) => setModalState(() => selects[key] = v ?? ''),
-        );
-      default:
-        final isSecret = item['type'] == 'secret';
-        return TextField(
-          controller: controllers[key],
-          obscureText: isSecret,
-          keyboardType: item['type'] == 'number'
-              ? const TextInputType.numberWithOptions(decimal: true)
-              : TextInputType.text,
-          decoration: InputDecoration(
-            labelText: required ? '$label *' : label,
-            helperText: helper,
-            hintText: required ? '必填' : null,
-          ),
-        );
-    }
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('登录成功')));
   }
 
   @override
@@ -461,9 +325,7 @@ class _PluginDetailScreenState extends ConsumerState<PluginDetailScreen> {
                     icon: Icons.article_rounded,
                     title: '查看更新日志',
                     subtitle: plugin.changelogUrl,
-                    onTap: _busy
-                        ? null
-                        : () => _openUrl(plugin.changelogUrl!),
+                    onTap: _busy ? null : () => _openUrl(plugin.changelogUrl!),
                   ),
                 if (plugin.homepage != null && plugin.homepage!.isNotEmpty)
                   SettingsItem(

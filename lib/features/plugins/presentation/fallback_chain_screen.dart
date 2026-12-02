@@ -32,14 +32,25 @@ class _FallbackChainScreenState extends ConsumerState<FallbackChainScreen> {
   /// "A TextEditingController was used after being disposed"。
   final TextEditingController _chainController = TextEditingController();
 
+  /// 「重命名兜底链」弹层里的输入框控制器。
+  ///
+  /// 同样由页面 State 持有：弹层关闭动画期间 TextField 仍会重建，
+  /// 在 showAppModal 返回后立刻 dispose 会抛
+  /// "A TextEditingController was used after being disposed"。
+  final TextEditingController _renameController = TextEditingController();
+
   @override
   void dispose() {
     _chainController.dispose();
+    _renameController.dispose();
     super.dispose();
   }
 
   /// 新建一条链：可从已安装插件声明的音源里选，或自定义名称。
-  Future<void> _addChain(List<String> existing, List<String> availableKeys) async {
+  Future<void> _addChain(
+    List<String> existing,
+    List<String> availableKeys,
+  ) async {
     final controller = _chainController;
     controller.clear();
     final picked = await showAppModal<String>(
@@ -231,7 +242,7 @@ class _FallbackChainScreenState extends ConsumerState<FallbackChainScreen> {
 
   Future<void> _renameChain(String key) async {
     if (key == kDefaultChainKey) return;
-    final controller = TextEditingController(text: key);
+    final controller = _renameController..text = key;
     final next = await showAppModal<String>(
       context: context,
       title: '重命名兜底链',
@@ -251,7 +262,6 @@ class _FallbackChainScreenState extends ConsumerState<FallbackChainScreen> {
         ),
       ],
     );
-    controller.dispose();
     if (next == null || next.isEmpty || next == key) return;
     final chains = ref.read(fallbackChainsProvider);
     if (chains.hasKey(next)) {
