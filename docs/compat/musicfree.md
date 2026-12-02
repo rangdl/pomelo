@@ -115,12 +115,6 @@
 2. 需要宿主能力的模块：在 `MusicfreeCompat.installBridges` 中用 `js.onMessage(name, handler)` 注册同步桥，JS 侧通过 `sendMessage(name, JSON.stringify(...))` 调用。
 3. 同步桥只能返回可 JSON 序列化的值；耗时操作不要放在同步桥里，避免阻塞插件调用。
 
-## 内置插件
-
-- 上游原文件位于 `scripts/musicfree-plugins/`，清单与来源见该目录的 `README.md`。
-- 内置 seed 在 `lib/features/plugins/data/builtin_plugins.dart`；修改内置插件文件后递增 `_builtinSeedVersion`，已安装旧版的用户会重新预装。
-- 插件内容保持上游原样，兼容差异全部收敛在 `musicfree_compat.dart`。
-
 ## 测试与排查
 
 ```powershell
@@ -128,8 +122,11 @@ $env:LIBQUICKJSC_TEST_PATH="<项目>/packages/quickjs_engine/native/build/Releas
 flutter test test/scripts
 ```
 
-- `musicfree_plugins_test.dart` 覆盖内置插件的加载、搜索、取链。
-- `real_scripts_test.dart` 覆盖 `scripts/` 下的真实脚本。
+- `musicfree_compat_contract_test.dart` 覆盖 CommonJS 包装、导出归一化与反射。
+- `offline_plugin_formats_test.dart` 用 `test/fixtures/musicfree-fixture.js` 覆盖
+  加载、搜索、取链与参数传递（离线，不联网）。
+- 仓库**不再内置第三方真实音源插件**：它们依赖外部后端、版权归属第三方，
+  不适合作为测试与分发的固定内容。真实插件的兼容性靠手工安装验证。
 - 取链失败若是上游 403/503/404，通常与兼容层无关，先看插件日志与接口状态。
 - `require("x") is not available`：模块未注册。
 - 插件方法读不到：检查是否需要 `normalizeExports`（parcel 的 `default` 导出形态）。

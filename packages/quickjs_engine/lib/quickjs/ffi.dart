@@ -159,7 +159,7 @@ DynamicLibrary _openTestLib() {
     '  cd packages/quickjs_engine/native && cmake -B build && cmake --build build\n'
     '然后设置环境变量后重跑：\n'
     '  export LIBQUICKJSC_TEST_PATH=\$PWD/packages/quickjs_engine/native/build/$libName\n'
-    '或直接使用 scripts/run_real_scripts_test.sh（会自动完成构建与设置）。',
+    '构建方法见 docs/testing.md。',
   );
 }
 

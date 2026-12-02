@@ -99,8 +99,8 @@ lib/                        # Dart 源码（app / shared / features 分层）
 android/                    # Android 原生工程（包名 io.github.rangdl.pomelo）
 windows/                    # Windows 桌面工程
 packages/quickjs_engine/ # 内置 QuickJS JS 引擎（含原生桥接源码）
-scripts/                    # 真实插件脚本（测试与真机集成测试用）
 test/                       # 单元测试
+test/fixtures/              # 自写的插件测试脚本（离线，随 assets 打进真机测试包）
 integration_test/           # 真机集成测试
 env.sh                      # 本机环境变量脚本
 ```

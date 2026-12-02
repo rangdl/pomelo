@@ -1,7 +1,7 @@
 name: pomelo
 description: "Pomelo - 基于可插拔音源插件的跨平台音乐播放器。"
 publish_to: 'none'
-version: 0.2.5+27
+version: 0.2.6+28
 
 environment:
   sdk: ^3.13.7
@@ -45,17 +45,12 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
-  # 真机集成测试需要读取这两个真实音源脚本（设备上无源码目录，须随包打进 assets）。
+  # 真机集成测试要在设备上读取插件脚本（设备无源码目录，须随包打进 assets）。
+  # 只打包 `test/fixtures/` 下的自写脚本，不包含任何第三方真实音源脚本。
   assets:
-    - scripts/xinghai-music-source-qs-v1.3.0.js
-    - scripts/xinghai-music-sourcev2.3.19.js
-    - scripts/lx-aggregate-backend.js
-    - scripts/lx-test-source.js
-    - scripts/musicfree-plugins/fengsui-kg.js
-    - scripts/musicfree-plugins/fengsui-kw.js
-    - scripts/musicfree-plugins/fengsui-qq.js
-    - scripts/musicfree-plugins/fengsui-wy.js
-    - scripts/musicfree-plugins/migu.js
+    - test/fixtures/musicfree-fixture.js
+    - test/fixtures/lx-fixture.js
+    - test/fixtures/pm-fixture.js
     - assets/fonts/NOTICE.txt
 
   # 内置字体（与 loomy 同款 Droid Sans Fallback），设置页可切换/上传自定义字体。

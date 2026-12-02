@@ -33,45 +33,49 @@ cmake -B build && cmake --build build
 产物在 `packages/quickjs_engine/native/build/` 下，会被自动命中。也可以不构建，
 直接跑一次 `flutter build windows` 复用其产物。
 
-## 真实脚本集成测试
+## 插件测试一律用自写脚本
 
-`test/scripts/` 下有且仅有 **三个**用例会访问真实外网：
+`flutter test` 在 CI 与本地都**不访问真实外网**。插件相关用例的脚本全部是
+自写的：
 
-| 文件 | 联网方式 |
+| 位置 | 用途 |
 |---|---|
-| `real_scripts_test.dart` | 先 `_reachable()` 做 DNS+TCP 探测，再请求星海后端 |
-| `lx_fallback_test.dart` | 同上 |
-| `musicfree_plugins_test.dart` | 逐个插件探测域名后再搜索/取链 |
+| `test/fixtures/musicfree-fixture.js` | MusicFree 兼容层：固定曲目 + 参数回显 |
+| `test/fixtures/lx-fixture.js` | LX 兼容层：多音源声明 + md5 签名回显 |
+| `test/fixtures/pm-fixture.js` | PM v1：声明解析 + Page 契约 + 榜单 |
+| 各 `_test.dart` 内的内联字符串 | 针对单个行为的极小合成脚本 |
 
-- 域名不可达时测试会 `markTestSkipped`；
-- 域名可达但上游接口返回 5xx / 超时属于**外部抖动**，不是代码缺陷。
-  这类失败可重跑，或单独排除：
+`test/fixtures/` 下的三个脚本同时被 `integration_test/plugin_formats_test.dart`
+通过 pubspec assets 打进安装包，用于真机验证「原生库能跑通 JS + 宿主桥接」，
+同样是离线合成数据。
 
 ```bash
-flutter test $(find test -name '*_test.dart' \
-  | grep -vE 'scripts/(real_scripts|lx_fallback|musicfree_plugins)_test\.dart')
+flutter test        # 全量，不联网，CI 用的就是这条
 ```
 
-> **CI 用的是同一条排除规则**（见 `.github/workflows/analyze.yml`）。
+**为什么不用第三方真实插件做测试**：它们依赖外部后端（域名、限流、会员权限、
+上游改版），结果不可复现，无法作为回归门槛；而且真实音源脚本是第三方版权
+代码，不适合随仓库和安装包分发。真实音源的可用性属于外部依赖，手工验证即可。
 
-### 不要误排除：本地 mock 的 scripts 用例
+### 本地 mock 的 scripts 用例
 
 以下四个文件名字里带 `scripts`，但**只连 127.0.0.1 上的本地 mock
-server，不触网**，必须留在 CI 里：
+server，不触网**：
 
 - `lx_compat_http_test.dart`
 - `lx_http_binary_test.dart`
 - `musicfree_compat_contract_test.dart`
 - `quality_compat_test.dart`
 
-它们依赖 QuickJS 原生库，但不需要网络；误排除会让这部分逻辑失去回归保护。
+它们依赖 QuickJS 原生库，但不需要网络。
 
 ## 测试约定
 
-- 涉及真实外网的用例必须先用 `_reachable(host)` 探测，不可达即跳过。
-- **新增测试默认不得联网**：需要 HTTP 时用 `HttpServer.bind(loopbackIPv4, 0)`
+- **新增测试一律不得联网**：需要 HTTP 时用 `HttpServer.bind(loopbackIPv4, 0)`
   起本地 mock，并在测试里 `HttpOverrides.global = null` 放开回环请求。
   `flutter_test` 默认把所有 HTTP 变成 400，所以本地 mock 也必须清这个覆盖。
+- 需要插件脚本时，用 `test/fixtures/` 下的自写脚本或测试内联字符串，
+  **不要把第三方真实插件放进 `test/`、`scripts/` 或 pubspec assets**。
 - 纯逻辑回归测试（代次守卫、备份回滚、日志缓冲等）放 `test/` 对应 feature 目录，
   不依赖外网与真实播放器。
 - 依赖 QuickJS 原生库的测试（`PomeloPluginRuntime` / `QuickJsRuntime`）必须能

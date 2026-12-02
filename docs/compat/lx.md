@@ -116,6 +116,6 @@ flutter test test/scripts
 
 - `lx_compat_http_test.dart`：`lx.request` 的参数编码、响应结构与错误回调。
 - `lx_http_binary_test.dart`：二进制响应、multipart formData、timeout、取消与 zlib。
-- `lx_fallback_test.dart`：音源选择与音质降级。
-- `real_scripts_test.dart`：`scripts/` 下的真实脚本。
+- `offline_plugin_formats_test.dart`：用 `test/fixtures/lx-fixture.js` 验证音源声明、
+  参数传递与音质降级（离线，不联网）。
 - 初始化失败先看脚本是否 `send('inited')`，以及是否依赖未实现的 `lx.utils` 能力。

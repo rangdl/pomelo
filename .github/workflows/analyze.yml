@@ -63,14 +63,6 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release
           cmake --build packages/quickjs_engine/native/build -j
 
-      # 只排除**真正访问外网**的三个用例：它们先做 DNS+TCP 可达性探测，
-      # 再请求第三方音源接口，网络抖动会让校验随机变红。本地手动跑用
-      # scripts/run_real_scripts_test.sh。
-      #
-      # 注意：test/scripts/ 下的 lx_compat_http、lx_http_binary、
-      # musicfree_compat_contract、quality_compat 用的是 127.0.0.1 上的
-      # 本地 mock server，不触网，必须保留。
+      # 所有测试都用合成脚本或 127.0.0.1 本地 mock，不访问外网，直接跑全量。
       - name: Unit tests
-        run: |
-          flutter test $(find test -name '*_test.dart' \
-            | grep -vE 'scripts/(real_scripts|lx_fallback|musicfree_plugins)_test\.dart')
+        run: flutter test

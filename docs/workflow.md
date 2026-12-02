@@ -58,8 +58,7 @@ cmake --build packages/quickjs_engine/native/build -j
 
 # 5) 自检（必须全绿再开始干活）
 flutter analyze
-flutter test $(find test -name '*_test.dart' \
-  | grep -vE 'scripts/(real_scripts|lx_fallback|musicfree_plugins)_test\.dart')
+flutter test            # 全部离线，不需要任何网络与外部脚本
 ```
 
 > **第 4 步最容易漏。** 不编译原生库，`flutter test` 会有 30 个用例报
@@ -206,19 +205,9 @@ git update-index --no-skip-worktree env.sh
 > 缓存 key 含 `runner.os`，因此在同一系统下共用 Flutter SDK 缓存，不会各自
 > 重新下载。
 
-**单元测试的排除列表**（真正访问外网，网络抖动会让校验随机变红）——只有这三个：
-
-```
-test/scripts/real_scripts_test.dart
-test/scripts/lx_fallback_test.dart
-test/scripts/musicfree_plugins_test.dart
-```
-
-这些用例本地手动跑，用 `scripts/run_real_scripts_test.sh`。
-
-`test/scripts/` 下其余的 `lx_compat_http`、`lx_http_binary`、
-`musicfree_compat_contract`、`quality_compat` 只连 127.0.0.1 的本地 mock
-server，**不触网，必须留在 CI 里**。详见 [testing.md](testing.md)。
+**单元测试**：全部离线——插件用例用 `test/fixtures/` 下的自写脚本，
+HTTP 用例用 127.0.0.1 本地 mock。CI 直接 `flutter test`，没有排除列表，
+也不依赖任何第三方真实音源脚本。详见 [testing.md](testing.md)。
 
 ---
 
