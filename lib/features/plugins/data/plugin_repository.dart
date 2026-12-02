@@ -1,4 +1,5 @@
 import '../../../shared/logging/app_logger.dart';
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -37,6 +38,16 @@ class PluginRepository {
   /// 本次启动是否因插件体系升级清空过旧记录（用于提示用户重新导入）。
   bool clearedLegacy = false;
 
+  /// 加载失败后的只读保护：为 true 时所有写操作被跳过，避免用空列表覆盖磁盘。
+  bool _writeProtected = false;
+
+  /// 被跳过的损坏记录数（加载时统计，供 UI 提示）。
+  int _skippedRecords = 0;
+
+  bool get writeProtected => _writeProtected;
+
+  int get skippedRecords => _skippedRecords;
+
   List<PluginRecord> get plugins => List.unmodifiable(_plugins);
 
   /// 进程级单例（多次 open 共享同一份内存副本）。
@@ -64,9 +75,12 @@ class PluginRepository {
   Future<void> _load() async {
     final raw = await _store.read();
     if (raw == null) return;
+    if (raw is! List) {
+      _markBroken('插件列表不是数组: ${raw.runtimeType}');
+      return;
+    }
     try {
-      final list = raw as List;
-      final entries = list.cast<Map<String, dynamic>>();
+      final entries = raw.cast<Map<String, dynamic>>();
       // 插件体系已升级：旧记录（带 kind 字段）不再兼容，清空后要求重新导入。
       if (entries.any((e) => e.containsKey('kind'))) {
         _plugins.clear();
@@ -74,8 +88,33 @@ class PluginRepository {
         await _save();
         return;
       }
-      // 先完整解析再替换，避免单条记录损坏时留下半截列表。
-      final parsed = entries.map(PluginRecord.fromJson).toList();
+      // 逐条解析：单条记录损坏（例如 id 不是字符串）只跳过这一条，
+      // 不能牵连整批——整批失败会让 _plugins 留空，下一次任何写操作
+      // 都会把空列表覆盖回磁盘，用户的插件列表就此丢失。
+      final parsed = <PluginRecord>[];
+      var failed = 0;
+      for (final entry in entries) {
+        try {
+          parsed.add(PluginRecord.fromJson(entry));
+        } catch (e) {
+          failed++;
+          AppLogger.instance.warn(
+            LogModule.plugin,
+            '跳过损坏的插件记录',
+            fields: {
+              'index': '${parsed.length + failed - 1}',
+              'kind': describeError(e),
+            },
+            exception: e,
+          );
+        }
+      }
+      // 有记录但一条都没解析出来：几乎一定是文件结构整体损坏，
+      // 进入只读保护，避免后续写操作把用户数据清空。
+      if (entries.isNotEmpty && parsed.isEmpty) {
+        _markBroken('全部 ${entries.length} 条插件记录解析失败');
+        return;
+      }
       // 老数据没有 origin（或旧的 official）：按 id 前缀就近归类，
       // 插件下次加载时再按实际兼容路线上报覆盖。
       for (final p in parsed) {
@@ -86,18 +125,39 @@ class PluginRepository {
       _plugins
         ..clear()
         ..addAll(parsed);
+      if (failed > 0) _skippedRecords = failed;
     } catch (e) {
-      AppLogger.instance.warn(
-        LogModule.plugin,
-        '读取插件列表失败',
-        fields: {'kind': describeError(e)},
-        exception: e,
-      );
+      _markBroken(describeError(e));
     }
   }
 
+  /// 进入只读保护：加载失败后禁止任何写操作，防止用空列表覆盖磁盘。
+  void _markBroken(String reason) {
+    _writeProtected = true;
+    AppLogger.instance.error(
+      LogModule.plugin,
+      '插件列表加载失败，已进入只读保护（不会覆盖磁盘上的 plugins.json）',
+      fields: {'reason': reason},
+    );
+  }
+
   Future<void> _save() async {
-    await _store.write(_plugins.map((e) => e.toJson()).toList());
+    if (_writeProtected) {
+      AppLogger.instance.warn(
+        LogModule.plugin,
+        '插件列表处于只读保护，跳过本次写入',
+        fields: {'count': '${_plugins.length}'},
+      );
+      return;
+    }
+    final ok = await _store.write(_plugins.map((e) => e.toJson()).toList());
+    if (!ok) {
+      AppLogger.instance.error(
+        LogModule.plugin,
+        '插件列表写入失败（磁盘满或无权限），本次改动仅存在于内存',
+        fields: {'count': '${_plugins.length}'},
+      );
+    }
   }
 
   /// 更新已有插件时，这些用户设置必须原样保留。
@@ -183,8 +243,8 @@ class PluginRepository {
     final format = loaded.isPm
         ? PluginFormat.pm
         : (loaded.isLxCompat ? PluginFormat.lx : PluginFormat.musicfree);
-    final id = definition?.id ??
-        (loaded.isLxCompat ? 'lx:$platform' : platform);
+    final id =
+        definition?.id ?? (loaded.isLxCompat ? 'lx:$platform' : platform);
     final displayName = definition?.name ?? platform;
     final existingIndex = _plugins.indexWhere((p) => p.id == id);
     final existing = existingIndex >= 0 ? _plugins[existingIndex] : null;
@@ -218,9 +278,7 @@ class PluginRepository {
             ? [for (final s in definition.sources) s.key]
             : loaded.sourceKeys,
         qualitys: definition != null
-            ? {
-                for (final s in definition.sources) s.key: s.qualities,
-              }
+            ? {for (final s in definition.sources) s.key: s.qualities}
             : loaded.qualitys,
         srcUrl: definition?.updateUrl ?? loaded.srcUrl,
         updateLog: (alertLog is String && alertLog.trim().isNotEmpty)
@@ -238,8 +296,7 @@ class PluginRepository {
         minHostVersion: definition?.minHostVersion ?? loaded.minHostVersion,
         capabilities: definition?.capabilities ?? loaded.capabilities,
         sources: definition?.sources ?? loaded.sources,
-        settingsSchema:
-            definition?.settingsSchema ?? loaded.settingsSchema,
+        settingsSchema: definition?.settingsSchema ?? loaded.settingsSchema,
         settings: PomeloDefinition.mergeSettings(
           existing?.settings ?? const {},
           definition?.settingsSchema ?? loaded.settingsSchema,
@@ -288,8 +345,9 @@ class PluginRepository {
 
   static String _nameFromUrl(String url) {
     final uri = Uri.tryParse(url.trim());
-    final last =
-        (uri == null || uri.pathSegments.isEmpty) ? 'plugin' : uri.pathSegments.last;
+    final last = (uri == null || uri.pathSegments.isEmpty)
+        ? 'plugin'
+        : uri.pathSegments.last;
     final name = last.replaceAll(
       RegExp(r'\.(js|txt)$', caseSensitive: false),
       '',
