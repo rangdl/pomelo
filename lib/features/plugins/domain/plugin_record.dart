@@ -234,8 +234,7 @@ class PluginRecord {
   bool isSharedSourceKey(String key) => sourceOf(key)?.isShared == true;
 
   /// 主源 key（PM 取第一个声明源）。
-  String? get primarySourceKey =>
-      sources.isNotEmpty ? sources.first.key : null;
+  String? get primarySourceKey => sources.isNotEmpty ? sources.first.key : null;
 
   /// 是否禁用宿主侧播放链接缓存。
   bool get disableLinkCache => cacheControl == 'no-store';
@@ -338,11 +337,14 @@ class PluginRecord {
       cacheControl: json['cacheControl'] as String? ?? '',
       hints:
           (json['hints'] as Map?)?.map(
-            (k, v) =>
-                MapEntry('$k', (v as List?)?.map((e) => '$e').toList() ?? const <String>[]),
+            (k, v) => MapEntry(
+              '$k',
+              (v as List?)?.map((e) => '$e').toList() ?? const <String>[],
+            ),
           ) ??
           const {},
-      userVariables: (json['userVariables'] as Map?)?.map(
+      userVariables:
+          (json['userVariables'] as Map?)?.map(
             (k, v) => MapEntry('$k', '$v'),
           ) ??
           const {},
@@ -358,7 +360,8 @@ class PluginRecord {
           : null,
       minHostVersion: json['minHostVersion'] as String?,
       capabilities: (json['capabilities'] as List?)?.cast<String>() ?? const [],
-      sources: (json['sources'] as List?)
+      sources:
+          (json['sources'] as List?)
               ?.map(PluginSource.fromJson)
               .whereType<PluginSource>()
               .toList() ??

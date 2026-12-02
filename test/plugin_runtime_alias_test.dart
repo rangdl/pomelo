@@ -83,11 +83,7 @@ void main() {
     await rt.loadPlugin(_argEchoScript, name: 'args');
 
     final source = await rt.getMediaSource(
-      Track(
-        id: 'abc',
-        title: 'abc',
-        raw: {'id': 'abc', '_pluginId': 'x'},
-      ),
+      Track(id: 'abc', title: 'abc', raw: {'id': 'abc', '_pluginId': 'x'}),
       'high',
       sourceKey: 'kw',
     );

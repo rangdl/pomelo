@@ -37,9 +37,7 @@ void main() {
 
     test('连接失败', () {
       expect(
-        describeError(
-          Exception('SocketException: Connection refused'),
-        ),
+        describeError(Exception('SocketException: Connection refused')),
         '网络连接失败',
       );
     });
@@ -121,9 +119,7 @@ void main() {
       final agg = LogAggregator();
       final t0 = DateTime(2026, 11, 29, 21, 25, 0);
       agg.add(mk(message: 'x', fields: {'h': 'a'}, time: t0));
-      final other = agg.add(
-        mk(message: 'x', fields: {'h': 'b'}, time: t0),
-      );
+      final other = agg.add(mk(message: 'x', fields: {'h': 'b'}, time: t0));
       expect(other.emit, isNotNull);
       expect(other.emit?.repeat, 1);
     });

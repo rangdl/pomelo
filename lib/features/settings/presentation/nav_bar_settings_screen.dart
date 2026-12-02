@@ -187,7 +187,6 @@ class _NavBarSettingsScreenState extends ConsumerState<NavBarSettingsScreen> {
       ),
     );
   }
-
 }
 
 /// 带标题与数值的滑杆行。

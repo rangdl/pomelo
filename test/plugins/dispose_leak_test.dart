@@ -45,7 +45,8 @@ module.exports = {
       expect(
         growthMb < 96,
         isTrue,
-        reason: '12 次 create/dispose 后 RSS 增长 ${growthMb.toStringAsFixed(1)}MB，疑似 native 泄漏',
+        reason:
+            '12 次 create/dispose 后 RSS 增长 ${growthMb.toStringAsFixed(1)}MB，疑似 native 泄漏',
       );
     }
   }, timeout: const Timeout(Duration(minutes: 3)));

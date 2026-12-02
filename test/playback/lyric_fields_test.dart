@@ -18,10 +18,14 @@ void main() {
     });
 
     test('废弃的 lrc 字段（文本或 URL）都能取到', () {
-      expect(embeddedLyricOf({'lrc': 'https://lrc.test/a.lrc'})?.content,
-          'https://lrc.test/a.lrc');
-      expect(embeddedLyricOf({'lrc': '[00:01.00] text'})?.content,
-          '[00:01.00] text');
+      expect(
+        embeddedLyricOf({'lrc': 'https://lrc.test/a.lrc'})?.content,
+        'https://lrc.test/a.lrc',
+      );
+      expect(
+        embeddedLyricOf({'lrc': '[00:01.00] text'})?.content,
+        '[00:01.00] text',
+      );
     });
 
     test('lyric 字段优先于 rawLrc（官方把 lyric 当结构化槽位）', () {
@@ -48,10 +52,7 @@ void main() {
     });
 
     test('官方 {rawLrc, translation}', () {
-      final doc = lyricFromPlugin({
-        'rawLrc': 'main',
-        'translation': 'trans',
-      });
+      final doc = lyricFromPlugin({'rawLrc': 'main', 'translation': 'trans'});
       expect(doc?.content, 'main');
       expect(doc?.translation, 'trans');
     });

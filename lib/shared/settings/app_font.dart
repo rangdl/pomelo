@@ -154,12 +154,12 @@ class AppFontNotifier extends Notifier<AppFontSelection> {
       await source.copy(target.path);
     } catch (e, s) {
       AppLogger.instance.error(
-      LogModule.storage,
-      '复制自定义字体失败',
-      fields: {'kind': describeError(e)},
-      exception: e,
-      stack: s,
-    );
+        LogModule.storage,
+        '复制自定义字体失败',
+        fields: {'kind': describeError(e)},
+        exception: e,
+        stack: s,
+      );
       return false;
     }
 

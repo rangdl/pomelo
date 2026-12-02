@@ -109,13 +109,13 @@ class PomeloDefinition {
 
     final apiVersion = result.apiVersion;
     if (apiVersion != kPmApiVersion) {
-      throw StateError(
-        '不支持的插件 API 版本：${apiVersion ?? '未声明'}，请升级 Pomelo',
-      );
+      throw StateError('不支持的插件 API 版本：${apiVersion ?? '未声明'}，请升级 Pomelo');
     }
 
     final minHost = result.minHostVersion?.trim();
-    if (minHost != null && minHost.isNotEmpty && hostVersion.trim().isNotEmpty) {
+    if (minHost != null &&
+        minHost.isNotEmpty &&
+        hostVersion.trim().isNotEmpty) {
       if (!_versionAtLeast(hostVersion.trim(), minHost)) {
         throw StateError('该插件要求 Pomelo ≥ $minHost，当前版本 $hostVersion');
       }
@@ -168,7 +168,8 @@ class PomeloDefinition {
             (method['fields'] is! List || (method['fields'] as List).isEmpty)) {
           throw StateError('登录方式 $loginId 缺少 fields');
         }
-        if (method['actions'] is List && (method['actions'] as List).isNotEmpty) {
+        if (method['actions'] is List &&
+            (method['actions'] as List).isNotEmpty) {
           hasActions = true;
         }
       }

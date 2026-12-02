@@ -80,9 +80,7 @@ void main() {
           }
           first = list.first as Track;
           // ignore: avoid_print
-          print(
-            '[$file] 搜到: ${first.title} - ${first.artist} id=${first.id}',
-          );
+          print('[$file] 搜到: ${first.title} - ${first.artist} id=${first.id}');
         } finally {
           rt.dispose();
         }

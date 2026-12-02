@@ -25,16 +25,16 @@ class PluginSource {
     return PluginSource(
       key: key,
       name: '${raw['name'] ?? key}'.trim(),
-      qualities: (raw['qualities'] as List?)?.map((e) => '$e').toList() ??
-          const [],
+      qualities:
+          (raw['qualities'] as List?)?.map((e) => '$e').toList() ?? const [],
       idSpace: raw['idSpace'] == 'shared' ? 'shared' : 'private',
     );
   }
 
   Map<String, dynamic> toJson() => {
-        'key': key,
-        'name': name,
-        'qualities': qualities,
-        'idSpace': idSpace,
-      };
+    'key': key,
+    'name': name,
+    'qualities': qualities,
+    'idSpace': idSpace,
+  };
 }

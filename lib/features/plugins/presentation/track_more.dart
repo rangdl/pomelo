@@ -114,13 +114,15 @@ class _TrackInfoSheetState extends ConsumerState<_TrackInfoSheet> {
     final artistText = merged.artist;
     final rows = <MapEntry<String, String>>[
       if (merged.album.isNotEmpty) MapEntry('专辑', merged.album),
-      if (merged.duration != null) MapEntry('时长', formatDuration(merged.duration!)),
+      if (merged.duration != null)
+        MapEntry('时长', formatDuration(merged.duration!)),
       if (artistText.isNotEmpty) MapEntry('歌手', artistText),
       if (merged.genre.isNotEmpty) MapEntry('流派', merged.genre),
       if (merged.releaseDate.isNotEmpty) MapEntry('发行日期', merged.releaseDate),
       if (merged.bitrate.isNotEmpty) MapEntry('码率', merged.bitrate),
       if (merged.format.isNotEmpty) MapEntry('格式', merged.format),
-      if ((merged.sourceKey ?? '').isNotEmpty) MapEntry('音源', merged.sourceKey!),
+      if ((merged.sourceKey ?? '').isNotEmpty)
+        MapEntry('音源', merged.sourceKey!),
     ];
 
     return SafeArea(
@@ -253,10 +255,7 @@ Future<void> showTrackCommentsSheet(
     title: '评论',
     isScrollControlled: true,
     // 移动端底部弹层不做宽度限制，宽度由屏幕决定。
-    body: (ctx) => SizedBox(
-      height: 520,
-      child: _CommentsSheet(item: item),
-    ),
+    body: (ctx) => SizedBox(height: 520, child: _CommentsSheet(item: item)),
   );
 }
 
@@ -397,10 +396,7 @@ class _CommentsSheetState extends ConsumerState<_CommentsSheet> {
                 height: 20,
                 child: CircularProgressIndicator(strokeWidth: 2),
               )
-            : TextButton(
-                onPressed: _loadMore,
-                child: const Text('查看更多评论'),
-              ),
+            : TextButton(onPressed: _loadMore, child: const Text('查看更多评论')),
       ),
     );
   }
@@ -664,7 +660,10 @@ class _ReplySection extends StatelessWidget {
             behavior: HitTestBehavior.opaque,
             child: Text(
               '收起',
-              style: TextStyle(fontSize: AppText.compact, color: scheme.primary),
+              style: TextStyle(
+                fontSize: AppText.compact,
+                color: scheme.primary,
+              ),
             ),
           ),
         ),

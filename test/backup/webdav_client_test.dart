@@ -17,11 +17,8 @@ void main() {
 
   tearDown(() => server.stop());
 
-  WebDavClient client({String user = 'u', String pwd = 'p'}) => WebDavClient(
-    baseUrl: server.baseUrl,
-    username: user,
-    password: pwd,
-  );
+  WebDavClient client({String user = 'u', String pwd = 'p'}) =>
+      WebDavClient(baseUrl: server.baseUrl, username: user, password: pwd);
 
   test('ping 成功（地址与凭据正确）', () async {
     await client().ping();

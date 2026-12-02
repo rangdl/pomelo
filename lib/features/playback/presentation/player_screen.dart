@@ -287,8 +287,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                           children: [
                             AnimatedSwitcher(
                               duration: const Duration(milliseconds: 250),
-                              layoutBuilder:
-                                  (currentChild, previousChildren) => Stack(
+                              layoutBuilder: (currentChild, previousChildren) =>
+                                  Stack(
                                     alignment: Alignment.centerLeft,
                                     children: [
                                       ...previousChildren,
@@ -310,7 +310,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                             ),
                             if (artist.isNotEmpty)
                               Padding(
-                                padding: const EdgeInsets.only(top: AppSpacing.xs),
+                                padding: const EdgeInsets.only(
+                                  top: AppSpacing.xs,
+                                ),
                                 child: Text(
                                   artist,
                                   maxLines: 1,
@@ -496,8 +498,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
             if (_canShowComments(ref, item))
               IconButton(
                 tooltip: '评论',
-                onPressed: () =>
-                    showTrackCommentsSheet(context, ref, item),
+                onPressed: () => showTrackCommentsSheet(context, ref, item),
                 icon: const Icon(
                   Icons.chat_bubble_outline_rounded,
                   color: Colors.white,
@@ -618,8 +619,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
             subtitle: StreamBuilder<double>(
               stream: player.volumeStream,
               initialData: player.volume,
-              builder: (_, snap) =>
-                  Text('${(snap.data ?? 100).round()}%'),
+              builder: (_, snap) => Text('${(snap.data ?? 100).round()}%'),
             ),
             onTap: () {
               Navigator.pop(ctx);
@@ -719,9 +719,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                 onReorderItem: (from, to) {
                   final queue = ref.read(playQueueProvider.notifier);
                   queue.move(from, to);
-                  ref
-                      .read(audioPlayerProvider)
-                      .updateQueueIndex(queue.index);
+                  ref.read(audioPlayerProvider).updateQueueIndex(queue.index);
                 },
                 itemBuilder: (ctx, i) {
                   final it = items[i];
@@ -777,10 +775,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                           index: i,
                           child: const Padding(
                             padding: EdgeInsets.only(left: 8),
-                            child: Icon(
-                              Icons.drag_handle_rounded,
-                              size: 20,
-                            ),
+                            child: Icon(Icons.drag_handle_rounded, size: 20),
                           ),
                         ),
                       ],

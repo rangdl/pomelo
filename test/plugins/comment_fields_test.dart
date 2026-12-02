@@ -55,7 +55,9 @@ void main() {
         comment.createAt,
         DateTime.fromMillisecondsSinceEpoch(1735689600000),
       );
-      final now = DateTime.fromMillisecondsSinceEpoch(1735689600 * 1000 + 120000);
+      final now = DateTime.fromMillisecondsSinceEpoch(
+        1735689600 * 1000 + 120000,
+      );
       expect(commentTimeText(comment.createAt, now: now), '2 分钟前');
     });
 

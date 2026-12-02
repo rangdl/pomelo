@@ -145,13 +145,17 @@ void main() {
 
     test('集合条目往返同样剥离内部标记', () {
       const origin = TrackOrigin(pluginId: 'pm', platform: 'tx');
-      final item = mediaItemFromPlugin(const {
-        'id': 'sheet1',
-        'name': '华语热歌',
-        'coverImgUrl': 'https://img/sheet.jpg',
-        'description': '精选',
-        'platform': 'tx',
-      }, kind: MediaKind.sheet, origin: origin);
+      final item = mediaItemFromPlugin(
+        const {
+          'id': 'sheet1',
+          'name': '华语热歌',
+          'coverImgUrl': 'https://img/sheet.jpg',
+          'description': '精选',
+          'platform': 'tx',
+        },
+        kind: MediaKind.sheet,
+        origin: origin,
+      );
 
       expect(item, isA<SheetItem>());
       expect(item.title, '华语热歌');

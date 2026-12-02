@@ -249,8 +249,7 @@ class _MiniSubtitleLine extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final busy =
-        stage.isBusy;
+    final busy = stage.isBusy;
     // 取链/兜底进行中：优先显示进度文案。
     if (busy) return _plain(stage.label);
     final lines = ref.watch(lyricLinesProvider).value ?? const <LyricLine>[];

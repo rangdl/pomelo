@@ -4,7 +4,10 @@ import 'package:pomelo/features/plugins/domain/plugin_record.dart';
 
 void main() {
   test('默认链永远存在且排在最前', () {
-    const chains = FallbackChains({'kg': ['a'], 'kw': ['b']});
+    const chains = FallbackChains({
+      'kg': ['a'],
+      'kw': ['b'],
+    });
     expect(chains.keys, [kDefaultChainKey, 'kg', 'kw']);
     expect(chains.keys.first, kDefaultChainKey);
   });
@@ -28,7 +31,10 @@ void main() {
   });
 
   test('清空某条链等于删除，默认链清空后保留空列表', () {
-    const chains = FallbackChains({kDefaultChainKey: ['a'], 'kg': ['b']});
+    const chains = FallbackChains({
+      kDefaultChainKey: ['a'],
+      'kg': ['b'],
+    });
     final cleared = chains.withChain('kg', const []);
     expect(cleared.hasKey('kg'), isFalse);
     final clearedDefault = chains.withChain(kDefaultChainKey, const []);
@@ -46,7 +52,10 @@ void main() {
     final removed = again.removeKey('自定义源');
     expect(removed.hasKey('自定义源'), isFalse);
     // 默认链不可删除。
-    expect(removed.removeKey(kDefaultChainKey).hasKey(kDefaultChainKey), isTrue);
+    expect(
+      removed.removeKey(kDefaultChainKey).hasKey(kDefaultChainKey),
+      isTrue,
+    );
   });
 
   test('加入/移出插件不重复', () {
@@ -63,8 +72,13 @@ void main() {
   });
 
   test('JSON 往返保留所有链', () {
-    const chains = FallbackChains({kDefaultChainKey: ['a'], 'kg': ['b', 'c']});
-    final restored = FallbackChains(chains.toJson().cast<String, List<String>>());
+    const chains = FallbackChains({
+      kDefaultChainKey: ['a'],
+      'kg': ['b', 'c'],
+    });
+    final restored = FallbackChains(
+      chains.toJson().cast<String, List<String>>(),
+    );
     expect(restored.chainFor('kg'), ['b', 'c']);
   });
 
@@ -83,11 +97,7 @@ void main() {
   });
 
   test('类型包含 pm / musicfree / lx，旧的 official 按 id 归类', () {
-    expect(PluginOrigin.values.map((o) => o.label), [
-      'PM',
-      'MusicFree',
-      'LX',
-    ]);
+    expect(PluginOrigin.values.map((o) => o.label), ['PM', 'MusicFree', 'LX']);
     final legacy = PluginRecord.fromJson({
       'id': 'lx:某脚本',
       'origin': 'official',

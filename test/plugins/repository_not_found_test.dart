@@ -37,19 +37,10 @@ void main() {
     await expectLater(repo.setAllowFallback('ghost', true), completes);
     await expectLater(repo.setDisableResolve('ghost', true), completes);
     await expectLater(repo.clearUpdateLog('ghost'), completes);
+    await expectLater(repo.setUserSourceKeys('ghost', ['kg']), completes);
+    await expectLater(repo.setUserVariables('ghost', {'k': 'v'}), completes);
     await expectLater(
-      repo.setUserSourceKeys('ghost', ['kg']),
-      completes,
-    );
-    await expectLater(
-      repo.setUserVariables('ghost', {'k': 'v'}),
-      completes,
-    );
-    await expectLater(
-      repo.setAuth(
-        'ghost',
-        credentials: {'token': 't'},
-      ),
+      repo.setAuth('ghost', credentials: {'token': 't'}),
       completes,
     );
     await expectLater(repo.clearAuth('ghost'), completes);

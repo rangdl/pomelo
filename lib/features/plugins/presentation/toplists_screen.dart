@@ -65,7 +65,9 @@ class _TopListsScreenState extends ConsumerState<TopListsScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          _selected == null ? '榜单' : (_selected!.title.isEmpty ? '榜单' : _selected!.title),
+          _selected == null
+              ? '榜单'
+              : (_selected!.title.isEmpty ? '榜单' : _selected!.title),
         ),
         leading: _selected == null
             ? null
@@ -134,7 +136,9 @@ class _TopListsScreenState extends ConsumerState<TopListsScreen> {
                   SettingsItem(
                     icon: Icons.trending_up_rounded,
                     title: item.title.isEmpty ? '榜单' : item.title,
-                    subtitle: item.description.isEmpty ? null : item.description,
+                    subtitle: item.description.isEmpty
+                        ? null
+                        : item.description,
                     onTap: () => _openList(plugin, item),
                   ),
               ],
@@ -149,10 +153,7 @@ class _TopListsScreenState extends ConsumerState<TopListsScreen> {
           );
         }
         return CenteredMaxWidth(
-          child: ListView(
-            padding: AppSpacing.pagePadding,
-            children: sections,
-          ),
+          child: ListView(padding: AppSpacing.pagePadding, children: sections),
         );
       },
     );

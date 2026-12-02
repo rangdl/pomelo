@@ -14,11 +14,12 @@ Comment commentFromPlugin(Map raw) {
     }
   }
   return Comment(
-    author: firstText(
-      raw,
-      const ['nickName', 'nickname', 'userName', 'user'],
-      '匿名',
-    ),
+    author: firstText(raw, const [
+      'nickName',
+      'nickname',
+      'userName',
+      'user',
+    ], '匿名'),
     body: firstText(raw, const ['comment', 'content', 'text']),
     avatar: firstText(raw, const ['avatar', 'avatarUrl']),
     likes: _likeCount(raw),

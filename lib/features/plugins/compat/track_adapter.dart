@@ -87,11 +87,15 @@ Track trackFromJson(Map json) {
     releaseDate: textOf(json['releaseDate']),
     bitrate: textOf(json['bitrate']),
     format: textOf(json['format']),
-    pluginId: textOf(json['pluginId']).isEmpty ? null : textOf(json['pluginId']),
+    pluginId: textOf(json['pluginId']).isEmpty
+        ? null
+        : textOf(json['pluginId']),
     sourceKey: textOf(json['sourceKey']).isEmpty
         ? null
         : textOf(json['sourceKey']),
-    identity: textOf(json['identity']).isEmpty ? null : textOf(json['identity']),
+    identity: textOf(json['identity']).isEmpty
+        ? null
+        : textOf(json['identity']),
     raw: raw is Map ? asStringMap(raw) : const <String, Object?>{},
   );
 }
@@ -179,12 +183,7 @@ String? _sourceKeyOf(Map raw, TrackOrigin origin) {
   return origin.primarySourceKey;
 }
 
-String? _identityOf(
-  Map raw,
-  TrackOrigin origin,
-  String? sourceKey,
-  String id,
-) {
+String? _identityOf(Map raw, TrackOrigin origin, String? sourceKey, String id) {
   if (id.isEmpty) return null;
   if (!origin.isPm) return '${origin.pluginId}:$id';
   if (sourceKey == null || sourceKey.isEmpty) return null;

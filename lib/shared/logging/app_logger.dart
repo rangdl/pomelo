@@ -191,10 +191,7 @@ class AppLogger {
     Future<T> Function(String trace) body,
   ) async {
     final trace = _newTraceId(scope);
-    return runZoned(
-      () => body(trace),
-      zoneValues: {_traceZoneKey: trace},
-    );
+    return runZoned(() => body(trace), zoneValues: {_traceZoneKey: trace});
   }
 
   /// 只生成 trace id（不改任何状态），供 [runWithTrace] 使用。
@@ -313,9 +310,9 @@ class AppLogger {
       final text = record.stack!;
       buffer
         ..write('\n  ')
-        ..write(text.length > maxStackChars
-            ? text.substring(0, maxStackChars)
-            : text);
+        ..write(
+          text.length > maxStackChars ? text.substring(0, maxStackChars) : text,
+        );
     }
     final line = '${buffer.toString().replaceAll('\r\n', '\n')}\n';
     final bytes = utf8.encode(line).length;
@@ -421,8 +418,7 @@ class AppLogger {
   // ---------------------------------------------------------------------------
 
   /// 内存中的最近日志（旧 → 新）。日志页优先用它，免去反复读盘。
-  List<LogRecord> memoryRecords() =>
-      List.unmodifiable(_memory.sublist(_head));
+  List<LogRecord> memoryRecords() => List.unmodifiable(_memory.sublist(_head));
 
   /// 从磁盘读取最近日志（旧 → 新），用于「内存被清空后仍能看历史」。
   ///
@@ -445,7 +441,10 @@ class AppLogger {
       try {
         final tail = _TailBuffer(need);
         await for (final line
-            in file.openRead().transform(utf8.decoder).transform(const LineSplitter())) {
+            in file
+                .openRead()
+                .transform(utf8.decoder)
+                .transform(const LineSplitter())) {
           tail.add(line);
         }
         collected.addAll(tail.newestFirst);

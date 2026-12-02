@@ -27,8 +27,7 @@ class PlayQueue extends Notifier<List<Track>> {
   int _index = 0;
   int get index => _index;
 
-  Track? get current =>
-      (state.isEmpty || _index < 0 || _index >= state.length)
+  Track? get current => (state.isEmpty || _index < 0 || _index >= state.length)
       ? null
       : state[_index];
 

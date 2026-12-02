@@ -14,9 +14,8 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   // 模板项目是独立仓库：未检出或未构建时跳过，避免主仓库 CI 失败。
-  final templateReady = File(
-    'packages/pomelo-plugin/dist/plugin.js',
-  ).existsSync();
+  final templateReady = File('packages/pomelo-plugin/dist/plugin.js')
+      .existsSync();
 
   late HttpServer server;
 
@@ -30,7 +29,12 @@ void main() {
           response.write(
             jsonEncode({
               'items': [
-                {'id': '1', 'title': '歌名', 'artists': ['歌手'], 'duration': 240},
+                {
+                  'id': '1',
+                  'title': '歌名',
+                  'artists': ['歌手'],
+                  'duration': 240,
+                },
               ],
               'hasMore': false,
             }),
@@ -50,12 +54,9 @@ void main() {
 
   tearDownAll(() => server.close(force: true));
 
-  test(
-    'PM 模板：声明解析、搜索、取链、歌词',
-    () async {
-    final source = File(
-      'packages/pomelo-plugin/dist/plugin.js',
-    ).readAsStringSync();
+  test('PM 模板：声明解析、搜索、取链、歌词', () async {
+    final source = File('packages/pomelo-plugin/dist/plugin.js')
+        .readAsStringSync();
     final rt = await PomeloPluginRuntime.create();
     addTearDown(rt.dispose);
 
@@ -98,7 +99,5 @@ void main() {
       Track(id: '1', title: '1', raw: {'id': '1'}),
     );
     expect(lyric!.content, contains('[00:00.00]'));
-    },
-    skip: templateReady ? null : '模板项目未检出或未构建',
-  );
+  }, skip: templateReady ? null : '模板项目未检出或未构建');
 }

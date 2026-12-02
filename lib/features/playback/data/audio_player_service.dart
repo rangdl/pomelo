@@ -56,18 +56,20 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
     if (kDebugMode) {
       // 这些属性名写错时 mpv 会静默失败，读回来确认一次，免得「以为调大了」。
       for (final key in const ['network-timeout', 'cache-secs']) {
-        platform.getProperty(key).then(
-          (v) => AppLogger.instance.debug(
-            LogModule.playback,
-            'mpv 属性已生效',
-            fields: {'key': key, 'value': v},
-          ),
-          onError: (Object e) => AppLogger.instance.debug(
-            LogModule.playback,
-            '读取 mpv 属性失败',
-            fields: {'key': key, 'kind': describeError(e)},
-          ),
-        );
+        platform
+            .getProperty(key)
+            .then(
+              (v) => AppLogger.instance.debug(
+                LogModule.playback,
+                'mpv 属性已生效',
+                fields: {'key': key, 'value': v},
+              ),
+              onError: (Object e) => AppLogger.instance.debug(
+                LogModule.playback,
+                '读取 mpv 属性失败',
+                fields: {'key': key, 'kind': describeError(e)},
+              ),
+            );
       }
     }
   }

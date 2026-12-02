@@ -90,11 +90,23 @@ final pluginRuntimeProvider =
           final fields = {'plugin': tag};
           switch (level) {
             case 'error':
-              AppLogger.instance.error(LogModule.plugin, message, fields: fields);
+              AppLogger.instance.error(
+                LogModule.plugin,
+                message,
+                fields: fields,
+              );
             case 'warn':
-              AppLogger.instance.warn(LogModule.plugin, message, fields: fields);
+              AppLogger.instance.warn(
+                LogModule.plugin,
+                message,
+                fields: fields,
+              );
             default:
-              AppLogger.instance.info(LogModule.plugin, message, fields: fields);
+              AppLogger.instance.info(
+                LogModule.plugin,
+                message,
+                fields: fields,
+              );
           }
         },
       );

@@ -182,9 +182,7 @@ class _SheetsBrowseScreenState extends ConsumerState<SheetsBrowseScreen> {
                 // 切分组时默认选中该组第一个标签，避免停在空列表。
                 onSelected: (_) {
                   if (selected) return;
-                  final first = _tags.firstWhere(
-                    (t) => t.description == g,
-                  );
+                  final first = _tags.firstWhere((t) => t.description == g);
                   _selectTag(first);
                 },
               );

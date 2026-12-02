@@ -88,10 +88,7 @@ class BackupBundle {
 
   List<String> get contains => manifest.contains;
 
-  Map<String, dynamic> toJson() => {
-    'manifest': manifest.toJson(),
-    ...sections,
-  };
+  Map<String, dynamic> toJson() => {'manifest': manifest.toJson(), ...sections};
 
   /// 编码为紧凑 JSON 字节（UTF-8）。
   List<int> encode() => utf8.encode(jsonEncode(toJson()));

@@ -50,7 +50,10 @@ Future<void> main() async {
       void mark(String stage) => AppLogger.instance.info(
         LogModule.app,
         '启动阶段',
-        fields: {'stage': stage, 'elapsedMs': '${bootWatch.elapsedMilliseconds}'},
+        fields: {
+          'stage': stage,
+          'elapsedMs': '${bootWatch.elapsedMilliseconds}',
+        },
       );
 
       WidgetsFlutterBinding.ensureInitialized();
@@ -59,10 +62,7 @@ Future<void> main() async {
       mark('日志初始化');
       // 同一时间只允许一个播放器实例，避免两个进程抢音频设备与缓存文件。
       if (!await _acquireSingleInstance()) {
-        AppLogger.instance.warn(
-          LogModule.app,
-          '已有一个实例在运行，退出本次启动',
-        );
+        AppLogger.instance.warn(LogModule.app, '已有一个实例在运行，退出本次启动');
         exit(0);
       }
       mark('单实例锁');

@@ -147,8 +147,7 @@ class _PlaybackSettingsScreenState
                   current: tlsPolicy,
                   labelOf: (v) => v.label,
                   subtitleOf: (v) => v.description,
-                  onChanged: (v) =>
-                      ref.read(tlsPolicyProvider.notifier).set(v),
+                  onChanged: (v) => ref.read(tlsPolicyProvider.notifier).set(v),
                 ),
               ],
             ),
@@ -244,5 +243,4 @@ class _PlaybackSettingsScreenState
       notifier.start(Duration(minutes: minutes));
     }
   }
-
 }

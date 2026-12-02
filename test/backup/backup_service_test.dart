@@ -91,11 +91,9 @@ void main() {
 
     // 远端有且只有正式文件，不该残留 .tmp。
     expect(server.files.keys, ['pomelo/pomelo-backup-latest.json']);
-    final remote =
-        jsonDecode(
-              utf8.decode(server.files['pomelo/pomelo-backup-latest.json']!),
-            )
-            as Map;
+    final remote = jsonDecode(
+      utf8.decode(server.files['pomelo/pomelo-backup-latest.json']!),
+    ) as Map;
     final favorites = remote[BackupSection.favorites.key] as List;
     expect((favorites.single as Map)['id'], 'second');
   });
@@ -105,14 +103,13 @@ void main() {
     await service().backup();
 
     // 清空本地，再从远端恢复。
-    await File(
-      '${tmp.path}/favorites.json',
-    ).writeAsString(jsonEncode({'schemaVersion': 1, 'data': <dynamic>[]}));
+    await File('${tmp.path}/favorites.json')
+        .writeAsString(jsonEncode({'schemaVersion': 1, 'data': <dynamic>[]}));
     await service().restore();
 
-    final raw =
-        jsonDecode(await File('${tmp.path}/favorites.json').readAsString())
-            as Map;
+    final raw = jsonDecode(
+      await File('${tmp.path}/favorites.json').readAsString(),
+    ) as Map;
     expect(((raw['data'] as List).single as Map)['id'], 'roundtrip');
   });
 
@@ -121,10 +118,7 @@ void main() {
     await service(baseUrl: '${server.baseUrl}/bak').backup();
     expect(server.dirs, contains('bak'));
     expect(server.dirs, contains('bak/pomelo'));
-    expect(
-      server.files.keys,
-      contains('bak/pomelo/pomelo-backup-latest.json'),
-    );
+    expect(server.files.keys, contains('bak/pomelo/pomelo-backup-latest.json'));
   });
 
   test('凭据错误时抛可读异常，不会写入任何文件', () async {
@@ -163,15 +157,14 @@ void main() {
       expect(server.files.keys, ['pomelo/pomelo-backup-latest.json.tmp']);
 
       // 清空本地，模拟换机 / 重装。
-      await File(
-        '${tmp.path}/favorites.json',
-      ).writeAsString(jsonEncode({'schemaVersion': 1, 'data': <dynamic>[]}));
+      await File('${tmp.path}/favorites.json')
+          .writeAsString(jsonEncode({'schemaVersion': 1, 'data': <dynamic>[]}));
 
       await service().restore();
 
-      final raw =
-          jsonDecode(await File('${tmp.path}/favorites.json').readAsString())
-              as Map;
+      final raw = jsonDecode(
+        await File('${tmp.path}/favorites.json').readAsString(),
+      ) as Map;
       expect(((raw['data'] as List).single as Map)['id'], 'from-tmp');
     });
 

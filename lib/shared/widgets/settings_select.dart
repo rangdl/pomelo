@@ -99,7 +99,10 @@ class SettingsSelect<T> extends StatelessWidget {
                       Icon(option.icon, size: 16),
                       const SizedBox(width: AppSpacing.xs),
                     ],
-                    Text(option.label, style: const TextStyle(fontSize: AppText.rowSubtitle)),
+                    Text(
+                      option.label,
+                      style: const TextStyle(fontSize: AppText.rowSubtitle),
+                    ),
                   ],
                 ),
               ),

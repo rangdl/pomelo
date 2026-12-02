@@ -37,8 +37,11 @@ class _TestServer {
           req.response.headers.contentType = ContentType.binary;
           req.response.add([0, 1, 2, 127, 128, 255]);
         } else if (req.uri.path == '/gbk') {
-          req.response.headers.contentType =
-              ContentType('text', 'plain', charset: 'gbk');
+          req.response.headers.contentType = ContentType(
+            'text',
+            'plain',
+            charset: 'gbk',
+          );
           req.response.add(gbk.encode('中文测试'));
         } else if (req.uri.path == '/gbk-plain') {
           req.response.headers.contentType = ContentType('text', 'plain');
@@ -61,7 +64,8 @@ class _TestServer {
   Future<void> stop() => _server.close(force: true);
 }
 
-String _script(int port, String body) => '''
+String _script(int port, String body) =>
+    '''
 const {request, on, send, utils} = globalThis.lx;
 on('request', () => new Promise((resolve, reject) => {
 $body
@@ -109,7 +113,10 @@ void main() {
       utils.buffer.bufToString(resp.raw, 'base64') + ':' + resp.bytes});
   });
 ''');
-    expect(source?.url, 'https://example.com/${base64Encode(raw)}:${raw.length}');
+    expect(
+      source?.url,
+      'https://example.com/${base64Encode(raw)}:${raw.length}',
+    );
     expect(server.captured.single.path, '/binary');
   });
 

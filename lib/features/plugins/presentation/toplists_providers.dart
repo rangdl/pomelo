@@ -24,10 +24,10 @@ final toplistPluginProvider = Provider<PluginRecord?>((ref) {
 /// 运行时统一返回分组结构 `[{title, items: TopList[]}]`；插件返回扁平
 /// `TopList[]` 时归入单个默认分组（title 为空，由 UI 兜底为「榜单」）。
 final topListsProvider =
-    FutureProvider.family<List<({String title, List<MediaItem> items})>, String>((
-      ref,
-      pluginId,
-    ) async {
+    FutureProvider.family<
+      List<({String title, List<MediaItem> items})>,
+      String
+    >((ref, pluginId) async {
       final list = ref.watch(pluginListProvider).value ?? const [];
       final plugin = list.where((p) => p.id == pluginId).firstOrNull;
       if (plugin == null) return const [];

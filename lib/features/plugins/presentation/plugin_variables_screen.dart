@@ -69,9 +69,7 @@ class _PluginVariablesScreenState extends ConsumerState<PluginVariablesScreen> {
   }
 
   Future<void> _save() async {
-    final values = {
-      for (final e in _controllers.entries) e.key: e.value.text,
-    };
+    final values = {for (final e in _controllers.entries) e.key: e.value.text};
     setState(() => _saving = true);
     try {
       final repo = await ref.read(pluginRepositoryProvider.future);

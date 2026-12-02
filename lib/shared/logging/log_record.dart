@@ -212,8 +212,7 @@ class LogAggregator {
   ({LogRecord? emit, LogRecord? bump}) add(LogRecord record) {
     final key = record.groupKey;
     final previous = _last[key];
-    if (previous != null &&
-        record.time.difference(previous.time) <= window) {
+    if (previous != null && record.time.difference(previous.time) <= window) {
       final bumped = previous.copyWith(repeat: previous.repeat + 1);
       _last[key] = bumped;
       return (emit: null, bump: bumped);

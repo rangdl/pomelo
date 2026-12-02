@@ -120,6 +120,7 @@ ArtistItem? artistFromAlbum(AlbumItem album) {
     },
   );
 }
+
 /// 把推荐歌单的标签对象转成宿主条目。
 ///
 /// 标签只用于二次查询，宿主展示标题与分组（`_group` 是宿主为分组加入的标记，

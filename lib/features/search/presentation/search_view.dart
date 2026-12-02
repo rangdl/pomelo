@@ -71,8 +71,9 @@ class _SearchViewState extends ConsumerState<SearchView> {
     final switched = _typePluginId != plugin.id;
     if (!switched && types.any((t) => t.$1 == _type)) return;
     final declared = plugin.defaultSearchType;
-    final preferred =
-        types.any((t) => t.$1 == declared) ? declared : types.first.$1;
+    final preferred = types.any((t) => t.$1 == declared)
+        ? declared
+        : types.first.$1;
     _typePluginId = plugin.id;
     if (_type == preferred) return;
     _type = preferred;
@@ -417,7 +418,8 @@ class _SearchViewState extends ConsumerState<SearchView> {
     if (playing == null) return false;
     if ((item.pluginId ?? '') != (playing.pluginId ?? '')) return false;
     final id = item.id.isNotEmpty ? item.id : item.title;
-    return id.isNotEmpty && id == (playing.id.isNotEmpty ? playing.id : playing.title);
+    return id.isNotEmpty &&
+        id == (playing.id.isNotEmpty ? playing.id : playing.title);
   }
 
   /// 歌单/专辑/歌手结果：带封面的行,点击进入详情页。
@@ -448,7 +450,8 @@ class _SearchViewState extends ConsumerState<SearchView> {
     );
   }
 
-  Widget _loadMoreFooter() {    if (!ref.read(playerActionsProvider).searchHasMore) {
+  Widget _loadMoreFooter() {
+    if (!ref.read(playerActionsProvider).searchHasMore) {
       return const SizedBox.shrink();
     }
     return Center(

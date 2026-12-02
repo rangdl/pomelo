@@ -79,8 +79,7 @@ class AlbumScreen extends ConsumerWidget {
               Padding(
                 padding: const EdgeInsets.only(bottom: AppSpacing.sm),
                 child: TextButton.icon(
-                  onPressed: () =>
-                      context.push('/artist', extra: artistItem),
+                  onPressed: () => context.push('/artist', extra: artistItem),
                   icon: const Icon(Icons.person_rounded, size: 18),
                   label: Text(
                     artistItem.title.isEmpty ? '查看歌手' : artistItem.title,

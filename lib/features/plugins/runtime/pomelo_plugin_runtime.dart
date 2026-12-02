@@ -283,7 +283,7 @@ class PomeloPluginRuntime {
     pluginId = '${map['id'] ?? ''}';
     supportedMethods =
         (map['supportedMethods'] as List?)?.map((e) => '$e').toList() ??
-            const <String>[];
+        const <String>[];
     supportsLoginRefresh =
         (map['supportedMethods'] as List?)?.contains('loginRefresh') == true;
     sources = map['sources'] is Map
@@ -309,12 +309,14 @@ class PomeloPluginRuntime {
     cacheControl = map['cacheControl'] is String
         ? map['cacheControl'] as String
         : '';
-    userVariableDefs = (map['userVariables'] as List?)
+    userVariableDefs =
+        (map['userVariables'] as List?)
             ?.whereType<Map>()
             .map((e) => e.cast<String, dynamic>())
             .toList() ??
         const [];
-    pluginHints = (map['hints'] as Map?)?.map(
+    pluginHints =
+        (map['hints'] as Map?)?.map(
           (k, v) => MapEntry(
             '$k',
             (v as List?)?.map((e) => '$e').toList() ?? const <String>[],
@@ -325,9 +327,9 @@ class PomeloPluginRuntime {
 
     final pmSources = map['sources'] is List
         ? (map['sources'] as List)
-            .map(PluginSource.fromJson)
-            .whereType<PluginSource>()
-            .toList()
+              .map(PluginSource.fromJson)
+              .whereType<PluginSource>()
+              .toList()
         : const <PluginSource>[];
 
     return PluginLoadResult(
@@ -346,12 +348,14 @@ class PomeloPluginRuntime {
       capabilities:
           (map['capabilities'] as List?)?.map((e) => '$e').toList() ?? const [],
       sources: pmSources,
-      settingsSchema: (map['settingsSchema'] as List?)
+      settingsSchema:
+          (map['settingsSchema'] as List?)
               ?.whereType<Map>()
               .map((e) => e.cast<String, dynamic>())
               .toList() ??
           const [],
-      loginMethods: (map['loginMethods'] as List?)
+      loginMethods:
+          (map['loginMethods'] as List?)
               ?.whereType<Map>()
               .map((e) => e.cast<String, dynamic>())
               .toList() ??
@@ -438,7 +442,9 @@ class PomeloPluginRuntime {
       final credentials = (map['credentials'] as Map?)?.cast<String, dynamic>();
       if (credentials == null || credentials.isEmpty) return false;
       final profile = (map['profile'] as Map?)?.cast<String, dynamic>();
-      await _host.call('setAuth', [credentials], timeout: const Duration(seconds: 5));
+      await _host.call('setAuth', [
+        credentials,
+      ], timeout: const Duration(seconds: 5));
       await onAuthRefreshed?.call(credentials, profile);
       return true;
     } catch (e) {
@@ -496,13 +502,9 @@ class PomeloPluginRuntime {
     }
     final ({List<Map<String, dynamic>> data, bool isEnd}) raw;
     if (isPm) {
-      final result = await invoke(
-        'search',
-        [
-          {'query': query, 'page': page, 'type': type},
-        ],
-        timeout: const Duration(seconds: 30),
-      );
+      final result = await invoke('search', [
+        {'query': query, 'page': page, 'type': type},
+      ], timeout: const Duration(seconds: 30));
       raw = _pmPage(result);
     } else {
       final result = await invoke('search', [query, page, type]);
@@ -578,14 +580,10 @@ class PomeloPluginRuntime {
   }) async {
     if (isPm) {
       final key = sourceKey ?? track.sourceKey;
-      final result = await invoke(
-        'getMediaSource',
-        [
-          {'track': trackPayload(track), 'quality': quality},
-          key,
-        ],
-        timeout: const Duration(seconds: 45),
-      );
+      final result = await invoke('getMediaSource', [
+        {'track': trackPayload(track), 'quality': quality},
+        key,
+      ], timeout: const Duration(seconds: 45));
       return mediaSourceFromPlugin(result);
     }
     final item = trackPayloadWithSource(track, sourceKey);
@@ -632,13 +630,9 @@ class PomeloPluginRuntime {
   }) async {
     final ({List<Map<String, dynamic>> data, bool isEnd}) raw;
     if (isPm) {
-      final result = await invoke(
-        'getMusicComments',
-        [
-          {'track': trackPayload(track), 'page': page, 'sort': sort},
-        ],
-        timeout: const Duration(seconds: 30),
-      );
+      final result = await invoke('getMusicComments', [
+        {'track': trackPayload(track), 'page': page, 'sort': sort},
+      ], timeout: const Duration(seconds: 30));
       raw = _pmPage(result);
     } else {
       final result = await invoke('getMusicComments', [
@@ -679,14 +673,10 @@ class PomeloPluginRuntime {
     final dynamic result;
     if (isPm) {
       final key = sourceKey ?? track.sourceKey;
-      result = await invoke(
-        'getLyric',
-        [
-          {'track': trackPayload(track)},
-          key,
-        ],
-        timeout: timeout,
-      );
+      result = await invoke('getLyric', [
+        {'track': trackPayload(track)},
+        key,
+      ], timeout: timeout);
     } else {
       result = await invoke('getLyric', [
         trackPayloadWithSource(track, sourceKey),
@@ -699,13 +689,9 @@ class PomeloPluginRuntime {
   Future<List<Track>> importMusicSheet(String url) async {
     final List<Map<String, dynamic>> items;
     if (isPm) {
-      final result = await invoke(
-        'importMusicSheet',
-        [
-          {'url': url},
-        ],
-        timeout: const Duration(seconds: 45),
-      );
+      final result = await invoke('importMusicSheet', [
+        {'url': url},
+      ], timeout: const Duration(seconds: 45));
       items = result is List ? _maps(result) : const [];
     } else {
       final result = await invoke('importMusicSheet', [
@@ -723,13 +709,9 @@ class PomeloPluginRuntime {
   Future<Track?> importMusicItem(String url) async {
     final dynamic result;
     if (isPm) {
-      result = await invoke(
-        'importMusicItem',
-        [
-          {'url': url},
-        ],
-        timeout: const Duration(seconds: 45),
-      );
+      result = await invoke('importMusicItem', [
+        {'url': url},
+      ], timeout: const Duration(seconds: 45));
     } else {
       result = await invoke('importMusicItem', [
         url,

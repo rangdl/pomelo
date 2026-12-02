@@ -39,11 +39,7 @@ class NowPlaying extends Notifier<Track?> {
       if (snap.position > Duration.zero) {
         ref
             .read(audioPlayerProvider)
-            .setResumeState(
-              item.id,
-              snap.position,
-              duration: item.duration,
-            );
+            .setResumeState(item.id, snap.position, duration: item.duration);
       }
       return item;
     }

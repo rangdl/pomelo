@@ -13,8 +13,9 @@ import 'track_more.dart';
 import '../../../shared/settings/open_player_on_play.dart';
 
 /// 一页歌曲的加载器：返回本页数据与是否到底。
-typedef TrackPageLoader =
-    Future<({List<Track> data, bool isEnd})> Function(int page);
+typedef TrackPageLoader = Future<({List<Track> data, bool isEnd})> Function(
+  int page,
+);
 
 /// 歌单/专辑/歌手单曲共用的分页歌曲列表。
 ///

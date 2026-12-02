@@ -164,7 +164,10 @@ class WebDavClient {
   }
 
   bool _isRetryable(int status) =>
-      status == 429 || status == 500 || status == 502 || status == 503 ||
+      status == 429 ||
+      status == 500 ||
+      status == 502 ||
+      status == 503 ||
       status == 504;
 
   Duration? _parseRetryAfter(HttpHeaders headers) {
@@ -187,7 +190,8 @@ class WebDavClient {
   }
 
   Future<void> _backoff(int attempt, Duration? retryAfter) async {
-    final base = retryAfter ?? Duration(milliseconds: 500 * (1 << (attempt - 1)));
+    final base =
+        retryAfter ?? Duration(milliseconds: 500 * (1 << (attempt - 1)));
     // 加 ±20% 抖动，避免多客户端同步重试。
     final jitterMs = (base.inMilliseconds * 0.2 * (_rand.nextDouble() * 2 - 1))
         .round();
@@ -327,11 +331,7 @@ class WebDavClient {
   /// 把 409 抛给调用方。
   ///
   /// 部分服务器不实现 MOVE（405/501），此时抛给调用方决定回退策略。
-  Future<void> move(
-    String from,
-    String to, {
-    bool overwrite = true,
-  }) async {
+  Future<void> move(String from, String to, {bool overwrite = true}) async {
     try {
       await _send(
         'MOVE',
@@ -349,10 +349,7 @@ class WebDavClient {
       await _send(
         'MOVE',
         from,
-        headers: {
-          'Destination': _uriFor(to).toString(),
-          'Overwrite': 'T',
-        },
+        headers: {'Destination': _uriFor(to).toString(), 'Overwrite': 'T'},
       );
     }
   }
@@ -400,10 +397,7 @@ class WebDavClient {
   // ---- 测试辅助 ----
 
   /// 仅供测试：重置全局限流与目录缓存，避免用例间相互影响。
-  static void resetThrottleForTest({
-    Duration? minInterval,
-    int? maxPerWindow,
-  }) {
+  static void resetThrottleForTest({Duration? minInterval, int? maxPerWindow}) {
     _RequestLimiter.instance.reset(
       minInterval: minInterval,
       maxPerWindow: maxPerWindow,

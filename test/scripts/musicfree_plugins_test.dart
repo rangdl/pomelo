@@ -118,9 +118,7 @@ void main() {
           // 而不是断言失败（否则会把上游 503 误报成插件坏了）。
           if (!loaded.supportedMethods.contains('getTopLists')) {
             // ignore: avoid_print
-            print(
-              '[${probe.file}] 搜索无结果且插件无 getTopLists，疑似上游限流，跳过',
-            );
+            print('[${probe.file}] 搜索无结果且插件无 getTopLists，疑似上游限流，跳过');
             return;
           }
           // 榜单类插件（如 suno）无搜索，退回测 getTopLists。
@@ -132,9 +130,7 @@ void main() {
         }
 
         // ignore: avoid_print
-        print(
-          '[${probe.file}] 首条(${usedTerm!}): ${hit.title} - ${hit.artist}',
-        );
+        print('[${probe.file}] 首条(${usedTerm!}): ${hit.title} - ${hit.artist}');
 
         // 取播放地址（只对单曲型插件；部分插件需要真实 id）
         try {

@@ -41,7 +41,9 @@ void main() {
 
   test('没有任何 qualities 时退回顶层 url', () {
     expect(
-      urlOf(<String, Object?>{'url': 'https://cdn.test/a.mp3'}, AudioQuality.high),
+      urlOf(<String, Object?>{
+        'url': 'https://cdn.test/a.mp3',
+      }, AudioQuality.high),
       'https://cdn.test/a.mp3',
     );
   });

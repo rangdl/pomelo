@@ -85,12 +85,7 @@ send('inited', {
       Track(
         id: 'abc',
         title: '歌名',
-        raw: {
-          'id': 'abc',
-          'title': '歌名',
-          'artist': '歌手',
-          '_pluginId': 'p',
-        },
+        raw: {'id': 'abc', 'title': '歌名', 'artist': '歌手', '_pluginId': 'p'},
       ),
       'high',
       sourceKey: 'kw',

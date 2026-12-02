@@ -300,10 +300,7 @@ class _SingleItemTracksState extends ConsumerState<_SingleItemTracks> {
       AppLogger.instance.warn(
         LogModule.plugin,
         '首页推荐位歌曲加载失败',
-        fields: {
-          'title': widget.item.title,
-          'kind': describeError(e),
-        },
+        fields: {'title': widget.item.title, 'kind': describeError(e)},
         exception: e,
         stack: s,
       );
@@ -336,9 +333,7 @@ class _SingleItemTracksState extends ConsumerState<_SingleItemTracks> {
       return Row(
         children: [
           Icon(
-            needLogin
-                ? Icons.lock_outline_rounded
-                : Icons.cloud_off_rounded,
+            needLogin ? Icons.lock_outline_rounded : Icons.cloud_off_rounded,
             size: 16,
             color: scheme.onSurfaceVariant,
           ),

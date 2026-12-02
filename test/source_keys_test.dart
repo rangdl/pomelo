@@ -65,38 +65,32 @@ void main() {
   group('trackFromPlugin 来源归一', () {
     test('条目自带 source 时以它为准', () {
       final p = _plugin(id: 'agg', sourceKeys: const ['kw', 'tx']);
-      final track = trackFromPlugin(
-        {'title': 'a', 'source': 'tx'},
-        origin: TrackOrigin.of(p),
-      );
+      final track = trackFromPlugin({
+        'title': 'a',
+        'source': 'tx',
+      }, origin: TrackOrigin.of(p));
       expect(track.sourceKey, 'tx');
       expect(track.pluginId, 'agg');
     });
 
     test('条目没有 source 时用插件声明的唯一 key', () {
       final p = _plugin(id: 'kwplugin', sourceKeys: const ['kw']);
-      final track = trackFromPlugin(
-        {'title': 'a'},
-        origin: TrackOrigin.of(p),
-      );
+      final track = trackFromPlugin({'title': 'a'}, origin: TrackOrigin.of(p));
       expect(track.sourceKey, 'kw');
     });
 
     test('宿主不做平台名翻译：无法确定时没有 sourceKey', () {
       final p = _plugin(id: 'x', platform: '某插件·酷狗');
-      final track = trackFromPlugin(
-        {'title': 'a'},
-        origin: TrackOrigin.of(p),
-      );
+      final track = trackFromPlugin({'title': 'a'}, origin: TrackOrigin.of(p));
       expect(track.sourceKey, isNull);
     });
 
     test('注入 MusicFree 的公开字段 platform', () {
       final p = _plugin(id: 'kwplugin', platform: '酷我音乐');
-      final track = trackFromPlugin(
-        {'title': 'a', 'platform': '旧平台'},
-        origin: TrackOrigin.of(p),
-      );
+      final track = trackFromPlugin({
+        'title': 'a',
+        'platform': '旧平台',
+      }, origin: TrackOrigin.of(p));
       // 以来源插件为准，覆盖上一跳残留的值。
       expect(track.raw['platform'], '酷我音乐');
       // 是公开字段：下发插件时不能剥掉。
@@ -144,33 +138,32 @@ void main() {
         source: '',
         format: PluginFormat.pm,
         sourceKeys: const ['demo'],
-        sources: [
-          PluginSource(key: 'demo', name: 'Demo', idSpace: idSpace),
-        ],
+        sources: [PluginSource(key: 'demo', name: 'Demo', idSpace: idSpace)],
       );
     }
 
     test('shared 源：identity = sourceKey:id，可跨插件合并', () {
-      final track = trackFromPlugin(
-        {'id': '42', 'title': 'a', 'source': 'demo'},
-        origin: TrackOrigin.of(pmPlugin()),
-      );
+      final track = trackFromPlugin({
+        'id': '42',
+        'title': 'a',
+        'source': 'demo',
+      }, origin: TrackOrigin.of(pmPlugin()));
       expect(track.identity, 'demo:42');
     });
 
     test('private 源：identity 带插件 id，不跨插件合并', () {
-      final track = trackFromPlugin(
-        {'id': '42', 'title': 'a', 'source': 'demo'},
-        origin: TrackOrigin.of(pmPlugin(id: 'pm.b', idSpace: 'private')),
-      );
+      final track = trackFromPlugin({
+        'id': '42',
+        'title': 'a',
+        'source': 'demo',
+      }, origin: TrackOrigin.of(pmPlugin(id: 'pm.b', idSpace: 'private')));
       expect(track.identity, 'pm.b:demo:42');
     });
 
     test('非 PM 插件 identity 用 pluginId:id', () {
-      final track = trackFromPlugin(
-        {'id': '42'},
-        origin: TrackOrigin.of(_plugin(id: 'legacy')),
-      );
+      final track = trackFromPlugin({
+        'id': '42',
+      }, origin: TrackOrigin.of(_plugin(id: 'legacy')));
       expect(track.identity, 'legacy:42');
     });
 
@@ -188,10 +181,7 @@ void main() {
         ],
       );
       expect(primarySourceKey(p), 'a');
-      final track = trackFromPlugin(
-        {'id': '1'},
-        origin: TrackOrigin.of(p),
-      );
+      final track = trackFromPlugin({'id': '1'}, origin: TrackOrigin.of(p));
       expect(track.sourceKey, 'a');
     });
   });

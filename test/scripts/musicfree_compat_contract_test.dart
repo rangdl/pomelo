@@ -114,10 +114,7 @@ module.exports = {
     await expectLater(
       rt.invoke('search', ['q', 1, 'music']),
       throwsA(
-        predicate(
-          (e) => '$e'.contains('cheerio 未实现'),
-          '错误信息说明 cheerio 不可用',
-        ),
+        predicate((e) => '$e'.contains('cheerio 未实现'), '错误信息说明 cheerio 不可用'),
       ),
     );
   });
@@ -153,10 +150,7 @@ module.exports = {
   },
 };
 ''');
-      expect((await flat.getRecommendSheetTags()).map((t) => t.id), [
-        'a',
-        'b',
-      ]);
+      expect((await flat.getRecommendSheetTags()).map((t) => t.id), ['a', 'b']);
 
       final bare = await load(r'''
 module.exports = {

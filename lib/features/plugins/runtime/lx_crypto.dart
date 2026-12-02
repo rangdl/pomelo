@@ -51,7 +51,9 @@ class LxCrypto {
     final noPadding = spec.contains('nopadding');
 
     if (key.length != 16 && key.length != 24 && key.length != 32) {
-      throw ArgumentError('仅支持 AES-128/192/256（16/24/32 字节 key），实际 ${key.length}');
+      throw ArgumentError(
+        '仅支持 AES-128/192/256（16/24/32 字节 key），实际 ${key.length}',
+      );
     }
 
     final effectiveIv = isCbc
@@ -111,7 +113,9 @@ class LxCrypto {
     final noPadding = spec.contains('nopadding');
 
     if (key.length != 16 && key.length != 24 && key.length != 32) {
-      throw ArgumentError('仅支持 AES-128/192/256（16/24/32 字节 key），实际 ${key.length}');
+      throw ArgumentError(
+        '仅支持 AES-128/192/256（16/24/32 字节 key），实际 ${key.length}',
+      );
     }
 
     final effectiveIv = isCbc
