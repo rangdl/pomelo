@@ -88,9 +88,14 @@ git push origin "v${NEXT}"
 ```
 
 - commit message 必须是中文、格式 `chore(release): x.y.z+build`（仓库 `.trae/rules/git-commit-message.md` 要求）。
+- **版本号必须单独成一个 `chore(release):` 提交，不要混进别的提交。** `analyze.yml`
+  靠这个前缀识别发版提交并在 main 上跳过——混进 `docs:` / `test:` 之类的提交里，
+  推 main 时就会和 tag 的 releases 并行校验同一份代码。只 `git add pubspec.yaml`。
+- 先推 main 的提交，**等它结束**（或被跳过），再推 tag。
 - 提交信息末尾按当前会话的 attribution 要求加 `Co-Authored-By:` 行。
 - tag 是**轻量 tag**（`git cat-file -t` 应为 `commit`），历史全是这样。
-- 推 tag 才会触发全量构建（`releases.yml` 里 `tags: ['v*']`）；推 main 只跑 analyze。
+- 推 tag 触发 releases：它先跑 verify（analyze + format + 测试），过了才三平台构建。
+  推 main 只跑 analyze，且发版提交会被跳过。
 
 ## 5. 等构建并验证
 

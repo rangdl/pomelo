@@ -191,15 +191,24 @@ git update-index --no-skip-worktree env.sh
 两个 workflow 分工：
 
 - **`analyze.yml`**：静态分析 + 格式检查 + 原生库编译 + 单元测试。
-- **`releases.yml`**：三平台构建与发版。
+- **`releases.yml`**：先跑同样的校验（`verify` job），三平台构建都依赖它，
+  校验过了才出包。
 
 | 事件 | `analyze` | `releases` |
 |---|---|---|
 | push 到 `main` | ✅ 跑校验 | ❌ 不构建 |
+| push 发版提交（`chore(release):`）到 `main` | ⏭️ 跳过 | ❌ |
 | 开/更新 PR | ✅ 跑校验（合并前把关） | ❌ |
 | push 到 `feat/**` 等开发分支 | ❌ 不跑，节省配额 | ❌ |
-| 打 `v*` tag | ❌ | ✅ 三平台构建 + 创建 Release + 通知巨魔源 |
+| 打 `v*` tag | ❌ | ✅ 先校验，再三平台构建 + 创建 Release + 通知巨魔源 |
 | 手动触发 | ✅ | ✅ 全量构建 |
+
+> **发版时不要两条流水线一起跑。** 发版流程固定为「先提交 `chore(release):`
+> 并推到 main，再单独推 tag」：前者被 analyze 跳过（代码没变），后者由
+> releases 自己校验一遍。这样同一份代码不会被并行校验两次。
+>
+> 两条流水线若真的并行跑了，也**不构成风险**：releases 的产物必须过 verify，
+> 只是白白多花一次 Actions 时间。
 
 > 两个 workflow 的 Linux 任务都用 `subosito/flutter-action` 的 `cache: true`，
 > 缓存 key 含 `runner.os`，因此在同一系统下共用 Flutter SDK 缓存，不会各自
@@ -217,9 +226,10 @@ HTTP 用例用 127.0.0.1 本地 mock。CI 直接 `flutter test`，没有排除�
 
 1. 对比上个 tag 的实际 diff 判定 patch / minor / major（不能只看 commit message）；
 2. `tool/bump.sh <patch|minor|major>` 升版本（构建号 +1）；
-3. 提交 + 打轻量 tag `vX.Y.Z` + 推 tag；
-4. 等三平台全绿，核对 Release 三个资产齐全；
-5. 核实巨魔源 `source-cn.json` 版本列表真的更新了。
+3. 版本号**单独**提交为 `chore(release): x.y.z+build`，推到 main，等它结束；
+4. 打轻量 tag `vX.Y.Z` 并推 tag（此时 releases 会先校验再构建）；
+5. 等三平台全绿，核对 Release 三个资产齐全；
+6. 核实巨魔源 `source-cn.json` 版本列表真的更新了。
 
 ---
 

@@ -3,10 +3,12 @@ name: releases
 # 安装包构建与发版。
 #
 # 与 analyze.yml 的职责分工：
-#   - analyze.yml  ——「代码对不对」：静态分析 + 格式检查 + 单元测试，
-#     在 main 推送与 PR 上跑；
-#   - releases.yml ——「能不能打包」：三平台构建，只在发版 tag 或手动
-#     触发时跑，避免每次推分支都重复造一遍包。
+#   - analyze.yml  ——「代码对不对」：在 main 推送与 PR 上跑；
+#   - releases.yml ——「能不能打包」：在 tag 或手动触发时跑。
+#
+# 本 workflow 的第一个 job 是 verify（analyze + format + 测试），三个平台的
+# 构建都 needs 它。所以发出去的包必定通过了校验——不再依赖「analyze 恰好
+# 也在跑」。发版提交已让 analyze.yml 在 main 上跳过，两条流水线不会重复跑。
 #
 # 构建本身不需要 secrets：
 # - Android release 使用 debug 签名（android/app/build.gradle.kts 已配置）
@@ -32,8 +34,46 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
+  # 发版前的质量闸门：三个构建 job 都依赖它，校验不过就不出包。
+  #
+  # 之前 releases 直接构建发布，测试挂了照样发；现在把「代码对不对」和
+  # 「能不能打包」绑在一起——打包的必须是过了测试的那份代码。
+  # analyze.yml 只在 main/PR 上跑，tag 上不会触发，所以这里必须自己校验。
+  verify:
+    name: Verify before build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.9'
+          cache: true
+
+      - name: Pub get
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Format check
+        run: dart format --output=none --set-exit-if-changed lib test
+
+      - name: Build QuickJS native library
+        run: |
+          cmake -B packages/quickjs_engine/native/build \
+            -S packages/quickjs_engine/native \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build packages/quickjs_engine/native/build -j
+
+      - name: Unit tests
+        run: flutter test
+
   android:
     name: Android APK
+    needs: [verify]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -73,6 +113,7 @@ jobs:
 
   ios:
     name: iOS unsigned IPA
+    needs: [verify]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -110,6 +151,7 @@ jobs:
 
   windows:
     name: Windows
+    needs: [verify]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
