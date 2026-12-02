@@ -62,12 +62,17 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release
           cmake --build packages/quickjs_engine/native/build -j
 
-      # 排除需要真实外网的脚本用例（网络不稳定会让校验随机变红）；
-      # 依赖原生库的本地用例在上一步之后已可正常运行。
+      # 排除**真正访问外网**的用例：它们先做 DNS+TCP 可达性探测，再请求
+      # 第三方音源接口，网络抖动会让校验随机变红。本地手动跑用
+      # scripts/run_real_scripts_test.sh。
+      #
+      # 注意：test/scripts/ 下的其它用例（lx_compat_http、lx_http_binary、
+      # musicfree_compat_contract、quality_compat）用的是 127.0.0.1 上的
+      # 本地 mock server，不触网，必须保留在 CI 里。
       - name: Unit tests
         run: |
           flutter test $(find test -name '*_test.dart' \
-            | grep -vE 'scripts/(real_scripts|lx_fallback|musicfree|lx_compat_http|lx_http_binary|quality_compat)')
+            | grep -vE 'scripts/(real_scripts|lx_fallback|musicfree_plugins)_test\.dart')
 
   android:
     name: Android APK
