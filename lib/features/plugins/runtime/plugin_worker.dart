@@ -1,4 +1,5 @@
 import '../../../shared/logging/app_logger.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show gzip, zlib;
@@ -14,11 +15,7 @@ import 'pm_compat.dart';
 
 /// 插件方法调用失败（带标准错误码），用于宿主按 code 决定是否兜底。
 class PluginCallException implements Exception {
-  PluginCallException(
-    this.message, {
-    this.code,
-    this.retryable = false,
-  });
+  PluginCallException(this.message, {this.code, this.retryable = false});
 
   final String message;
   final String? code;
@@ -158,6 +155,10 @@ class PluginHost {
   bool get closed => _closed;
 
   /// 让所有在途调用立即失败（isolate 异常退出时调用）。
+  ///
+  /// 必须连同端口一起回收：`_closed` 置真后 [close] 会直接返回，若这里不关
+  /// `_inbox`、不 kill isolate，ReceivePort 与其监听器就再没有释放的机会，
+  /// 插件每崩溃/超时一次就泄漏一个端口。
   void _failAll(Object error) {
     if (_closed) return;
     _closed = true;
@@ -165,7 +166,25 @@ class PluginHost {
       if (!completer.isCompleted) completer.completeError(error);
     }
     _pending.clear();
-    // 异常退出：通知上层重建实例，别让运行时停在「假死」态。
+    _disposeAck = null;
+    _teardown();
+  }
+
+  /// 回收 isolate 与接收端口。
+  ///
+  /// worker 已经退出时再 kill 是幂等的，不必区分「正常关闭」与「异常退出」。
+  void _teardown() {
+    try {
+      _inbox.close();
+    } catch (_) {
+      // 忽略。
+    }
+    try {
+      _isolate.kill(priority: Isolate.immediate);
+    } catch (_) {
+      // 忽略。
+    }
+    // 通知上层重建实例，别让运行时停在「假死」态。
     _onClosedOnce();
   }
 
@@ -212,7 +231,11 @@ class PluginHost {
     final ack = Completer<void>();
     _disposeAck = ack;
     try {
-      _commands.send({'id': _disposeAckId, 'method': 'dispose', 'args': <dynamic>[]});
+      _commands.send({
+        'id': _disposeAckId,
+        'method': 'dispose',
+        'args': <dynamic>[],
+      });
     } catch (_) {
       // 端口已断：跳过等待。
     }
@@ -222,18 +245,7 @@ class PluginHost {
       // 超时或异常：继续强杀。
     }
     _disposeAck = null;
-
-    try {
-      _inbox.close();
-    } catch (_) {
-      // 忽略。
-    }
-    try {
-      _isolate.kill(priority: Isolate.immediate);
-    } catch (_) {
-      // 忽略。
-    }
-    _onClosedOnce();
+    _teardown();
   }
 
   /// 保证 onClosed 只回调一次（正常关闭与异常退出两条路径可能都触发）。
@@ -338,12 +350,7 @@ class _WorkerEngine {
 
   void _log(String tag, dynamic args, {String level = 'info'}) {
     if (kDebugMode) debugPrint('[$tag] $args');
-    reply.send({
-      'type': 'log',
-      'tag': tag,
-      'message': '$args',
-      'level': level,
-    });
+    reply.send({'type': 'log', 'tag': tag, 'message': '$args', 'level': level});
   }
 
   /// 执行一段「注入代码」并在出错时抛出（这些段出错通常说明兼容层/加载流程
@@ -356,7 +363,8 @@ class _WorkerEngine {
   }
 
   Future<dynamic> handle(String method, List<dynamic> args) async {
-    switch (method) {      case 'load':
+    switch (method) {
+      case 'load':
         return _load(
           '${args[0]}',
           name: args.length > 1 ? '${args[1]}' : 'plugin',
@@ -381,9 +389,7 @@ class _WorkerEngine {
         final auth = args.isNotEmpty && args[0] is Map
             ? Map<String, dynamic>.from(args[0] as Map)
             : null;
-        _js.evaluate(
-          'globalThis.__pmSetAuth(${jsonEncode(jsonEncode(auth))})',
-        );
+        _js.evaluate('globalThis.__pmSetAuth(${jsonEncode(jsonEncode(auth))})');
         return true;
       case 'lxRequest':
         return _lxRequest(
@@ -477,7 +483,10 @@ $source
       throw StateError('插件加载失败: ${result.stringResult}');
     }
     // parcel 打包插件只导出 default，铺平后才能被宿主按顶层方法读取。
-    _evalChecked(MusicfreeCompat.normalizeExports, what: 'musicfree.normalizeExports');
+    _evalChecked(
+      MusicfreeCompat.normalizeExports,
+      what: 'musicfree.normalizeExports',
+    );
     _loaded = true;
 
     // ---- PM -----------------------------------------------------------
@@ -487,8 +496,9 @@ $source
       if (count != 1) {
         throw StateError('pm.definePlugin 必须顶层同步调用恰好一次（实际 $count 次）');
       }
-      final loadError =
-          _js.evaluate('globalThis.__lx_loadError || ""').stringResult;
+      final loadError = _js
+          .evaluate('globalThis.__lx_loadError || ""')
+          .stringResult;
       if (loadError.isNotEmpty) {
         throw StateError('插件加载失败: $loadError');
       }
@@ -502,7 +512,8 @@ $source
       if (id.isNotEmpty) {
         _js.evaluate('globalThis.__pm_state.pluginId = ${jsonEncode(id)}');
       }
-      final sources = (c['sources'] as List?)
+      final sources =
+          (c['sources'] as List?)
               ?.whereType<Map>()
               .map((e) => e.cast<String, dynamic>())
               .toList() ??
@@ -518,9 +529,8 @@ $source
               (s['qualities'] as List?)?.map((e) => '$e').toList() ??
               const <String>[],
       };
-      final searchTypes = (c['searchTypes'] as List?)
-              ?.map((e) => '$e')
-              .toList() ??
+      final searchTypes =
+          (c['searchTypes'] as List?)?.map((e) => '$e').toList() ??
           const <String>[];
       return {
         'isLxCompat': false,
@@ -551,7 +561,8 @@ $source
                 .map((e) => e.cast<String, dynamic>())
                 .toList() ??
             const <Map<String, dynamic>>[],
-        'loginMethods': (c['login'] is Map && (c['login'] as Map)['methods'] is List)
+        'loginMethods':
+            (c['login'] is Map && (c['login'] as Map)['methods'] is List)
             ? ((c['login'] as Map)['methods'] as List)
                   .whereType<Map>()
                   .map((e) => e.cast<String, dynamic>())
@@ -672,14 +683,16 @@ $source
             const <String>[],
         'defaultSearchType': _pickString(reflect['defaultSearchType']) ?? '',
         'cacheControl': _pickString(reflect['cacheControl']) ?? '',
-        'hints': (reflect['hints'] as Map?)?.map(
+        'hints':
+            (reflect['hints'] as Map?)?.map(
               (k, v) => MapEntry(
                 '$k',
                 (v as List?)?.map((e) => '$e').toList() ?? const <String>[],
               ),
             ) ??
             const <String, List<String>>{},
-        'userVariables': (reflect['userVariables'] as List?)
+        'userVariables':
+            (reflect['userVariables'] as List?)
                 ?.whereType<Map>()
                 .map((e) => e.cast<String, dynamic>())
                 .toList() ??
@@ -838,6 +851,11 @@ $source
     // 防止上一次超时仍在跑的 async 调用「迟到完成」污染本次结果。
     final gen = ++_invokeGen;
     _js.evaluate('''
+      // 代数必须先于 IIFE 写入：IIFE 里「同步抛错」和「方法未实现」两条分支
+      // 会在 await 之前就执行到代数判断。若此时 __invokeGen 还是旧值，
+      // 结果永远写不进去，轮询只能空转到超时，插件真实的错误信息随之丢失
+      // （表现为「请先登录」变成「调用超时」）。
+      globalThis.__invokeGen = $gen;
       globalThis.__lastResult = undefined;
       globalThis.__lastError = undefined;
       (async function() {
@@ -857,7 +875,6 @@ $source
         }
       })();
     ''');
-    _js.evaluate('globalThis.__invokeGen = $gen;');
 
     // 轮询只查轻量标志位：结果可能上百条，每轮序列化大 JSON 会拖慢执行。
     final deadline = DateTime.now().add(timeout);
@@ -940,10 +957,7 @@ $source
       if (done.stringResult.contains('1')) {
         if (_js.evaluate('globalThis.__pm_unsupported === true').stringResult ==
             'true') {
-          throw PluginCallException(
-            '插件未实现 $method',
-            code: 'UNSUPPORTED',
-          );
+          throw PluginCallException('插件未实现 $method', code: 'UNSUPPORTED');
         }
         final state = _js.evaluate(
           'JSON.stringify({r: globalThis.__pm_result, e: globalThis.__pm_error})',

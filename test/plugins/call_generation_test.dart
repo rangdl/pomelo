@@ -39,4 +39,54 @@ module.exports = {
     expect(idOf(r2), '2');
     expect(idOf(r3), '3');
   }, timeout: const Timeout(Duration(minutes: 2)));
+
+  // 同步抛错必须在 await 之前就写入结果。若代数赋值晚于 IIFE，
+  // 这里的错误会被吞成「调用超时」。
+  const throwingSource = r'''
+module.exports = {
+  platform: 'throw-test',
+  version: '1.0.0',
+  getMediaSource: () => { throw new Error('请先登录'); },
+};
+''';
+
+  test('插件同步抛错时保留原始错误信息（而不是超时）', () async {
+    final rt = await PomeloPluginRuntime.create();
+    addTearDown(rt.dispose);
+    await rt.loadPlugin(throwingSource, name: 'throw-test');
+
+    await expectLater(
+      rt.getMediaSource(
+        Track(id: '1', title: 't', raw: const {'id': '1'}),
+        'standard',
+      ),
+      throwsA(
+        predicate<Object>(
+          (e) => '$e'.contains('请先登录') && !'$e'.contains('超时'),
+          '错误信息应包含插件原文且不是超时',
+        ),
+      ),
+    );
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  // 注意：worker isolate 只能回传字符串，异常类型在跨 isolate 边界会退化成
+  // StateError，这里只约束「快速失败且信息正确」，不约束异常类型。
+  test('调用插件未实现的方法快速失败，而不是等到超时', () async {
+    final rt = await PomeloPluginRuntime.create();
+    addTearDown(rt.dispose);
+    await rt.loadPlugin(throwingSource, name: 'throw-test');
+
+    final started = DateTime.now();
+    await expectLater(
+      rt.invoke('methodThatDoesNotExist', const []),
+      throwsA(
+        predicate<Object>(
+          (e) => '$e'.contains('Unsupported') && '$e'.contains('未实现'),
+          '应报未实现而不是超时',
+        ),
+      ),
+    );
+    // 快速失败：远小于调用超时（默认 20 秒）。
+    expect(DateTime.now().difference(started).inSeconds, lessThan(10));
+  }, timeout: const Timeout(Duration(minutes: 2)));
 }

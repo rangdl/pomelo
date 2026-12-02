@@ -393,6 +393,19 @@ class PmCompat {
   function makeCache(sourceKey) {
     var store = globalThis.__pm_cache = globalThis.__pm_cache || {};
     var prefix = cachePrefix(sourceKey);
+    // 插件是不可信代码：没有上限时，大量不同 key 或 ttl<=0 的写入会把
+    // QuickJS 堆推到 memoryLimit，之后所有方法都开始报 OOM。这里按前缀
+    // 限制条目数，超出后按插入顺序淘汰最旧的（对象键保持插入序）。
+    var MAX_ENTRIES = 256;
+    function enforceLimit() {
+      var keys = [];
+      for (var k in store) {
+        if (has(store, k) && k.indexOf(prefix) === 0) keys.push(k);
+      }
+      if (keys.length <= MAX_ENTRIES) return;
+      var drop = keys.length - MAX_ENTRIES;
+      for (var i = 0; i < drop; i++) delete store[keys[i]];
+    }
     return {
       get: function (key) {
         var hit = store[prefix + key];
@@ -414,6 +427,7 @@ class PmCompat {
           value: value,
           expireAt: ttlMs && ttlMs > 0 ? Date.now() + ttlMs : 0
         };
+        enforceLimit();
       },
       getOrSet: function (key, ttlMs, factory) {
         var self = this;
@@ -483,7 +497,8 @@ class PmCompat {
   }
 
   /// 读取声明后的反射脚本：返回 null 表示没有调用过 definePlugin。
-  static final String reflect = '''
+  static final String reflect =
+      '''
 (function () {
   var s = globalThis.__pm_state;
   if (!s || !Array.isArray(s.defs) || s.defs.length === 0) return null;
