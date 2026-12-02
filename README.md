@@ -82,7 +82,9 @@ fine-grained PAT。未配置时该步骤自动跳过，不影响构建与发布�
 
 - Maven 依赖走腾讯镜像（见 `android/build.gradle.kts`、`android/settings.gradle.kts`）
 - Gradle 发行版走腾讯镜像（见 `android/gradle/wrapper/gradle-wrapper.properties`）
-- Pub 包与 Flutter 引擎走 flutter-io.cn 镜像（见 `env.sh`）
+- Pub 包与 Flutter 引擎走官方源（pub.dev / storage.googleapis.com）。`env.sh`
+  刻意不设 `PUB_HOSTED_URL` / `FLUTTER_STORAGE_BASE_URL`，避免 `pubspec.lock`
+  的包地址在镜像与官方之间来回漂移。
 
 ## 工程结构
 
