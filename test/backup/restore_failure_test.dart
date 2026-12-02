@@ -66,8 +66,7 @@ void main() {
     expect(result.failed, contains('favorites'));
   });
 
-  test('恢复 settings 后 reload 让内存副本与磁盘一致，patch 不会覆盖恢复值',
-      () async {
+  test('恢复 settings 后 reload 让内存副本与磁盘一致，patch 不会覆盖恢复值', () async {
     // 先写入一份本地 settings（模拟运行中的状态）。
     final store = await SettingsStore.open();
     await store.patch({'themeMode': 'light'});
@@ -85,9 +84,59 @@ void main() {
     expect(store.read<String>('themeMode'), 'dark');
 
     // 之后任一 patch 都不应把旧值（light）写回覆盖恢复值。
-    await store.patch({'searchHistory': ['x']});
+    await store.patch({
+      'searchHistory': ['x'],
+    });
     final onDisk = await readBack('settings.json') as Map;
     expect(onDisk['themeMode'], 'dark');
     expect(onDisk['searchHistory'], ['x']);
+  });
+
+  test('字体恢复失败时回滚能找回本地字体（快照不被写入流程删掉）', () async {
+    final fontDir = Directory('${tmp.path}/fonts');
+    await fontDir.create(recursive: true);
+    final localFont = File('${fontDir.path}/local.ttf');
+    await localFont.writeAsBytes([1, 2, 3, 4]);
+
+    // name 指向一个已存在的目录 → writeAsBytes 必失败。
+    await Directory('${fontDir.path}/bad.ttf').create(recursive: true);
+
+    final result = await repo.import(
+      bundleWith({
+        'font': {
+          'name': 'bad.ttf',
+          'base64': base64Encode([9, 9, 9]),
+        },
+      }),
+    );
+    expect(result.failed, contains('font'));
+
+    // 回滚后本地字体必须还在，且内容未被破坏。
+    expect(await localFont.exists(), isTrue);
+    expect(await localFont.readAsBytes(), [1, 2, 3, 4]);
+  });
+
+  test('暂停写盘期间 patch 不落盘，结束后以磁盘为准且补写改动', () async {
+    final store = await SettingsStore.open();
+    await store.patch({'themeMode': 'light'});
+
+    // 模拟恢复开始：磁盘被外部改为 dark。
+    await File('${tmp.path}/settings.json').writeAsString(
+      jsonEncode({
+        'schemaVersion': 1,
+        'data': {'themeMode': 'dark'},
+      }),
+    );
+
+    store.suspendWrites();
+    // 恢复期间用户切主题：只改内存，不能落盘覆盖恢复结果。
+    await store.patch({'themeMode': 'light'});
+    var onDisk = await readBack('settings.json') as Map;
+    expect(onDisk['themeMode'], 'dark');
+
+    // 恢复结束：以磁盘为准重建，并补写暂停期间的改动。
+    await store.resumeAndReload();
+    onDisk = await readBack('settings.json') as Map;
+    expect(onDisk['themeMode'], 'light'); // 补写的是暂停期间用户的操作
   });
 }

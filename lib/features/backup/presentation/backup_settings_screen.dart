@@ -8,6 +8,7 @@ import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../../plugins/data/plugin_repository.dart';
+import '../../plugins/presentation/library_providers.dart';
 import '../../plugins/presentation/plugin_providers.dart';
 import '../data/backup_config.dart';
 import '../data/backup_secrets.dart';
@@ -177,7 +178,7 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
               child: Text(
-                '备份仅包含设置、收藏、历史、插件等用户数据，不含缓存与 WebDAV 密码。'
+                '备份包含设置、收藏、历史、插件等用户数据，不含缓存与 WebDAV 密码。'
                 '恢复后需重启应用生效。',
                 style: TextStyle(
                   fontSize: AppText.rowSubtitle,
@@ -196,10 +197,9 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
       value: selected,
       onChanged: _busy
           ? null
-          : (v) => ref.read(backupConfigProvider.notifier).toggleSection(
-              section,
-              v,
-            ),
+          : (v) => ref
+                .read(backupConfigProvider.notifier)
+                .toggleSection(section, v),
       secondary: Icon(_sectionIcon(section)),
       title: Text(
         section.label,
@@ -284,9 +284,9 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
 
     if (result != true || !mounted) return;
 
-    await ref.read(backupConfigProvider.notifier).update(
-      config.copyWith(baseUrl: newBaseUrl, username: newUsername),
-    );
+    await ref
+        .read(backupConfigProvider.notifier)
+        .update(config.copyWith(baseUrl: newBaseUrl, username: newUsername));
     // 密码：非空才更新（留空表示不修改）。secure storage 写失败要明确提示，
     // 否则会出现「新配置 + 旧密码」的半保存态，测试连接时报 401 误导排查。
     if (newPassword.isNotEmpty) {
@@ -340,8 +340,7 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
       final bundle = await _service(config, pwd).backup();
       if (mounted) {
         setState(() {
-          _lastResult =
-              '上次备份：${bundle.contains.length} 项 · ${_formatNow()}';
+          _lastResult = '上次备份：${bundle.contains.length} 项 · ${_formatNow()}';
         });
         TopToast.show('备份成功');
       }
@@ -372,19 +371,12 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
     if (!confirmed || !mounted) return;
 
     setState(() => _busy = true);
+    // 恢复期间暂停设置写盘：整个恢复要数秒，期间播放器/主题等任何 patch
+    // 都会把内存里的旧全量写回，覆盖刚恢复的 settings。
+    final settingsStore = ref.read(settingsStoreProvider);
+    settingsStore.suspendWrites();
     try {
       final result = await _service(config, pwd).restore();
-      // 恢复 settings 后必须让内存中的 SettingsStore 重读磁盘：否则之后任一次
-      // patch（切主题、加搜索历史等）会把内存里的旧全量写回，覆盖刚恢复的内容。
-      if (result.written.contains(BackupSection.settings.key)) {
-        await ref.read(settingsStoreProvider).reload();
-      }
-      // 恢复插件列表后让仓库重新加载（单例需先 reset，否则重组时仍拿旧内存副本）。
-      if (result.written.contains(BackupSection.plugins.key)) {
-        PluginRepository.resetInstance();
-        ref.invalidate(pluginRepositoryProvider);
-        ref.invalidate(pluginListProvider);
-      }
       if (!mounted) return;
       if (result.failed.isNotEmpty) {
         TopToast.error(
@@ -397,12 +389,22 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
       } else {
         TopToast.show('已恢复 ${result.written.length} 项，请重启应用');
         setState(
-          () => _lastResult = '上次恢复：${result.written.length} 项 · ${_formatNow()}',
+          () =>
+              _lastResult = '上次恢复：${result.written.length} 项 · ${_formatNow()}',
         );
       }
     } catch (e) {
       if (mounted) TopToast.error('恢复失败：${_msg(e)}');
     } finally {
+      // 无论成功失败都要恢复写盘，并以磁盘为准重建内存副本。
+      await settingsStore.resumeAndReload();
+      // 恢复插件列表后让仓库重新加载（单例需先 reset，否则重组时仍拿旧内存副本）。
+      PluginRepository.resetInstance();
+      ref.invalidate(pluginRepositoryProvider);
+      ref.invalidate(pluginListProvider);
+      // 让收藏/历史/播放快照等内存态从磁盘重建，避免之后被旧值写回。
+      ref.invalidate(favoritesProvider);
+      ref.invalidate(historyProvider);
       if (mounted) setState(() => _busy = false);
     }
   }

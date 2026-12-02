@@ -41,11 +41,53 @@ class SettingsStore {
 
   Timer? _retryTimer;
 
+  /// 写盘暂停标记（备份恢复期间使用）。
+  ///
+  /// 恢复流程要好几秒：下载备份 + 逐项写盘。这期间任何 [patch]（切主题、
+  /// 调音量、写搜索历史）都会把内存里的旧全量写回磁盘，覆盖刚恢复的
+  /// settings，而恢复结果仍报告成功。恢复前 [suspendWrites]，结束后
+  /// [resumeAndReload] 以磁盘为准重建内存副本。
+  bool _suspended = false;
+
+  /// 暂停期间累积的字段改动（恢复完成后与磁盘内容合并写一次）。
+  ///
+  /// 只记录**变更的键**而不是整份快照：恢复后的磁盘内容里可能有用户
+  /// 暂停期间从未碰过的字段，用整份内存快照覆盖会把它们冲掉。
+  final Map<String, dynamic> _pendingChanges = {};
+
   /// 合并写入一个或多个字段，并落盘。
   Future<void> patch(Map<String, dynamic> values) async {
     _data.addAll(values);
+    if (_suspended) {
+      // 只更新内存并记录改动键，不落盘；恢复结束后统一合并。
+      _pendingChanges.addAll(values);
+      return;
+    }
     // 原子写入：失败（磁盘满/瞬时 IO 错误）时安排一次延迟重试，
     // 避免内存态与磁盘长期不一致、崩溃前最后一批设置丢失。
+    final ok = await _store.write(_data);
+    if (!ok) _scheduleRetry();
+  }
+
+  /// 暂停写盘（备份恢复开始前调用）。
+  void suspendWrites() {
+    _suspended = true;
+    _retryTimer?.cancel();
+  }
+
+  /// 结束暂停：以磁盘内容为底，叠加暂停期间用户的改动，再落盘一次。
+  ///
+  /// 顺序很重要：先 reload（读到恢复后的新内容），再把暂停期间的改动覆盖
+  /// 上去。反过来会丢掉用户的操作（被磁盘旧值覆盖）。
+  ///
+  /// 恢复失败也必须调用（放在 finally 里），否则设置会在整个进程生命周期内
+  /// 只改内存不落盘。
+  Future<void> resumeAndReload() async {
+    _suspended = false;
+    await reload();
+    if (_pendingChanges.isEmpty) return;
+    _data.addAll(_pendingChanges);
+    _pendingChanges.clear();
     final ok = await _store.write(_data);
     if (!ok) _scheduleRetry();
   }

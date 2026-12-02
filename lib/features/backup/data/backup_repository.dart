@@ -41,7 +41,9 @@ class BackupRepository {
         case BackupSection.settings:
           final settings = await _readJson('settings.json');
           if (settings is Map) {
-            data[section.key] = _stripSecrets(Map<String, dynamic>.from(settings));
+            data[section.key] = _stripSecrets(
+              Map<String, dynamic>.from(settings),
+            );
           }
         case BackupSection.favorites:
           final v = await _readJson('favorites.json');
@@ -145,8 +147,24 @@ class BackupRepository {
     return (written: written, failed: failed);
   }
 
-  /// 把指定 section 的本地文件从 `.pre-restore` 快照还原（尽力而为）。
+  /// 恢复快照目录（相对 appSupport）。
+  ///
+  /// 快照必须与业务文件**分开放**：字体恢复会清空 `fonts/` 目录里所有文件，
+  /// 如果快照也写在同一目录（`fonts/x.ttf.pre-restore`），会被一起删掉，
+  /// 导致回滚时找不到快照——用户的自定义字体就此永久丢失。
+  static const _snapshotDirName = 'backup_restore_tmp';
+
+  Future<Directory> _snapshotDir() async {
+    final dir = Directory(
+      '${(await _supportDir()).path}${Platform.pathSeparator}$_snapshotDirName',
+    );
+    await dir.create(recursive: true);
+    return dir;
+  }
+
+  /// 把指定 section 的本地文件从快照还原（尽力而为）。
   Future<void> _rollbackSections(List<String> sectionKeys) async {
+    final snapRoot = await _snapshotDir();
     for (final key in sectionKeys) {
       final section = BackupSection.values.firstWhere(
         (s) => s.key == key,
@@ -154,20 +172,35 @@ class BackupRepository {
       );
       try {
         if (section == BackupSection.font) {
-          final dir = Directory((await _file('fonts')).path);
-          if (!await dir.exists()) continue;
-          await for (final entity in dir.list()) {
+          final fontDir = Directory((await _file('fonts')).path);
+          final snapDir = Directory(
+            '${snapRoot.path}${Platform.pathSeparator}fonts',
+          );
+          if (!await snapDir.exists()) continue;
+          await fontDir.create(recursive: true);
+          // 先清掉恢复过程留下的半成品，再把快照放回去。
+          await for (final entity in fontDir.list()) {
             if (entity is File) {
-              final snap = File('${entity.path}.pre-restore');
-              if (await snap.exists()) {
-                await snap.copy(entity.path);
+              try {
+                await entity.delete();
+              } catch (_) {
+                // 忽略：个别文件删不掉不影响其余还原。
               }
+            }
+          }
+          await for (final entity in snapDir.list()) {
+            if (entity is File) {
+              await entity.copy(
+                '${fontDir.path}${Platform.pathSeparator}${entity.uri.pathSegments.last}',
+              );
             }
           }
           continue;
         }
         final file = await _file(_pathFor(section));
-        final snap = File('${file.path}.pre-restore');
+        final snap = File(
+          '${snapRoot.path}${Platform.pathSeparator}${section.key}',
+        );
         if (await snap.exists()) {
           await snap.copy(file.path);
         }
@@ -195,23 +228,42 @@ class BackupRepository {
   ///
   /// 单文件复制失败不影响恢复流程（尽力而为），仅记录日志。
   Future<void> _snapshotBeforeRestore(BackupBundle bundle) async {
+    final snapRoot = await _snapshotDir();
+    // 清掉上一轮留下的快照，避免旧内容被误当成这次的回滚点。
+    if (await snapRoot.exists()) {
+      await for (final entity in snapRoot.list()) {
+        try {
+          await entity.delete(recursive: true);
+        } catch (_) {
+          // 忽略：删不掉就覆盖写。
+        }
+      }
+    }
     for (final section in BackupSection.values) {
       if (!bundle.sections.containsKey(section.key)) continue;
       try {
         if (section == BackupSection.font) {
-          // 字体是目录：复制当前字体文件到同名 .pre-restore。
+          // 字体是目录：整目录复制到快照目录下的 fonts/。
           final dir = Directory((await _file('fonts')).path);
           if (!await dir.exists()) continue;
+          final snapFontDir = Directory(
+            '${snapRoot.path}${Platform.pathSeparator}fonts',
+          );
+          await snapFontDir.create(recursive: true);
           await for (final entity in dir.list()) {
             if (entity is File) {
-              await entity.copy('${entity.path}.pre-restore');
+              await entity.copy(
+                '${snapFontDir.path}${Platform.pathSeparator}${entity.uri.pathSegments.last}',
+              );
             }
           }
           continue;
         }
         final file = await _file(_pathFor(section));
         if (await file.exists()) {
-          await file.copy('${file.path}.pre-restore');
+          await file.copy(
+            '${snapRoot.path}${Platform.pathSeparator}${section.key}',
+          );
         }
       } catch (e) {
         AppLogger.instance.warn(
@@ -270,20 +322,32 @@ class BackupRepository {
     final name = font['name'] as String?;
     final b64 = font['base64'] as String?;
     if (name == null || b64 == null) return false;
+    // 防目录穿越：字体名只允许是纯文件名。
+    if (name.contains('/') || name.contains(r'\') || name == '..') {
+      return false;
+    }
     try {
       final dir = await _file('fonts');
       final fontDir = Directory(dir.path);
       await fontDir.create(recursive: true);
-      // 清掉旧字体，只留一份（与 app_font 导入逻辑一致）。
-      await for (final entity in fontDir.list()) {
-        if (entity is File) {
-          try {
-            await entity.delete();
-          } catch (_) {}
-        }
-      }
       final target = File('${fontDir.path}${Platform.pathSeparator}$name');
-      await target.writeAsBytes(base64Decode(b64), flush: true);
+
+      // 先完整写入临时文件再 rename：写到一半失败时旧字体仍在，
+      // 不会出现「清空了目录、新字体又没写成功」的净丢失。
+      final tmp = File('${target.path}.restoring');
+      await tmp.writeAsBytes(base64Decode(b64), flush: true);
+      await tmp.rename(target.path);
+
+      // 只删与本次目标不同的旧字体，保留一份（与 app_font 导入逻辑一致）。
+      await for (final entity in fontDir.list()) {
+        if (entity is! File) continue;
+        final fileName = entity.uri.pathSegments.last;
+        if (entity.path == target.path) continue;
+        if (fileName.endsWith('.restoring')) continue;
+        try {
+          await entity.delete();
+        } catch (_) {}
+      }
       return true;
     } catch (e) {
       AppLogger.instance.error(

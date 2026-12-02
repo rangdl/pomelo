@@ -35,9 +35,7 @@ void main() {
   Future<void> seed(String relative, dynamic data) async {
     final f = File('${tmp.path}/$relative');
     await f.parent.create(recursive: true);
-    await f.writeAsString(
-      jsonEncode({'schemaVersion': 1, 'data': data}),
-    );
+    await f.writeAsString(jsonEncode({'schemaVersion': 1, 'data': data}));
   }
 
   Future<dynamic> readBack(String relative) async {
@@ -136,7 +134,7 @@ void main() {
     expect(history.single['id'], 'new');
   });
 
-  test('import 写入前生成 .pre-restore 本地快照', () async {
+  test('import 写入前在独立目录生成快照', () async {
     await seed('favorites.json', [
       {'id': 'before'},
     ]);
@@ -157,7 +155,9 @@ void main() {
     );
     await repo.import(bundle);
 
-    final snapshot = File('${tmp.path}/favorites.json.pre-restore');
+    // 快照放在 backup_restore_tmp/ 下，而不是业务文件旁边：字体恢复会清空
+    // 整个 fonts/ 目录，快照若在同一目录会被删掉，回滚就无从谈起。
+    final snapshot = File('${tmp.path}/backup_restore_tmp/favorites');
     expect(await snapshot.exists(), isTrue);
     final raw = jsonDecode(await snapshot.readAsString()) as Map;
     expect((raw['data'] as List).single['id'], 'before');
