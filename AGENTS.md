@@ -53,17 +53,20 @@ Isolate 里的 QuickJS 引擎中，支持自有的 PM 格式以及 MusicFree、�
 
 ## 常用命令
 
-先 `source ./env.sh`（设置 `FLUTTER_HOME=/opt/flutter`、Android SDK、国内镜像）。
+先 `source ./env.sh`（设置 `FLUTTER_HOME=/opt/flutter`、Android SDK；不设 Pub 镜像，
+走官方源，避免 `pubspec.lock` 的包地址在镜像与官方之间来回漂移）。
 
 ```bash
 flutter analyze          # 静态检查，提交前必跑
 flutter test             # 单元测试
+dart format lib test     # 提交前统一格式
 flutter run -d windows   # 桌面跑起来看效果
 ```
 
 测试需要 QuickJS 原生库，加载器会自动找 `packages/quickjs_engine/native/build/`
 和 Flutter 桌面构建输出；本机 `flutter run`/`build` 成功过一次就能直接跑测试。
-细节见 [docs/testing.md](docs/testing.md)。
+新机器接入、跨机器切换与分支流程见 [docs/workflow.md](docs/workflow.md)；
+测试细节见 [docs/testing.md](docs/testing.md)。
 
 ## 目录约定
 
