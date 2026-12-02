@@ -12,7 +12,9 @@ name: build
 #   的 PAT），用于发版后触发巨魔源刷新；未配置则跳过该步骤。
 on:
   push:
-    branches: [main, 'feat/**']
+    # 只在主分支与发版 tag 上跑。开发分支推送到远端不触发 CI：
+    # 单人跨机器开发，分支只是传输与备份手段，校验放到合并前做。
+    branches: [main]
     tags: ['v*']
   pull_request:
   workflow_dispatch:
@@ -51,12 +53,21 @@ jobs:
       - name: Format check
         run: dart format --output=none --set-exit-if-changed lib test
 
-      # 单元测试不依赖原生库：只跑 test/，排除需要真实外网用例的脚本测试。
-      # 联网用例（scripts/real_scripts|lx_fallback|musicfree_plugins）单独手动跑。
+      # 插件运行时基于 QuickJS FFI，flutter test 不走桌面打包流程，拿不到
+      # 预编译的 .so，必须在这里先编一份；加载器会自动命中 native/build/。
+      - name: Build QuickJS native library
+        run: |
+          cmake -B packages/quickjs_engine/native/build \
+            -S packages/quickjs_engine/native \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build packages/quickjs_engine/native/build -j
+
+      # 排除需要真实外网的脚本用例（网络不稳定会让校验随机变红）；
+      # 依赖原生库的本地用例在上一步之后已可正常运行。
       - name: Unit tests
         run: |
           flutter test $(find test -name '*_test.dart' \
-            | grep -vE 'scripts/(real_scripts|lx_fallback|musicfree_plugins)')
+            | grep -vE 'scripts/(real_scripts|lx_fallback|musicfree|lx_compat_http|lx_http_binary|quality_compat)')
 
   android:
     name: Android APK
