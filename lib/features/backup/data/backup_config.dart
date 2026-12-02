@@ -11,6 +11,7 @@ class BackupConfig {
     this.baseUrl = '',
     this.username = '',
     this.selectedSections = const {},
+    this.includeCredentials = false,
   });
 
   final String baseUrl;
@@ -19,7 +20,14 @@ class BackupConfig {
   /// 勾选的备份范围（key 集合，见 [BackupSection]）。
   final Set<String> selectedSections;
 
-  bool get isConfigured => baseUrl.trim().isNotEmpty && username.trim().isNotEmpty;
+  /// 是否把插件登录凭证一并写入备份包。
+  ///
+  /// 默认关闭：备份通常传往第三方 WebDAV，凭证不该默认离开本机。
+  /// 用户明确开启后才包含（见设置页的说明与二次确认）。
+  final bool includeCredentials;
+
+  bool get isConfigured =>
+      baseUrl.trim().isNotEmpty && username.trim().isNotEmpty;
 
   /// 实际生效的备份范围（按默认勾选补齐：老配置没有 scope 时用默认）。
   Set<String> get effectiveSections {
@@ -36,11 +44,13 @@ class BackupConfig {
     String? baseUrl,
     String? username,
     Set<String>? selectedSections,
+    bool? includeCredentials,
   }) {
     return BackupConfig(
       baseUrl: baseUrl ?? this.baseUrl,
       username: username ?? this.username,
       selectedSections: selectedSections ?? this.selectedSections,
+      includeCredentials: includeCredentials ?? this.includeCredentials,
     );
   }
 
@@ -61,6 +71,8 @@ class BackupConfig {
                 if (e.value == true) '${e.key}',
             }
           : const {},
+      // 老配置没有这个字段：默认不包含凭证（安全默认）。
+      includeCredentials: map['includeCredentials'] == true,
     );
   }
 
@@ -70,6 +82,7 @@ class BackupConfig {
       _key: {
         'baseUrl': baseUrl,
         'username': username,
+        'includeCredentials': includeCredentials,
         'scope': {
           for (final s in BackupSection.values)
             s.key: selectedSections.contains(s.key),
@@ -102,6 +115,11 @@ class BackupConfigNotifier extends Notifier<BackupConfig> {
       next.remove(section.key);
     }
     await update(state.copyWith(selectedSections: next));
+  }
+
+  /// 切换「备份包是否包含插件登录凭证」。
+  Future<void> setIncludeCredentials(bool include) async {
+    await update(state.copyWith(includeCredentials: include));
   }
 }
 

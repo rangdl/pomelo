@@ -68,4 +68,29 @@ void main() {
     expect(config.isConfigured, isFalse);
     expect(config.selectedSections, isEmpty);
   });
+
+  test('凭证开关默认关闭；老配置（无该字段）也按关闭处理', () async {
+    expect(const BackupConfig().includeCredentials, isFalse);
+
+    final store = await SettingsStore.open();
+    // 模拟旧版本写入的配置：没有 includeCredentials 字段。
+    await store.patch({
+      'webdav': {'baseUrl': 'https://x', 'username': 'u'},
+    });
+    final restored = BackupConfig.fromStore(store);
+    expect(restored.includeCredentials, isFalse);
+  });
+
+  test('凭证开关持久化往返', () async {
+    final store = await SettingsStore.open();
+    const config = BackupConfig(
+      baseUrl: 'https://x',
+      username: 'u',
+      includeCredentials: true,
+    );
+    await config.persist(store);
+
+    final reopened = await SettingsStore.open();
+    expect(BackupConfig.fromStore(reopened).includeCredentials, isTrue);
+  });
 }

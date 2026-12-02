@@ -141,6 +141,24 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
               ],
             ),
             const SizedBox(height: AppSpacing.xl),
+            const SectionHeader('安全'),
+            GroupCard(
+              children: [
+                SwitchListTile(
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                  ),
+                  title: const Text('备份包含插件登录凭证'),
+                  subtitle: const Text(
+                    '开启后，插件的登录令牌会随备份一起上传到远端。'
+                    '请确认你的 WebDAV 服务器可信；关闭则恢复后需重新登录。',
+                  ),
+                  value: config.includeCredentials,
+                  onChanged: _busy ? null : (v) => _toggleIncludeCredentials(v),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.xl),
             const SectionHeader('操作'),
             GroupCard(
               children: [
@@ -179,7 +197,7 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
               child: Text(
                 '备份包含设置、收藏、历史、插件等用户数据，不含缓存与 WebDAV 密码。'
-                '恢复后需重启应用生效。',
+                '插件登录凭证默认不包含，可在上方「安全」中开启。恢复后需重启应用生效。',
                 style: TextStyle(
                   fontSize: AppText.rowSubtitle,
                   color: scheme.onSurfaceVariant,
@@ -190,6 +208,28 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
         ),
       ),
     );
+  }
+
+  /// 切换「备份包含插件登录凭证」。
+  ///
+  /// 开启是敏感操作（令牌会上传到第三方服务器），先二次确认；
+  /// 关闭不需要确认。
+  Future<void> _toggleIncludeCredentials(bool value) async {
+    final config = ref.read(backupConfigProvider);
+    if (value) {
+      final ok = await showAppConfirm(
+        context: context,
+        title: '包含插件登录凭证？',
+        message:
+            '开启后，已登录插件的 token / cookie 会明文写入备份包并上传到 '
+            '${config.baseUrl.isEmpty ? '你的 WebDAV 服务器' : config.baseUrl}。'
+            '任何能读取该备份文件的人都能冒用你的账号。确定开启吗？',
+        confirmLabel: '仍然包含',
+        danger: true,
+      );
+      if (!ok || !mounted) return;
+    }
+    await ref.read(backupConfigProvider.notifier).setIncludeCredentials(value);
   }
 
   Widget _sectionSwitch(BackupSection section, bool selected) {

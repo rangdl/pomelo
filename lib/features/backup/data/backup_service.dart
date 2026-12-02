@@ -38,7 +38,10 @@ class BackupService {
   /// 备份截断。若服务器不支持 MOVE（405/501），回退为直接 PUT。
   Future<BackupBundle> backup() async {
     final repo = await _repository();
-    final bundle = await repo.export(config.effectiveSections);
+    final bundle = await repo.export(
+      config.effectiveSections,
+      includeCredentials: config.includeCredentials,
+    );
     final client = _client();
     await client.ensureDirectory(BackupRepository.remoteDir);
     final bytes = bundle.encode();

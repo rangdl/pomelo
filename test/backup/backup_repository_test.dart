@@ -162,4 +162,48 @@ void main() {
     final raw = jsonDecode(await snapshot.readAsString()) as Map;
     expect((raw['data'] as List).single['id'], 'before');
   });
+
+  test('export 剔除插件登录凭证，其余字段原样保留', () async {
+    await seed('plugins/plugins.json', [
+      {
+        'id': 'pm:demo',
+        'name': '演示插件',
+        'enabled': true,
+        'settings': {'a': 1},
+        'auth': {
+          'credentials': {'token': 'secret-token', 'uid': '42'},
+          'profile': {'nickname': 'me'},
+        },
+      },
+    ]);
+
+    final bundle = await repo.export({'plugins'});
+    final plugins = bundle.sections['plugins'] as List;
+    final record = plugins.single as Map;
+
+    // 凭证必须被清空；其余插件配置照常备份。
+    expect(record['auth'], isNull);
+    expect(record['name'], '演示插件');
+    expect(record['enabled'], isTrue);
+    expect(record['settings'], {'a': 1});
+    // 整个包里不应出现凭据内容。
+    expect(jsonEncode(bundle.encode()), isNot(contains('secret-token')));
+  });
+
+  test('显式开启 includeCredentials 时，插件凭证随备份一起导出', () async {
+    await seed('plugins/plugins.json', [
+      {
+        'id': 'pm:demo',
+        'name': '演示插件',
+        'auth': {
+          'credentials': {'token': 'secret-token'},
+          'profile': {'nickname': 'me'},
+        },
+      },
+    ]);
+
+    final bundle = await repo.export({'plugins'}, includeCredentials: true);
+    final record = (bundle.sections['plugins'] as List).single as Map;
+    expect((record['auth'] as Map)['credentials'], {'token': 'secret-token'});
+  });
 }

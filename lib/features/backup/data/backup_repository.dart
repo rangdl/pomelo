@@ -32,7 +32,13 @@ class BackupRepository {
   // ---- 导出 ----
 
   /// 按 [sections]（[BackupSection.key] 集合）收集数据，组装备份包。
-  Future<BackupBundle> export(Set<String> sections) async {
+  ///
+  /// [includeCredentials] 为 true 时保留插件登录凭证（默认 false）。
+  /// 默认剔除：备份通常传往第三方 WebDAV，凭据不该在用户不知情时离开本机。
+  Future<BackupBundle> export(
+    Set<String> sections, {
+    bool includeCredentials = false,
+  }) async {
     final data = <String, dynamic>{};
 
     for (final section in BackupSection.values) {
@@ -53,7 +59,22 @@ class BackupRepository {
           if (v is List) data[section.key] = v;
         case BackupSection.plugins:
           final v = await _readJson('plugins/plugins.json');
-          if (v is List) data[section.key] = v;
+          if (v is List) {
+            if (includeCredentials) {
+              data[section.key] = v;
+            } else {
+              // 与 settings 同理：插件登录凭证（auth.credentials）是敏感数据，
+              // 默认不随备份包上传到第三方 WebDAV。恢复后需重新登录，换取的
+              // 是凭据不外泄。auth 置 null 而不是删键，保持记录结构一致。
+              data[section.key] = [
+                for (final e in v)
+                  if (e is Map)
+                    {...Map<String, dynamic>.from(e), 'auth': null}
+                  else
+                    e,
+              ];
+            }
+          }
         case BackupSection.playback:
           final v = await _readJson('playback_state.json');
           if (v is Map) data[section.key] = v;
