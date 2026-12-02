@@ -52,7 +52,7 @@ flutter test $(find test -name '*_test.dart' \
   | grep -vE 'scripts/(real_scripts|lx_fallback|musicfree_plugins)_test\.dart')
 ```
 
-> **CI 用的是同一条排除规则**（见 `.github/workflows/build.yml`）。
+> **CI 用的是同一条排除规则**（见 `.github/workflows/analyze.yml`）。
 
 ### 不要误排除：本地 mock 的 scripts 用例
 
@@ -75,4 +75,4 @@ server，不触网**，必须留在 CI 里：
 - 纯逻辑回归测试（代次守卫、备份回滚、日志缓冲等）放 `test/` 对应 feature 目录，
   不依赖外网与真实播放器。
 - 依赖 QuickJS 原生库的测试（`PomeloPluginRuntime` / `QuickJsRuntime`）必须能
-  在 CI 通过：`build.yml` 会在测试前编译 `packages/quickjs_engine/native/build/`。
+  在 CI 通过：`analyze.yml` 会在测试前编译 `packages/quickjs_engine/native/build/`。

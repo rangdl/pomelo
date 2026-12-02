@@ -189,13 +189,22 @@ git update-index --no-skip-worktree env.sh
 
 ## 6. CI 的行为
 
-| 事件 | 是否跑 CI | 跑什么 |
+两个 workflow 分工：
+
+- **`analyze.yml`**：静态分析 + 格式检查 + 原生库编译 + 单元测试。
+- **`releases.yml`**：三平台构建与发版。
+
+| 事件 | `analyze` | `releases` |
 |---|---|---|
-| push 到 `main` | ✅ | analyze + 格式检查 + 原生库编译 + 单元测试 |
-| 开/更新 PR | ✅ | 同上（合并前的把关） |
-| push 到 `feat/**` 等开发分支 | ❌ | 不跑，节省配额 |
-| 打 `v*` tag | ✅ | 三平台全量构建 + 创建 Release + 通知巨魔源 |
-| 手动触发 | ✅ | 全量构建 |
+| push 到 `main` | ✅ 跑校验 | ❌ 不构建 |
+| 开/更新 PR | ✅ 跑校验（合并前把关） | ❌ |
+| push 到 `feat/**` 等开发分支 | ❌ 不跑，节省配额 | ❌ |
+| 打 `v*` tag | ❌ | ✅ 三平台构建 + 创建 Release + 通知巨魔源 |
+| 手动触发 | ✅ | ✅ 全量构建 |
+
+> 两个 workflow 的 Linux 任务都用 `subosito/flutter-action` 的 `cache: true`，
+> 缓存 key 含 `runner.os`，因此在同一系统下共用 Flutter SDK 缓存，不会各自
+> 重新下载。
 
 **单元测试的排除列表**（真正访问外网，网络抖动会让校验随机变红）——只有这三个：
 

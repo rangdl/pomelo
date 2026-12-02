@@ -1,0 +1,76 @@
+name: analyze
+
+# 质量校验：静态分析 + 格式检查 + 单元测试。
+#
+# 与 releases.yml 的职责分工：
+#   - analyze.yml  ——「代码对不对」，只跑校验，不产出安装包；
+#   - releases.yml ——「能不能打包」，只在发版 tag 或手动触发时跑三平台构建。
+#
+# 触发范围：
+#   - push 到 main；
+#   - 任意 pull_request（合并前把关）；
+#   - 手动触发。
+# 开发分支（feat/** 等）的 push 不触发——单人跨机器开发时，分支只是
+# 传输与备份手段，校验放在合并前做，避免白白消耗 Actions 配额。
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同一分支连续推送时取消旧运行，避免排队。PR 与非 PR 用不同 group，
+# 防止互相取消。
+concurrency:
+  group: analyze-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Analyze & Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.9'
+          # subosito/flutter-action 的 cache 走 actions/cache，key 含 runner.os。
+          # analyze.yml 与 releases.yml 的 Linux 任务因此在同一 OS 下共用
+          # Flutter SDK 缓存，不必各自重新下载。
+          cache: true
+
+      - name: Pub get
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze
+
+      # 静态分析抓不到格式漂移；只检查不改写，避免 CI 与本地互相打架。
+      - name: Format check
+        run: dart format --output=none --set-exit-if-changed lib test
+
+      # 插件运行时基于 QuickJS FFI。flutter test 不走桌面打包流程，拿不到
+      # 预编译的 .so，这里先编一份；加载器会自动命中 native/build/。
+      - name: Build QuickJS native library
+        run: |
+          cmake -B packages/quickjs_engine/native/build \
+            -S packages/quickjs_engine/native \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build packages/quickjs_engine/native/build -j
+
+      # 只排除**真正访问外网**的三个用例：它们先做 DNS+TCP 可达性探测，
+      # 再请求第三方音源接口，网络抖动会让校验随机变红。本地手动跑用
+      # scripts/run_real_scripts_test.sh。
+      #
+      # 注意：test/scripts/ 下的 lx_compat_http、lx_http_binary、
+      # musicfree_compat_contract、quality_compat 用的是 127.0.0.1 上的
+      # 本地 mock server，不触网，必须保留。
+      - name: Unit tests
+        run: |
+          flutter test $(find test -name '*_test.dart' \
+            | grep -vE 'scripts/(real_scripts|lx_fallback|musicfree_plugins)_test\.dart')

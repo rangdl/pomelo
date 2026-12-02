@@ -62,7 +62,13 @@ debug 模式下 `flutter run` 支持热重载：终端按 `r` 热重载、`R` �
 
 ## CI 与发布
 
-`.github/workflows/build.yml` 负责三平台构建：
+两个 workflow 各司其职：
+
+- `.github/workflows/analyze.yml`：静态分析 + 格式检查 + 单元测试，
+  在推送到 `main` 与 PR 时跑。
+- `.github/workflows/releases.yml`：三平台构建，只在发版 tag 或手动触发时跑。
+
+`.github/workflows/releases.yml` 负责三平台构建：
 
 - **Android**：release APK（debug 签名，可直接安装）
 - **iOS**：`flutter build ios --no-codesign` 后打包成未签名 IPA

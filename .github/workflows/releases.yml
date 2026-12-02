@@ -1,8 +1,13 @@
-name: build
+name: releases
 
-# 分层构建：
-#   - 分支推送 / PR：只跑 analyze（1 分钟左右），快速反馈，不占构建配额。
-#   - 打 v* tag 或手动触发：三平台全量构建；tag 额外创建 Release 并通知巨魔源。
+# 安装包构建与发版。
+#
+# 与 analyze.yml 的职责分工：
+#   - analyze.yml  ——「代码对不对」：静态分析 + 格式检查 + 单元测试，
+#     在 main 推送与 PR 上跑；
+#   - releases.yml ——「能不能打包」：三平台构建，只在发版 tag 或手动
+#     触发时跑，避免每次推分支都重复造一遍包。
+#
 # 构建本身不需要 secrets：
 # - Android release 使用 debug 签名（android/app/build.gradle.kts 已配置）
 # - iOS 构建未签名（--no-codesign），再手工打包成 unsigned ipa
@@ -12,72 +17,23 @@ name: build
 #   的 PAT），用于发版后触发巨魔源刷新；未配置则跳过该步骤。
 on:
   push:
-    # 只在主分支与发版 tag 上跑。开发分支推送到远端不触发 CI：
-    # 单人跨机器开发，分支只是传输与备份手段，校验放到合并前做。
-    branches: [main]
+    # 只认发版 tag。main 的普通推送只触发 analyze，不构建安装包。
     tags: ['v*']
-  pull_request:
+  # 发布相关的手动触发（需要出安装包时用）。
   workflow_dispatch:
 
 permissions:
   contents: write
 
-# 同一分支连续推送时取消旧运行，避免排队；tag 构建不取消。
+# tag 构建不互相取消：一个 tag 对应一次发布，中途取消会留下半个 Release。
+# 手动触发按 ref 分组，同一分支重复触发时取消旧的。
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
-  # 分支/PR 的快速校验：只做静态分析，几分钟内给出反馈。
-  # 全量三平台构建只在 tag 与手动触发时跑，避免每次推分支都重复造一遍包。
-  analyze:
-    name: Analyze
-    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: '3.47.9'
-          cache: true
-
-      - name: Pub get
-        run: flutter pub get
-
-      - name: Analyze
-        run: flutter analyze
-
-      # 静态分析抓不到格式漂移；这里只做检查不改写，避免 CI 与本地互相打架。
-      - name: Format check
-        run: dart format --output=none --set-exit-if-changed lib test
-
-      # 插件运行时基于 QuickJS FFI，flutter test 不走桌面打包流程，拿不到
-      # 预编译的 .so，必须在这里先编一份；加载器会自动命中 native/build/。
-      - name: Build QuickJS native library
-        run: |
-          cmake -B packages/quickjs_engine/native/build \
-            -S packages/quickjs_engine/native \
-            -DCMAKE_BUILD_TYPE=Release
-          cmake --build packages/quickjs_engine/native/build -j
-
-      # 排除**真正访问外网**的用例：它们先做 DNS+TCP 可达性探测，再请求
-      # 第三方音源接口，网络抖动会让校验随机变红。本地手动跑用
-      # scripts/run_real_scripts_test.sh。
-      #
-      # 注意：test/scripts/ 下的其它用例（lx_compat_http、lx_http_binary、
-      # musicfree_compat_contract、quality_compat）用的是 127.0.0.1 上的
-      # 本地 mock server，不触网，必须保留在 CI 里。
-      - name: Unit tests
-        run: |
-          flutter test $(find test -name '*_test.dart' \
-            | grep -vE 'scripts/(real_scripts|lx_fallback|musicfree_plugins)_test\.dart')
-
   android:
     name: Android APK
-    # 只有在发版（tag）或手动触发时才真正构建安装包。
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -117,7 +73,6 @@ jobs:
 
   ios:
     name: iOS unsigned IPA
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -155,7 +110,6 @@ jobs:
 
   windows:
     name: Windows
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4

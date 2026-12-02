@@ -86,12 +86,12 @@ git push origin "v${NEXT}"
 - commit message 必须是中文、格式 `chore(release): x.y.z+build`（仓库 `.trae/rules/git-commit-message.md` 要求）。
 - 提交信息末尾按当前会话的 attribution 要求加 `Co-Authored-By:` 行。
 - tag 是**轻量 tag**（`git cat-file -t` 应为 `commit`），历史全是这样。
-- 推 tag 才会触发全量构建（`build.yml` 里 `tags: ['v*']`）；推分支只跑 analyze。
+- 推 tag 才会触发全量构建（`releases.yml` 里 `tags: ['v*']`）；推 main 只跑 analyze。
 
 ## 5. 等构建并验证
 
 ```bash
-gh run list --workflow=build.yml --limit 3
+gh run list --workflow=releases.yml --limit 3
 gh run watch <run-id> --exit-status        # 三平台约 6-10 分钟
 gh release view "v${NEXT}" --json name,assets --jq '{name, assets: [.assets[].name]}'
 ```
