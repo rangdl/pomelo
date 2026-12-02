@@ -59,7 +59,7 @@ cmake --build packages/quickjs_engine/native/build -j
 # 5) 自检（必须全绿再开始干活）
 flutter analyze
 flutter test $(find test -name '*_test.dart' \
-  | grep -vE 'scripts/(real_scripts|lx_fallback|musicfree|lx_compat_http|lx_http_binary|quality_compat)')
+  | grep -vE 'scripts/(real_scripts|lx_fallback|musicfree_plugins)_test\.dart')
 ```
 
 > **第 4 步最容易漏。** 不编译原生库，`flutter test` 会有 30 个用例报
@@ -197,18 +197,19 @@ git update-index --no-skip-worktree env.sh
 | 打 `v*` tag | ✅ | 三平台全量构建 + 创建 Release + 通知巨魔源 |
 | 手动触发 | ✅ | 全量构建 |
 
-**单元测试的排除列表**（需要真实外网，网络抖动会让校验随机变红）：
+**单元测试的排除列表**（真正访问外网，网络抖动会让校验随机变红）——只有这三个：
 
 ```
 test/scripts/real_scripts_test.dart
 test/scripts/lx_fallback_test.dart
 test/scripts/musicfree_plugins_test.dart
-test/scripts/lx_compat_http_test.dart
-test/scripts/lx_http_binary_test.dart
-test/scripts/quality_compat_test.dart
 ```
 
 这些用例本地手动跑，用 `scripts/run_real_scripts_test.sh`。
+
+`test/scripts/` 下其余的 `lx_compat_http`、`lx_http_binary`、
+`musicfree_compat_contract`、`quality_compat` 只连 127.0.0.1 的本地 mock
+server，**不触网，必须留在 CI 里**。详见 [testing.md](testing.md)。
 
 ---
 

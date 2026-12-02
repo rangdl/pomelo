@@ -35,19 +35,44 @@ cmake -B build && cmake --build build
 
 ## 真实脚本集成测试
 
-`test/scripts/` 下的 `real_scripts_test.dart`、`lx_fallback_test.dart`、
-`musicfree_plugins_test.dart` 会访问真实外网音源接口：
+`test/scripts/` 下有且仅有 **三个**用例会访问真实外网：
+
+| 文件 | 联网方式 |
+|---|---|
+| `real_scripts_test.dart` | 先 `_reachable()` 做 DNS+TCP 探测，再请求星海后端 |
+| `lx_fallback_test.dart` | 同上 |
+| `musicfree_plugins_test.dart` | 逐个插件探测域名后再搜索/取链 |
 
 - 域名不可达时测试会 `markTestSkipped`；
 - 域名可达但上游接口返回 5xx / 超时属于**外部抖动**，不是代码缺陷。
   这类失败可重跑，或单独排除：
 
 ```bash
-flutter test $(find test -name '*_test.dart' | grep -vE 'scripts/(real_scripts|lx_fallback|musicfree_plugins)')
+flutter test $(find test -name '*_test.dart' \
+  | grep -vE 'scripts/(real_scripts|lx_fallback|musicfree_plugins)_test\.dart')
 ```
+
+> **CI 用的是同一条排除规则**（见 `.github/workflows/build.yml`）。
+
+### 不要误排除：本地 mock 的 scripts 用例
+
+以下四个文件名字里带 `scripts`，但**只连 127.0.0.1 上的本地 mock
+server，不触网**，必须留在 CI 里：
+
+- `lx_compat_http_test.dart`
+- `lx_http_binary_test.dart`
+- `musicfree_compat_contract_test.dart`
+- `quality_compat_test.dart`
+
+它们依赖 QuickJS 原生库，但不需要网络；误排除会让这部分逻辑失去回归保护。
 
 ## 测试约定
 
 - 涉及真实外网的用例必须先用 `_reachable(host)` 探测，不可达即跳过。
+- **新增测试默认不得联网**：需要 HTTP 时用 `HttpServer.bind(loopbackIPv4, 0)`
+  起本地 mock，并在测试里 `HttpOverrides.global = null` 放开回环请求。
+  `flutter_test` 默认把所有 HTTP 变成 400，所以本地 mock 也必须清这个覆盖。
 - 纯逻辑回归测试（代次守卫、备份回滚、日志缓冲等）放 `test/` 对应 feature 目录，
   不依赖外网与真实播放器。
+- 依赖 QuickJS 原生库的测试（`PomeloPluginRuntime` / `QuickJsRuntime`）必须能
+  在 CI 通过：`build.yml` 会在测试前编译 `packages/quickjs_engine/native/build/`。
