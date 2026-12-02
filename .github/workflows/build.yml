@@ -47,6 +47,17 @@ jobs:
       - name: Analyze
         run: flutter analyze
 
+      # 静态分析抓不到格式漂移；这里只做检查不改写，避免 CI 与本地互相打架。
+      - name: Format check
+        run: dart format --output=none --set-exit-if-changed lib test
+
+      # 单元测试不依赖原生库：只跑 test/，排除需要真实外网用例的脚本测试。
+      # 联网用例（scripts/real_scripts|lx_fallback|musicfree_plugins）单独手动跑。
+      - name: Unit tests
+        run: |
+          flutter test $(find test -name '*_test.dart' \
+            | grep -vE 'scripts/(real_scripts|lx_fallback|musicfree_plugins)')
+
   android:
     name: Android APK
     # 只有在发版（tag）或手动触发时才真正构建安装包。
