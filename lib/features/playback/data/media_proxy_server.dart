@@ -93,8 +93,8 @@ class MediaLinkCache {
           headers: headers is Map
               ? {for (final e in headers.entries) '${e.key}': '${e.value}'}
               : null,
-          savedAt: DateTime.tryParse('${value['savedAt'] ?? ''}') ??
-              DateTime.now(),
+          savedAt:
+              DateTime.tryParse('${value['savedAt'] ?? ''}') ?? DateTime.now(),
         );
       });
     } catch (e) {
@@ -240,12 +240,11 @@ enum MediaCacheHit {
 /// 代理取链解析器：把「取链 + 兜底」下沉到代理层时由上层注入。
 ///
 /// [onProgress] 用于上报阶段文案（如「兜底流程启动，当前尝试 XXX」）。
-typedef MediaTrackResolver =
-    Future<ProxiedSource?> Function(
-      Track item,
-      String quality, {
-      required void Function(MediaResolveProgress progress) onProgress,
-    });
+typedef MediaTrackResolver = Future<ProxiedSource?> Function(
+  Track item,
+  String quality, {
+  required void Function(MediaResolveProgress progress) onProgress,
+});
 
 /// 取链过程中的进度，供 UI 展示。
 sealed class MediaResolveProgress {
@@ -315,8 +314,11 @@ class MediaProxyServer {
 
   /// 上游判定「播放链接已过期」时的回调。
   ///
-  /// 参数是曲目的 cacheId，由上层换算回 cacheKey 去淘汰链接缓存并重新取链。
-  void Function(String cacheId)? onLinkExpired;
+  /// [cacheKey] 是曲目的稳定缓存键（[registerTrack] 登记的曲目才有，
+  /// [streamUrl] 路径为 null）；[cacheId] 是磁盘缓存文件名。
+  /// 调用方必须用 [cacheKey] 定位曲目，不能拿「当前正在播放的曲目」代替——
+  /// 旧曲迟到的回调会把新曲的缓存误删。
+  void Function(String? cacheKey, String cacheId)? onLinkExpired;
 
   Directory get _audioDir =>
       Directory('${_root.path}${Platform.pathSeparator}audio');
@@ -402,18 +404,32 @@ class MediaProxyServer {
     return future;
   }
 
+  /// 未完成的 `.downloading` 残片保留多久后清理。
+  static const Duration _partTtl = Duration(hours: 24);
+
   Future<void> _doEnforceLimit() async {
     if (maxCacheBytes <= 0) return;
     try {
       final infos = <({File file, int length, DateTime modified})>[];
       var total = 0;
+      final now = DateTime.now();
       for (final dir in [_audioDir, _coverDir]) {
         if (!await dir.exists()) continue;
         await for (final entity in dir.list(recursive: true)) {
-          if (entity is! File || entity.path.endsWith('.downloading')) continue;
+          if (entity is! File) continue;
+          final isPart = entity.path.endsWith('.downloading');
           try {
             final length = await entity.length();
             final modified = await entity.lastModified();
+            // 残片也要计入总量：频繁切歌/拖动会留下大量残片，
+            // 不计入的话用户设的缓存上限形同虚设。
+            if (isPart) {
+              // 但过旧的残片直接删掉（续传价值已经没有了）。
+              if (now.difference(modified) > _partTtl) {
+                await entity.delete();
+                continue;
+              }
+            }
             infos.add((file: entity, length: length, modified: modified));
             total += length;
           } catch (_) {
@@ -564,9 +580,8 @@ class MediaProxyServer {
     return '$baseUrl/$_secret/local/$token';
   }
 
-  File _audioFile(String cacheId) => File(
-    '${_audioDir.path}${Platform.pathSeparator}$cacheId.audio',
-  );
+  File _audioFile(String cacheId) =>
+      File('${_audioDir.path}${Platform.pathSeparator}$cacheId.audio');
 
   /// 同步判断本地音频缓存是否可用（调用方在播放前同步决策）。
   ///
@@ -630,6 +645,11 @@ class MediaProxyServer {
     );
     try {
       if (await file.exists()) await file.delete();
+      // 残片一并清掉：否则下次播放会拿这个坏残片当续传起点。
+      final part = File('${file.path}.downloading');
+      final meta = File('${part.path}.meta');
+      if (await part.exists()) await part.delete();
+      if (await meta.exists()) await meta.delete();
     } catch (e) {
       AppLogger.instance.warn(
         LogModule.storage,
@@ -655,9 +675,8 @@ class MediaProxyServer {
       // 各加读超时，超时即断开，避免预取协程与句柄长期占用。
       final response = await request.close().timeout(_readTimeout);
       if (response.statusCode != HttpStatus.ok) return;
-      final bytes = await consolidateHttpClientResponseBytes(
-        response,
-      ).timeout(_readTimeout);
+      final bytes = await consolidateHttpClientResponseBytes(response)
+          .timeout(_readTimeout);
       await file.parent.create(recursive: true);
       await file.writeAsBytes(bytes, flush: true);
     } catch (e) {
@@ -873,10 +892,31 @@ class MediaProxyServer {
     final client = _newHttpClient();
     IOSink? sink;
     final part = File('${cacheFile.path}.downloading');
+    final partMeta = File('${part.path}.meta');
     var resumable = false;
     try {
       // 有残片就尝试偏移续传；上游不支持（回 200 全量）时会重新从头写。
       var resumeFrom = await _hasContent(part) ? await part.length() : 0;
+
+      // 残片必须来自同一条远端地址才能续传：链接缓存失效后重新取链会拿到
+      // 新 URL，新旧地址可能指向不同节点/不同编码，拼接出来就是坏文件，
+      // 而且一旦 rename 成正式缓存，之后每次本地命中都会播这个坏文件。
+      if (resumeFrom > 0) {
+        var sameSource = false;
+        try {
+          if (await partMeta.exists()) {
+            sameSource = (await partMeta.readAsString()).trim() == entry.url;
+          }
+        } catch (_) {
+          // 读不到就当作来源unknown，保守丢弃。
+        }
+        if (!sameSource) {
+          try {
+            await part.delete();
+          } catch (_) {}
+          resumeFrom = 0;
+        }
+      }
 
       final upstreamRequest = await client.getUrl(Uri.parse(entry.url));
       _applyHeaders(upstreamRequest, entry.headers);
@@ -902,7 +942,7 @@ class MediaProxyServer {
           '播放链接已过期，准备重新取链',
           fields: {'status': '${upstream.statusCode}'},
         );
-        onLinkExpired?.call(entry.cacheId);
+        onLinkExpired?.call(entry.cacheKey, entry.cacheId);
         if (entry.cacheKey != null) {
           onResolveProgress?.call(entry.cacheKey!, const LinkExpiredProgress());
         }
@@ -931,7 +971,8 @@ class MediaProxyServer {
       // 时 206 是上游响应那个区间，不是给我们的续传——若误判成 resumable，
       // 会回错状态码、把 `part[0..resumeFrom)` 补进拖动响应造成内容错位，
       // 并把拖动区间的数据 append 进缓存文件。
-      resumable = fullFromStart &&
+      resumable =
+          fullFromStart &&
           resumeFrom > 0 &&
           upstream.statusCode == HttpStatus.partialContent;
 
@@ -941,7 +982,8 @@ class MediaProxyServer {
       // 同上：转发流也强制短连接，避免并发 Range 请求堆积句柄。
       response.headers.set(HttpHeaders.connectionHeader, 'close');
       final contentTypeHeader =
-          upstream.headers.contentType?.toString() ?? _guessAudioType(entry.url);
+          upstream.headers.contentType?.toString() ??
+          _guessAudioType(entry.url);
       response.headers.set(HttpHeaders.contentTypeHeader, contentTypeHeader);
 
       if (resumable) {
@@ -977,7 +1019,17 @@ class MediaProxyServer {
           _looksLikeAudio(mime);
       if (cacheable) {
         await cacheFile.parent.create(recursive: true);
-        sink = part.openWrite(mode: resumable ? FileMode.append : FileMode.write);
+        sink = part.openWrite(
+          mode: resumable ? FileMode.append : FileMode.write,
+        );
+        // 记录这份残片的来源地址，下次续传前比对（见上方 sameSource 判断）。
+        if (!resumable) {
+          try {
+            await partMeta.writeAsString(entry.url, flush: true);
+          } catch (_) {
+            // 写不了 meta 只是失去续传能力，不影响本次落盘。
+          }
+        }
       } else if (canWrite) {
         // 本次没落盘（不是完整 200 / 非音频），释放独占，别挡住别人。
         _writingParts.remove(entry.cacheId);
@@ -1036,7 +1088,10 @@ class MediaProxyServer {
       AppLogger.instance.error(
         LogModule.proxy,
         '代理音频失败',
-        fields: {'host': hostOf(entry.url.isEmpty ? '' : entry.url), 'kind': describeError(e)},
+        fields: {
+          'host': hostOf(entry.url.isEmpty ? '' : entry.url),
+          'kind': describeError(e),
+        },
         exception: e,
       );
       try {
@@ -1194,7 +1249,6 @@ class MediaProxyServer {
     return error.runtimeType.toString();
   }
 
-
   /// 从磁盘文件响应，支持 Range 断点。
   Future<void> _serveFile(
     HttpRequest request,
@@ -1247,9 +1301,17 @@ class MediaProxyServer {
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
         'AppleWebKit/537.36 (KHTML, like Gecko) '
         'Chrome/120.0.0.0 Safari/537.36';
+    // UA 大小写不敏感：MusicFree 插件常写成小写 `user-agent`，
+    // 只精确匹配 `User-Agent` 会让防盗链 UA 丢失，CDN 直接回 403。
+    String? userAgent;
+    headers?.forEach((key, value) {
+      if (key.toLowerCase() == 'user-agent') userAgent = value;
+    });
     request.headers.set(
       HttpHeaders.userAgentHeader,
-      headers?['User-Agent'] ?? defaultUa,
+      (userAgent != null && userAgent!.trim().isNotEmpty)
+          ? userAgent!
+          : defaultUa,
     );
     headers?.forEach((key, value) {
       final lower = key.toLowerCase();

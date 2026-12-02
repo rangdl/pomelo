@@ -68,11 +68,7 @@ void main() {
   });
 
   test('非零 Range 被原样透传，响应 206，不拼接本地残片', () async {
-    const item = Track(
-      id: 'song-r',
-      title: 'song-r',
-      raw: {'_pluginId': 'p1'},
-    );
+    const item = Track(id: 'song-r', title: 'song-r', raw: {'_pluginId': 'p1'});
     final url = proxy.registerTrack('kr', item: item, quality: '320k');
 
     final client = HttpClient();
@@ -86,6 +82,45 @@ void main() {
       expect(res.statusCode, HttpStatus.partialContent);
       // 透传时 body 就是上游给的内容（这里上游回全量，代理不再额外拼前缀）。
       expect(body, audioBytes.length);
+    } finally {
+      client.close(force: true);
+    }
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test('插件用小写 user-agent 时，UA 仍会透传给上游', () async {
+    String? seenUa;
+    final uaUpstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    uaUpstream.listen((req) async {
+      seenUa = req.headers.value(HttpHeaders.userAgentHeader);
+      final res = req.response;
+      res.headers.contentType = ContentType('audio', 'mpeg');
+      res.add(audioBytes);
+      await res.close();
+    });
+    addTearDown(() => uaUpstream.close(force: true));
+
+    const item = Track(
+      id: 'song-ua',
+      title: 'song-ua',
+      raw: {'_pluginId': 'p1'},
+    );
+    final proxy2 = (await MediaProxyServer.start())!;
+    proxy2.trackResolver = (item, quality, {required onProgress}) async {
+      return ProxiedSource(
+        'http://127.0.0.1:${uaUpstream.port}/u.mp3',
+        // MusicFree 插件常写成小写；必须被识别为 UA 而不是普通头。
+        {'user-agent': 'pomelo-test-agent'},
+        false,
+      );
+    };
+
+    final url = proxy2.registerTrack('kua', item: item, quality: '320k');
+    final client = HttpClient();
+    try {
+      final req = await client.getUrl(Uri.parse(url));
+      final res = await req.close();
+      await res.drain<void>();
+      expect(seenUa, 'pomelo-test-agent');
     } finally {
       client.close(force: true);
     }

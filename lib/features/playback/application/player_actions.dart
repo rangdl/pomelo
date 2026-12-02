@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show consolidateHttpClientResponseBytes;
+import 'package:flutter/foundation.dart'
+    show consolidateHttpClientResponseBytes;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/logging/app_logger.dart';
@@ -128,7 +129,9 @@ class PlayerActions {
     final generation = _gen.start();
     // 开启一条播放链路：从点歌到出声的所有日志都带同一个 trace。用
     // runWithTrace 走 zone-local，避免并发链路（快速连点/自动切歌）互相覆盖。
-    await AppLogger.instance.runWithTrace(auto ? 'auto' : 'play', (trace) async {
+    await AppLogger.instance.runWithTrace(auto ? 'auto' : 'play', (
+      trace,
+    ) async {
       AppLogger.instance.info(
         LogModule.playback,
         auto ? '自动切歌' : '开始播放',
@@ -155,7 +158,23 @@ class PlayerActions {
     _ref.read(playbackIntentProvider.notifier).setOptimistic(true);
     // 先显示「加载缓存」：代理会优先查本地文件，命中则这一句就是全部过程。
     _ref.read(playbackStageProvider.notifier).set(PlaybackStage.loadingCache);
-    final repo = await _ref.read(pluginRepositoryProvider.future);
+    // 仓库初始化失败（目录不可写等）时不能把 UI 留在「加载中 + 乐观播放态」：
+    // 那会一直等到兜底超时才恢复，用户看到的是「点了没反应」。
+    final PluginRepository repo;
+    try {
+      repo = await _ref.read(pluginRepositoryProvider.future);
+    } catch (e) {
+      if (_gen.isStale(generation)) return;
+      _markPlaybackFailed();
+      _toast('播放失败: ${item.title}（插件仓库不可用）');
+      AppLogger.instance.error(
+        LogModule.playback,
+        '插件仓库初始化失败，放弃本次播放',
+        fields: {..._trackFields(item), 'kind': describeError(e)},
+        exception: e,
+      );
+      return;
+    }
     if (_gen.isStale(generation)) return;
     final player = _ref.read(audioPlayerProvider);
 
@@ -229,7 +248,7 @@ class PlayerActions {
           return;
         } catch (e2) {
           if (_gen.isStale(generation)) return;
-          _reportPlayFailure(item, '$e2');
+          _reportPlayFailure(item, '$e2', auto: auto);
           return;
         }
       }
@@ -310,7 +329,7 @@ class PlayerActions {
         unawaited(prefetchNext());
       } catch (e2) {
         if (_gen.isStale(generation)) return;
-        _reportPlayFailure(item, '$e2');
+        _reportPlayFailure(item, '$e2', auto: auto);
       }
     }
   }
@@ -390,7 +409,9 @@ class PlayerActions {
     // 虚拟路径（127.0.0.1 的 /stream/ 地址）已经由代理托管，不能再套一层。
     final alreadyProxied =
         proxyServer != null && source.url.startsWith(proxyServer.baseUrl);
-    final proxy = (!alreadyProxied && _canProxy(source.url)) ? proxyServer : null;
+    final proxy = (!alreadyProxied && _canProxy(source.url))
+        ? proxyServer
+        : null;
     // 有本地服务就让播放器只连 127.0.0.1：取链、防盗链头、边播边存都在服务端。
     final streamUrl = proxy == null
         ? source.url
@@ -484,6 +505,10 @@ class PlayerActions {
       }
     }
 
+    // 只有「所有候选都正常返回空」才算确认无歌词。
+    // 若中途有插件抛异常（超时、引擎被杀、网络抖动），不能写负缓存：
+    // 否则这次失败会被记成「这首歌没有歌词」，本会话内再也不会重试。
+    var hadError = false;
     for (final plugin in candidates) {
       try {
         final rt = await _ref.read(pluginRuntimeProvider(plugin.id).future);
@@ -500,6 +525,7 @@ class PlayerActions {
           }
         }
       } catch (e) {
+        hadError = true;
         AppLogger.instance.warn(
           LogModule.lyric,
           '插件获取歌词失败',
@@ -509,7 +535,8 @@ class PlayerActions {
       }
     }
 
-    _lyricCache[cacheKey] = null; // 确认无歌词，避免重复拉取
+    // 失败不写负缓存：下次播放会再试一次。
+    if (!hadError) _lyricCache[cacheKey] = null;
     return null;
   }
 
@@ -594,9 +621,7 @@ class PlayerActions {
   }
 
   /// 推荐歌单标签。
-  Future<List<MediaItem>> fetchRecommendSheetTags(
-    PluginRecord plugin,
-  ) async {
+  Future<List<MediaItem>> fetchRecommendSheetTags(PluginRecord plugin) async {
     try {
       final rt = await _ref.read(pluginRuntimeProvider(plugin.id).future);
       return await rt.getRecommendSheetTags();
@@ -682,17 +707,15 @@ class PlayerActions {
       return value;
     }
     try {
-      final client =
-          _lrcClient ??= (HttpClient()
-            ..connectionTimeout = const Duration(seconds: 10));
+      final client = _lrcClient ??= (HttpClient()
+        ..connectionTimeout = const Duration(seconds: 10));
       final request = await client.getUrl(uri);
       final response = await request.close().timeout(
         const Duration(seconds: 15),
       );
       if (response.statusCode != 200) return '';
-      final bytes = await consolidateHttpClientResponseBytes(
-        response,
-      ).timeout(const Duration(seconds: 15));
+      final bytes = await consolidateHttpClientResponseBytes(response)
+          .timeout(const Duration(seconds: 15));
       return utf8.decode(bytes, allowMalformed: true).trim();
     } catch (e) {
       AppLogger.instance.warn(
@@ -778,6 +801,9 @@ class PlayerActions {
     queue.shuffle();
     final shuffled = _ref.read(playQueueProvider);
     if (shuffled.isEmpty) return;
+    // shuffle() 会保持「原来正在播放的那首」的索引，但这里要播的是打乱后的
+    // 第一首。不对齐索引的话，队列高亮与 skip 的起点都会错位。
+    queue.jumpTo(0);
     await safePlay(shuffled.first);
   }
 
@@ -886,6 +912,9 @@ class PlayerActions {
   int _consecutiveResolveFailures = 0;
 
   /// 自动连播时取链失败：累计计数，达到上限停止并暂停，不再往后跳。
+  ///
+  /// 注意这不是「跳下一首」的唯一入口：正常的顺延由 [_skipAfterFailureTimer]
+  /// 统一执行。这里若再自己 skip，会和探测定时器叠成跳两首。
   void _onAutoPlayResolveFailed() {
     final limit = _ref.read(consecutiveFailureLimitProvider).value;
     _consecutiveResolveFailures++;
@@ -899,20 +928,17 @@ class PlayerActions {
       );
       return;
     }
-    if (_consecutiveResolveFailures >= limit) {
-      _consecutiveResolveFailures = 0;
-      final player = _ref.read(audioPlayerProvider);
-      player.pause();
-      _toast('连续 $limit 首取链失败，已停止播放');
-      AppLogger.instance.error(
-        LogModule.playback,
-        '连续取链失败达到上限，停止播放',
-        fields: {'limit': '$limit'},
-      );
-      return;
-    }
-    // 还没到上限：顺延到下一首，避免队列卡死在放不了的歌上。
-    unawaited(skip(next: true, auto: true));
+    if (_consecutiveResolveFailures < limit) return;
+    _consecutiveResolveFailures = 0;
+    final player = _ref.read(audioPlayerProvider);
+    player.pause();
+    _skipAfterFailureTimer?.cancel();
+    _toast('连续 $limit 首取链失败，已停止播放');
+    AppLogger.instance.error(
+      LogModule.playback,
+      '连续取链失败达到上限，停止播放',
+      fields: {'limit': '$limit'},
+    );
   }
 
   /// 播放失败（解码/网络错误）处理。
@@ -921,7 +947,7 @@ class PlayerActions {
   /// 可恢复的瞬时错误（如首次 open 的 "Failed to open"、分片重试），mpv 会
   /// 自行恢复。所以这里**不立即判死**：收到错误后延迟采样，若届时曲目已正常
   /// 推进/在播放，就忽略；只有确实卡住不动，才提示并自动跳下一首。
-  void _handlePlayError(Track? item, String message) {
+  void _handlePlayError(Track? item, String message, {bool auto = false}) {
     // 去重：同一曲目只挂一个探测。
     final id = item?.id ?? '';
     if (_errorProbeTimer?.isActive == true && _errorProbeItemId == id) return;
@@ -963,6 +989,10 @@ class PlayerActions {
       _toast('播放失败: $message，${_failSkipDelay.inSeconds} 秒后跳下一首');
       final items = _ref.read(playQueueProvider);
       if (items.length <= 1) return;
+      // 自动连播时把这次失败计入「连续失败」：代理路径（默认路径）的失败
+      // 只走这里，不经过直连分支，不计数的话插件全挂时会无限跳歌。
+      // 用户手动点播不计入（auto 为 false）。
+      if (auto) _onAutoPlayResolveFailed();
       _skipAfterFailureTimer?.cancel();
       _skipAfterFailureTimer = Timer(_failSkipDelay, () {
         // 期间用户可能已手动切歌或暂停，确认仍是同一首再跳。
@@ -978,9 +1008,9 @@ class PlayerActions {
   static const Duration _failSkipDelay = Duration(seconds: 5);
   Timer? _skipAfterFailureTimer;
 
-  void _reportPlayFailure(Track item, String message) {
+  void _reportPlayFailure(Track item, String message, {bool auto = false}) {
     _markPlaybackFailed();
-    _handlePlayError(item, message);
+    _handlePlayError(item, message, auto: auto);
   }
 
   /// 本次播放确定失败：回滚乐观播放态，并在控件上展示失败文案。
@@ -1040,7 +1070,23 @@ class PlayerActions {
         ),
       );
     } else {
-      final repo = await _ref.read(pluginRepositoryProvider.future);
+      final PluginRepository repo;
+      try {
+        repo = await _ref.read(pluginRepositoryProvider.future);
+      } catch (e) {
+        if (_gen.isStale(generation)) return false;
+        // 回滚 busy，并把失败提示给用户；不能把异常抛给未捕获区
+        // （player_screen 的「刷新」按钮没有 catch）。
+        _markPlaybackFailed();
+        _toast('刷新播放链接失败: ${item.title}（插件仓库不可用）');
+        AppLogger.instance.error(
+          LogModule.playback,
+          '刷新时插件仓库初始化失败',
+          fields: {..._trackFields(item), 'kind': describeError(e)},
+          exception: e,
+        );
+        return false;
+      }
       try {
         source = await _resolveUrl(
           repo,
@@ -1072,6 +1118,7 @@ class PlayerActions {
       return true;
     } catch (e) {
       if (_gen.isStale(generation)) return false;
+      // 手动刷新不是自动连播，不计入连续失败。
       _reportPlayFailure(item, '$e');
       return false;
     }
@@ -1138,7 +1185,9 @@ class PlayerActions {
             .set(PlaybackStage.linkExpired);
       case ResolvingProgress(:final pluginName, :final index, :final total):
         if (pluginName == null) {
-          _ref.read(playbackStageProvider.notifier).set(PlaybackStage.resolving);
+          _ref
+              .read(playbackStageProvider.notifier)
+              .set(PlaybackStage.resolving);
         } else {
           _ref
               .read(playbackStageProvider.notifier)
@@ -1154,10 +1203,16 @@ class PlayerActions {
   }
 
   /// 代理发现播放链接已过期：淘汰缓存，让播放器重新请求（代理会重新取链）。
-  void _handleLinkExpired(String cacheId) {
+  ///
+  /// 必须按回调带来的 [cacheKey] 定位曲目：旧曲的请求可能在新歌开始后才
+  /// 迟到上报，用「当前曲目」的键去删会误伤新曲的链接缓存。
+  void _handleLinkExpired(String? cacheKey, String cacheId) {
     final item = _ref.read(nowPlayingProvider);
     if (item == null) return;
-    final key = _mediaKey(item);
+    final currentKey = _mediaKey(item);
+    // streamUrl 路径没有 cacheKey，只能退回到「仅当确实是当前曲目时才处理」。
+    final key = cacheKey ?? currentKey;
+    if (key != currentKey) return;
     MediaLinkCache.instance?.remove(key);
     _ref.read(playbackStageProvider.notifier).set(PlaybackStage.linkExpired);
     AppLogger.instance.warn(
