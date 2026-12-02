@@ -3,22 +3,17 @@ name: analyze
 # 质量校验：静态分析 + 格式检查 + 单元测试。
 #
 # 与 releases.yml 的职责分工：
-#   - analyze.yml  ——「代码对不对」，跑在 main 推送与 PR 上；
-#   - releases.yml ——「能不能打包」，tag / 手动触发时先自己跑一遍同样的
-#     校验，过了才构建三平台产物。
-#
-# 发版提交（chore(release):）在 main 上跳过本 workflow：代码没变，tag 那边
-# 会校验同一份，没必要并行跑两遍。
+#   - analyze.yml  ——「代码对不对」，跑在 PR 与手动触发上；
+#   - releases.yml ——「能不能打包」，tag / 手动触发时直接构建三平台产物。
 #
 # 触发范围：
-#   - push 到 main（发版提交除外）；
-#   - 任意 pull_request（合并前把关）；
-#   - 手动触发。
-# 开发分支（feat/** 等）的 push 不触发——单人跨机器开发时，分支只是
-# 传输与备份手段，校验放在合并前做，避免白白消耗 Actions 配额。
+#   - pull_request（合并前把关）；
+#   - 手动触发（workflow_dispatch）。
+#
+# **不**在 push 到 main 时触发：推上去的代码按约定已在本地跑过
+# `flutter analyze` / `dart format` / `flutter test`，再让云端重复一遍只是
+# 白花 Actions 时间。开发分支的 push 同样不触发。
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -36,11 +31,6 @@ jobs:
     name: Analyze & Test
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # 发版提交（chore(release): x.y.z+build）只改 pubspec 的版本号，代码一行
-    # 没动；这批代码在落 main 时已经校验过，之后 releases.yml 还会在 tag 上
-    # 再校验同一份。这里跳过，避免推 main + 推 tag 时两条流水线并行跑两遍。
-    # 万一有人往发版提交里夹带代码改动，tag 上的校验依然会拦下。
-    if: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(release):') }}
     steps:
       - uses: actions/checkout@v4
 

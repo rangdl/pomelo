@@ -65,9 +65,8 @@ debug 模式下 `flutter run` 支持热重载：终端按 `r` 热重载、`R` �
 两个 workflow 各司其职：
 
 - `.github/workflows/analyze.yml`：静态分析 + 格式检查 + 单元测试，
-  在推送到 `main` 与 PR 时跑；发版提交（`chore(release):`）在 main 上跳过。
-- `.github/workflows/releases.yml`：tag 或手动触发时，先跑同样的校验（`verify`），
-  通过后再三平台构建。
+  只在 PR 与手动触发时跑（推 main 不跑，提交前本地自检）。
+- `.github/workflows/releases.yml`：tag 或手动触发时三平台构建。
 
 `.github/workflows/releases.yml` 负责三平台构建：
 
