@@ -22,6 +22,8 @@ lib/
 │   │   └── audio_quality.dart     # 音质偏好
 │   ├── ui/
 │   │   └── tokens.dart            #   设计令牌(间距/圆角/字号/图标徽章,见 UI_DESIGN.md)
+│   ├── paging/
+│   │   └── paged_controller.dart  #   分页状态机(AsyncValue<PagedState>,见 §4.2)
 │   ├── models/                    #   ★ 宿主数据模型(与插件格式解耦,见 §6.2)
 │   │   ├── track.dart             #     Track(曲目)
 │   │   ├── media_item.dart        #     MediaItem 密封类(歌单/专辑/歌手)
@@ -116,6 +118,22 @@ StatefulShellRoute.indexedStack        # 一级导航壳(3 个入口)
 - **加设置项**:在 `settings_screen.dart` 的对应分组加 `SettingsItem`(共享组件,见 UI_DESIGN.md §5.1),必要时新增分组。
 - **加二级全屏页**:顶层加 `GoRoute`,页面自带返回,从设置页 push。
 - **新页面要自适应**:内容区套 `WindowClassBuilder` 局部重排,壳不动。
+
+## 4.2 分页列表(`shared/paging/` + `PagedView`)
+
+歌单 / 专辑 / 歌手 / 榜单 / 推荐歌单这类「一页页往回拉」的列表,统一用
+`PagedController`(`shared/paging/paged_controller.dart`)+ `PagedView`
+(`shared/widgets/paged_view.dart`),**不要在页面里再手写 `_loading` / `_error` 状态机**。
+
+- 状态是 Riverpod 的 `AsyncValue<PagedState<T>>`:首屏的加载/失败由外层
+  `AsyncValue` 表达,翻页进度与翻页失败收在成功值的 `PagedState` 里,因此
+  追加下一页失败**不会**把已加载的条目退回整页错误。
+- `PagedView` 负责首屏加载圈、失败重试、空数据与「加载更多」;
+  页面只提供列表布局(`builder`)、空态文案与可选头部。
+- 换数据源(切标签/切插件)调用 `PagedController.start()` 重置并丢弃旧请求;
+  页面销毁时 `dispose()`,迟到的结果不会再写状态。
+- 只有一个页面的「初始化 + 分页」两段流程(推荐歌单),初始化单独用
+  `AsyncValue<List<T>>` 表达,成功后再启动分页控制器,不伪造分页。
 
 ## 4.1 WebDAV 备份模块(`features/backup/`)
 

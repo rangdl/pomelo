@@ -4,10 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../shared/layout/window_class.dart';
 import '../../../shared/models/comment.dart';
 import '../../../shared/models/track.dart';
+import '../../../shared/paging/paged_controller.dart';
 import '../../../shared/ui/duration_fmt.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/adaptive_dialog.dart';
 import '../../../shared/widgets/cover_image.dart';
+import '../../../shared/widgets/paged_view.dart';
 import '../../playback/application/player_actions.dart';
 import '../domain/comment_fields.dart';
 import 'plugin_providers.dart';
@@ -269,11 +271,7 @@ class _CommentsSheet extends ConsumerStatefulWidget {
 }
 
 class _CommentsSheetState extends ConsumerState<_CommentsSheet> {
-  final List<Comment> _comments = [];
-  int _page = 0;
-  bool _loading = false;
-  bool _end = false;
-  String? _error;
+  late final PagedController<Comment> _paged;
 
   /// 已展开楼中楼的评论下标（默认折叠，避免刷屏）。
   final Set<int> _expanded = {};
@@ -281,83 +279,79 @@ class _CommentsSheetState extends ConsumerState<_CommentsSheet> {
   @override
   void initState() {
     super.initState();
-    _loadMore();
+    _paged = PagedController<Comment>(_loadPage);
+    _paged.start();
   }
 
-  Future<void> _loadMore() async {
-    if (_loading || _end) return;
-    setState(() => _loading = true);
-    final next = _page + 1;
-    try {
-      final res = await ref
-          .read(playerActionsProvider)
-          .fetchMusicComments(widget.item, page: next);
-      if (!mounted) return;
-      setState(() {
-        _page = next;
-        _loading = false;
-        // 以插件给的 isEnd 为准；空页也算结束，避免无意义地继续翻页。
-        if (res.isEnd || res.data.isEmpty) _end = true;
-        _comments.addAll(res.data);
-        if (res.data.isEmpty && _comments.isEmpty) _error = '暂无评论';
-      });
-    } catch (e) {
-      // 失败必须复位 loading，否则「加载更多」会一直转圈。
-      if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _error = '加载评论失败: $e';
-      });
-    }
+  @override
+  void dispose() {
+    _paged.dispose();
+    super.dispose();
+  }
+
+  Future<({List<Comment> data, bool isEnd})> _loadPage(int page) {
+    return ref
+        .read(playerActionsProvider)
+        .fetchMusicComments(widget.item, page: page);
   }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(bottom: AppSpacing.xs),
-          child: Row(
-            children: [
-              Text(
-                _comments.isEmpty ? '评论' : '全部评论',
-                style: const TextStyle(
-                  fontSize: AppText.rowTitle,
-                  fontWeight: FontWeight.w600,
-                ),
+    return ValueListenableBuilder<AsyncValue<PagedState<Comment>>>(
+      valueListenable: _paged,
+      builder: (context, async, _) {
+        final state = async.value;
+        final comments = state?.items ?? const <Comment>[];
+        return Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+              child: Row(
+                children: [
+                  Text(
+                    comments.isEmpty ? '评论' : '全部评论',
+                    style: const TextStyle(
+                      fontSize: AppText.rowTitle,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  if (comments.isNotEmpty)
+                    Text(
+                      '${comments.length}',
+                      style: TextStyle(
+                        fontSize: AppText.compact,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                ],
               ),
-              const SizedBox(width: AppSpacing.sm),
-              if (_comments.isNotEmpty)
-                Text(
-                  '${_comments.length}',
-                  style: TextStyle(
-                    fontSize: AppText.compact,
-                    color: scheme.onSurfaceVariant,
+            ),
+            Expanded(
+              child: PagedView<Comment>(
+                controller: _paged,
+                errorTitle: '加载评论失败',
+                loading: const Center(
+                  child: SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(strokeWidth: 2),
                   ),
                 ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: _comments.isEmpty
-              ? Center(
-                  child: _loading
-                      ? const SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : Text(
-                          _error ?? '暂无评论',
-                          style: TextStyle(color: scheme.onSurfaceVariant),
-                        ),
-                )
-              : ListView.builder(
-                  itemCount: _comments.length + 1,
+                empty: Center(
+                  child: Text(
+                    '暂无评论',
+                    style: TextStyle(color: scheme.onSurfaceVariant),
+                  ),
+                ),
+                builder: (context, state) => ListView.builder(
+                  itemCount: state.items.length + 1,
                   itemBuilder: (context, index) {
-                    if (index == _comments.length) return _buildFooter();
-                    final comment = _comments[index];
+                    if (index == state.items.length) {
+                      return _buildFooter(context, state);
+                    }
+                    final comment = state.items[index];
                     return _CommentTile(
                       comment: comment,
                       expanded: _expanded.contains(index),
@@ -367,18 +361,21 @@ class _CommentsSheetState extends ConsumerState<_CommentsSheet> {
                     );
                   },
                 ),
-        ),
-      ],
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
-  Widget _buildFooter() {
-    if (_end) {
+  Widget _buildFooter(BuildContext context, PagedState<Comment> state) {
+    if (!state.hasMore) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: AppSpacing.lg),
         child: Center(
           child: Text(
-            _comments.isEmpty ? '' : '没有更多评论了',
+            '没有更多评论了',
             style: TextStyle(
               fontSize: AppText.compact,
               color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -387,16 +384,27 @@ class _CommentsSheetState extends ConsumerState<_CommentsSheet> {
         ),
       );
     }
+    if (state.error != null) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+        child: Center(
+          child: TextButton(
+            onPressed: _paged.load,
+            child: const Text('加载失败，重试'),
+          ),
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
       child: Center(
-        child: _loading
+        child: state.loadingMore
             ? const SizedBox(
                 width: 20,
                 height: 20,
                 child: CircularProgressIndicator(strokeWidth: 2),
               )
-            : TextButton(onPressed: _loadMore, child: const Text('查看更多评论')),
+            : TextButton(onPressed: _paged.load, child: const Text('查看更多评论')),
       ),
     );
   }

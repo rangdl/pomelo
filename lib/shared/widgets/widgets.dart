@@ -9,6 +9,7 @@ export 'group_card.dart';
 export 'marquee_text.dart';
 export 'media_grid.dart';
 export 'media_row.dart';
+export 'paged_view.dart';
 export 'section_header.dart';
 export 'selection_sheet.dart';
 export 'settings_item.dart';

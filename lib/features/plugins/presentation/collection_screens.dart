@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../shared/layout/window_class.dart';
 import '../../../shared/models/media_item.dart';
 import '../../../shared/models/track.dart';
+import '../../../shared/paging/paged_controller.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../../playback/application/player_actions.dart';
@@ -227,96 +228,61 @@ class _ArtistAlbums extends ConsumerStatefulWidget {
 }
 
 class _ArtistAlbumsState extends ConsumerState<_ArtistAlbums> {
-  final List<MediaItem> _items = [];
-  int _page = 0;
-  bool _end = false;
-  bool _loading = false;
-  Object? _error;
+  late final PagedController<MediaItem> _paged;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    _paged = PagedController<MediaItem>(_loadPage);
+    _paged.start();
   }
 
-  Future<void> _load() async {
-    if (_loading || _end) return;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final res = await ref
-          .read(playerActionsProvider)
-          .fetchArtistWorks(
-            widget.plugin,
-            widget.artist,
-            page: _page + 1,
-            type: 'album',
-          );
-      if (!mounted) return;
-      setState(() {
-        _page += 1;
-        _items.addAll(res.data.whereType<MediaItem>());
-        _end = res.isEnd || res.data.isEmpty;
-      });
-    } catch (e) {
-      if (mounted) setState(() => _error = e);
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
+  @override
+  void dispose() {
+    _paged.dispose();
+    super.dispose();
+  }
+
+  Future<({List<MediaItem> data, bool isEnd})> _loadPage(int page) async {
+    final res = await ref
+        .read(playerActionsProvider)
+        .fetchArtistWorks(
+          widget.plugin,
+          widget.artist,
+          page: page,
+          type: 'album',
+        );
+    return (data: res.data.whereType<MediaItem>().toList(), isEnd: res.isEnd);
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_items.isEmpty && _loading) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (_items.isEmpty && _error != null) {
-      return EmptyState(
-        icon: Icons.error_outline_rounded,
-        title: '加载失败',
-        message: '$_error',
-        actions: [
-          FilledButton.tonalIcon(
-            onPressed: _load,
-            icon: const Icon(Icons.refresh_rounded),
-            label: const Text('重试'),
-          ),
-        ],
-      );
-    }
-    if (_items.isEmpty) {
-      return const EmptyState(
+    return PagedView<MediaItem>(
+      controller: _paged,
+      empty: const EmptyState(
         icon: Icons.album_rounded,
         title: '暂无专辑',
         message: '换个歌手试试。',
-      );
-    }
-    return CenteredMaxWidth(
-      child: ListView(
-        padding: AppSpacing.pagePadding,
-        children: [
-          GroupCard(
-            dividerIndent: AppSpacing.dividerIndentTrack,
-            children: [
-              for (final album in _items)
-                CollectionRow(
-                  item: album,
-                  fallbackTitle: '专辑',
-                  placeholderIcon: Icons.album_rounded,
-                  onTap: () => context.push('/album', extra: album),
-                ),
-            ],
-          ),
-          if (!_end)
-            Center(
-              child: TextButton(
-                onPressed: _loading ? null : _load,
-                child: const Text('加载更多'),
-              ),
+      ),
+      builder: (context, state) => CenteredMaxWidth(
+        child: ListView(
+          padding: AppSpacing.pagePadding,
+          children: [
+            GroupCard(
+              dividerIndent: AppSpacing.dividerIndentTrack,
+              children: [
+                for (final album in state.items)
+                  CollectionRow(
+                    item: album,
+                    fallbackTitle: '专辑',
+                    placeholderIcon: Icons.album_rounded,
+                    onTap: () => context.push('/album', extra: album),
+                  ),
+              ],
             ),
-        ],
+            PagedFooter<MediaItem>(controller: _paged, state: state),
+          ],
+        ),
       ),
     );
   }

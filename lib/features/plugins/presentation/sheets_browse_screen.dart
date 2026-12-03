@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../shared/layout/window_class.dart';
 import '../../../shared/models/media_item.dart';
+import '../../../shared/paging/paged_controller.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../../playback/application/player_actions.dart';
@@ -19,61 +20,75 @@ class SheetsBrowseScreen extends ConsumerStatefulWidget {
 }
 
 class _SheetsBrowseScreenState extends ConsumerState<SheetsBrowseScreen> {
+  /// 初始化（找插件 / 拉标签）的状态。分页状态由 [_paged] 单独承载，两者都
+  /// 是 AsyncValue；渲染上的 loading / 失败重试 / 空态统一交给 PagedView。
+  ///
+  /// 初始化不是分页流程，这里用 `AsyncValue<List<MediaItem>>` 直接表示
+  /// 「拉标签」的进行中 / 失败 / 成功，避免为了复用组件而伪造分页。
+  late final ValueNotifier<AsyncValue<List<MediaItem>>> _boot;
+  late final PagedController<MediaItem> _paged;
+
   PluginRecord? _plugin;
   List<MediaItem> _tags = const [];
   MediaItem? _tag;
 
   /// 当前选中的标签分组（兼容层把 `_group` 放进了 description）。
   String? _group;
-  final List<MediaItem> _sheets = [];
-  int _page = 0;
-  bool _end = false;
-  bool _loading = false;
-  bool _booting = true;
-  Object? _error;
 
-  /// 初始化（找插件 / 拉标签）失败的原因，非空时展示重试入口。
-  Object? _bootError;
+  int _bootGeneration = 0;
 
   @override
   void initState() {
     super.initState();
+    _boot = ValueNotifier(const AsyncLoading());
+    _paged = PagedController<MediaItem>(_loadPage);
     _bootstrap();
   }
 
+  @override
+  void dispose() {
+    _bootGeneration += 1;
+    _boot.dispose();
+    _paged.dispose();
+    super.dispose();
+  }
+
+  Future<({List<MediaItem> data, bool isEnd})> _loadPage(int page) {
+    final plugin = _plugin!;
+    final tag = _tag!;
+    return ref
+        .read(playerActionsProvider)
+        .fetchRecommendSheets(plugin, tag, page: page);
+  }
+
   Future<void> _bootstrap() async {
-    setState(() {
-      _booting = true;
-      _bootError = null;
-    });
+    final generation = ++_bootGeneration;
+    _boot.value = const AsyncLoading();
     try {
       // 跟随首页选中的插件：以前固定取「第一个支持推荐歌单的插件」，
       // 切换插件后内容完全不变，看起来像没生效。
       final target = ref.read(sheetPluginProvider);
-      if (!mounted) return;
-      if (target == null) {
-        setState(() => _booting = false);
-        return;
-      }
-      final tags = await ref
-          .read(playerActionsProvider)
-          .fetchRecommendSheetTags(target);
-      if (!mounted) return;
+      final tags = target == null
+          ? const <MediaItem>[]
+          : await ref
+                .read(playerActionsProvider)
+                .fetchRecommendSheetTags(target);
+      if (!mounted || generation != _bootGeneration) return;
       setState(() {
         _plugin = target;
         _tags = tags;
         _tag = tags.isNotEmpty ? tags.first : null;
         _group = tags.isNotEmpty ? tags.first.description : null;
-        _booting = false;
       });
-      if (_tag != null) await _load();
-    } catch (e) {
-      // 初始化异常必须收口，否则页面会一直停在转圈状态。
-      if (!mounted) return;
-      setState(() {
-        _booting = false;
-        _bootError = e;
-      });
+      _boot.value = AsyncData(tags);
+      if (_tag != null) {
+        await _paged.start();
+      } else {
+        _paged.reset();
+      }
+    } catch (error, stackTrace) {
+      if (!mounted || generation != _bootGeneration) return;
+      _boot.value = AsyncError(error, stackTrace);
     }
   }
 
@@ -85,38 +100,9 @@ class _SheetsBrowseScreenState extends ConsumerState<SheetsBrowseScreen> {
       _tags = const [];
       _tag = null;
       _group = null;
-      _sheets.clear();
-      _page = 0;
-      _end = false;
-      _error = null;
-      _booting = true;
     });
+    _paged.reset();
     _bootstrap();
-  }
-
-  Future<void> _load() async {
-    final plugin = _plugin;
-    final tag = _tag;
-    if (plugin == null || tag == null || _loading || _end) return;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final res = await ref
-          .read(playerActionsProvider)
-          .fetchRecommendSheets(plugin, tag, page: _page + 1);
-      if (!mounted) return;
-      setState(() {
-        _page += 1;
-        _sheets.addAll(res.data);
-        _end = res.isEnd || res.data.isEmpty;
-      });
-    } catch (e) {
-      if (mounted) setState(() => _error = e);
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
   }
 
   void _selectTag(MediaItem tag) {
@@ -124,12 +110,8 @@ class _SheetsBrowseScreenState extends ConsumerState<SheetsBrowseScreen> {
     setState(() {
       _tag = tag;
       _group = tag.description;
-      _sheets.clear();
-      _page = 0;
-      _end = false;
-      _error = null;
     });
-    _load();
+    _paged.start();
   }
 
   /// 标签栏：按插件的分组展示。
@@ -211,93 +193,88 @@ class _SheetsBrowseScreenState extends ConsumerState<SheetsBrowseScreen> {
     );
   }
 
+  /// 把标签栏与内容装进同一个可滚动区，供 loading / empty 态复用：
+  /// 切换标签时标签栏不应跟着整页转圈消失。
+  Widget _withTagBar(Widget content) => ListView(
+    padding: AppSpacing.pagePadding,
+    children: [
+      ..._buildTagBar(),
+      const SizedBox(height: AppSpacing.sm),
+      content,
+    ],
+  );
+
   Widget _buildBody() {
-    if (_booting) return const Center(child: CircularProgressIndicator());
-    if (_bootError != null) {
-      return EmptyState(
-        icon: Icons.error_outline_rounded,
-        title: '加载推荐歌单失败',
-        message: '$_bootError',
-        actions: [
-          FilledButton.tonalIcon(
-            onPressed: _bootstrap,
-            icon: const Icon(Icons.refresh_rounded),
-            label: const Text('重试'),
-          ),
-        ],
-      );
-    }
-    if (_plugin == null) {
-      return const EmptyState(
-        icon: Icons.queue_music_rounded,
-        title: '没有可用的推荐歌单',
-        message: '当前插件没有实现 getRecommendSheetTags。',
-      );
-    }
-    return ListView(
-      padding: AppSpacing.pagePadding,
-      children: [
-        ..._buildTagBar(),
-        const SizedBox(height: AppSpacing.sm),
-        if (_error != null && _sheets.isEmpty && !_loading)
-          EmptyState(
+    return ValueListenableBuilder<AsyncValue<List<MediaItem>>>(
+      valueListenable: _boot,
+      builder: (context, boot, _) {
+        if (boot.isLoading) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (boot.hasError) {
+          return EmptyState(
             icon: Icons.error_outline_rounded,
-            title: '加载歌单失败',
-            message: '$_error',
+            title: '加载推荐歌单失败',
+            message: '${boot.error}',
             actions: [
               FilledButton.tonalIcon(
-                onPressed: _load,
+                onPressed: _bootstrap,
                 icon: const Icon(Icons.refresh_rounded),
                 label: const Text('重试'),
               ),
             ],
-          )
-        else if (_error != null)
-          Padding(
-            padding: const EdgeInsets.all(AppSpacing.md),
-            child: Text('加载失败: $_error'),
-          ),
-        if (_sheets.isEmpty && _loading)
-          const Padding(
-            padding: EdgeInsets.all(AppSpacing.xl),
-            child: Center(child: CircularProgressIndicator()),
-          )
-        else if (_sheets.isEmpty && !_loading && _error == null)
-          const EmptyState(
+          );
+        }
+        // 初始化成功但没有插件：给出明确引导，而不是空网格。
+        if (_plugin == null) {
+          return const EmptyState(
             icon: Icons.queue_music_rounded,
-            title: '暂无歌单',
-            message: '换个标签试试。',
-          )
-        else
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            gridDelegate: mediaGridDelegate(context.windowClass),
-            itemCount: _sheets.length,
-            itemBuilder: (context, i) {
-              final sheet = _sheets[i];
-              return PosterCard(
-                title: sheet.title.isEmpty ? '歌单' : sheet.title,
-                subtitle: sheet.description,
-                coverUrl: sheet.artwork.isEmpty ? null : sheet.artwork,
-                onTap: () => context.push('/sheet', extra: sheet),
-              );
-            },
-          ),
-        if (_sheets.isNotEmpty && !_end)
-          Center(
-            child: TextButton(
-              onPressed: _loading ? null : _load,
-              child: _loading
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Text('加载更多'),
+            title: '没有可用的推荐歌单',
+            message: '当前插件没有实现 getRecommendSheetTags。',
+          );
+        }
+        return PagedView<MediaItem>(
+          controller: _paged,
+          errorTitle: '加载歌单失败',
+          // 切标签后首屏重新加载：标签栏保留，只有内容区转圈。
+          loading: _withTagBar(
+            const Padding(
+              padding: EdgeInsets.all(AppSpacing.xl),
+              child: Center(child: CircularProgressIndicator()),
             ),
           ),
-      ],
+          empty: _withTagBar(
+            const EmptyState(
+              icon: Icons.queue_music_rounded,
+              title: '暂无歌单',
+              message: '换个标签试试。',
+            ),
+          ),
+          builder: (context, state) => ListView(
+            padding: AppSpacing.pagePadding,
+            children: [
+              ..._buildTagBar(),
+              const SizedBox(height: AppSpacing.sm),
+              GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate: mediaGridDelegate(context.windowClass),
+                itemCount: state.items.length,
+                itemBuilder: (context, i) {
+                  final sheet = state.items[i];
+                  return PosterCard(
+                    title: sheet.title.isEmpty ? '歌单' : sheet.title,
+                    subtitle: sheet.description,
+                    coverUrl: sheet.artwork.isEmpty ? null : sheet.artwork,
+                    onTap: () => context.push('/sheet', extra: sheet),
+                  );
+                },
+              ),
+              PagedFooter<MediaItem>(controller: _paged, state: state),
+            ],
+          ),
+        );
+      },
     );
   }
 }
