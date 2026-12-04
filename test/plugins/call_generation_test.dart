@@ -58,7 +58,7 @@ module.exports = {
     await expectLater(
       rt.getMediaSource(
         Track(id: '1', title: 't', raw: const {'id': '1'}),
-        'standard',
+        '320k',
       ),
       throwsA(
         predicate<Object>(

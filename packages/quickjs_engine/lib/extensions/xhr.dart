@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show ContentType;
+import 'dart:io' as io;
+import 'dart:typed_data' show BytesBuilder;
 
 import 'package:charset/charset.dart';
 import 'package:quickjs_engine/javascript_runtime.dart';
@@ -25,7 +26,9 @@ import 'package:http/http.dart' as http;
 // ignore: non_constant_identifier_names
 var _XHR_DEBUG = false;
 
-setXhrDebug(bool value) => _XHR_DEBUG = value;
+void setXhrDebug(bool value) {
+  _XHR_DEBUG = value;
+}
 
 const HTTP_GET = "get";
 const HTTP_POST = "post";
@@ -72,6 +75,8 @@ function XMLHttpRequest() {
   this.status = 0;
   this.statusText = "";
   this.withCredentials = null;
+  // 'follow'（默认，自动跟随）| 'manual'（3xx 原样返回）
+  this._redirect = "follow";
 };
 // readystate enum
 XMLHttpRequest.UNSENT = 0;
@@ -113,7 +118,7 @@ XMLHttpRequest.prototype.send = function(data) {
   var that = this;
   this._send_native(this._httpMethod, this._url, this._requestHeaders, payload, function(responseInfo, responseText, error) {
     that._send_native_callback(responseInfo, responseText, error);
-  }, this, this.timeout || 0);
+  }, this, this.timeout || 0, this._redirect || "follow");
 };
 XMLHttpRequest.prototype.abort = function() {
   this.readyState = XMLHttpRequest.UNSENT;
@@ -143,7 +148,7 @@ XMLHttpRequest.prototype._send_native_callback = function(responseInfo, response
   }
   // Response info
   // TODO: responseXML?
-  this.responseURL = this._url;
+  this.responseURL = responseInfo.url || this._url;
   this.status = responseInfo.statusCode;
   this.statusText = responseInfo.statusText;
   this._responseHeaders = responseInfo.responseHeaders || [];
@@ -261,6 +266,9 @@ class XhrPendingCall {
   /// 单次请求超时（毫秒）；0/空表示用默认超时。
   int? timeoutMs;
 
+  /// 是否自动跟随重定向（redirect: 'manual' 时为 false）。
+  bool followRedirects;
+
   /// multipart/form-data 字段列表（每项：{name, value|base64, filename?, contentType?}）。
   List<dynamic>? formData;
 
@@ -274,6 +282,7 @@ class XhrPendingCall {
     required this.headers,
     required this.body,
     this.timeoutMs,
+    this.followRedirects = true,
     this.formData,
     this.bodyBytes,
   });
@@ -289,7 +298,7 @@ const Duration _xhrRequestTimeout = Duration(seconds: 30);
 
 http.Client? httpClient;
 
-xhrSetHttpClient(http.Client client) {
+void xhrSetHttpClient(http.Client client) {
   httpClient = client;
 }
 
@@ -298,7 +307,7 @@ String _decodeXhrText(List<int> bytes, String? contentType) {
   String? name;
   if (contentType != null && contentType.isNotEmpty) {
     try {
-      name = ContentType.parse(contentType).charset?.toLowerCase();
+      name = io.ContentType.parse(contentType).charset?.toLowerCase();
     } catch (_) {
       name = null;
     }
@@ -331,15 +340,35 @@ bool _isAborted(JavascriptRuntime rt, int? id) {
   return set is Set && set.contains(id);
 }
 
-/// 执行一次 XHR 请求（含 multipart/form-data 支持），返回 http.Response。
-Future<http.Response> _executeXhrRequest(XhrPendingCall call) async {
+/// XHR 桥接层的内部响应结构：保留多值响应头（set-cookie 不能合并）。
+class XhrResponsePayload {
+  XhrResponsePayload({
+    required this.statusCode,
+    required this.reasonPhrase,
+    required this.headers,
+    required this.bodyBytes,
+    required this.url,
+  });
+
+  final int statusCode;
+  final String reasonPhrase;
+  final Map<String, List<String>> headers;
+  final List<int> bodyBytes;
+  final String url;
+}
+
+io.HttpClient? _ioHttpClient;
+
+/// 执行一次 XHR 请求（含 multipart/form-data 支持）。
+/// 普通请求走 dart:io，才能保留多值响应头；multipart 仍用 package:http。
+Future<XhrResponsePayload> _executeXhrRequest(XhrPendingCall call) async {
   final uri = Uri.parse(call.url!);
-  final method = (call.method ?? 'get').toLowerCase();
+  final method = (call.method ?? 'get').toUpperCase();
   final formData = call.formData;
 
   // multipart/form-data：用 MultipartRequest 组装。
   if (formData != null && formData.isNotEmpty) {
-    final req = http.MultipartRequest(method.toUpperCase(), uri);
+    final req = http.MultipartRequest(method, uri);
     req.headers.addAll(call.headers);
     for (final item in formData) {
       if (item is! Map) continue;
@@ -367,30 +396,54 @@ Future<http.Response> _executeXhrRequest(XhrPendingCall call) async {
       }
     }
     final streamed = await httpClient!.send(req);
-    return http.Response.fromStream(streamed);
+    final response = await http.Response.fromStream(streamed);
+    return XhrResponsePayload(
+      statusCode: response.statusCode,
+      reasonPhrase: response.reasonPhrase ?? '',
+      headers: {
+        for (final entry in response.headers.entries) entry.key: [entry.value],
+      },
+      bodyBytes: response.bodyBytes,
+      url: response.request?.url.toString() ?? call.url!,
+    );
   }
 
-  final body = call.body;
-  final bytes = call.bodyBytes;
-  switch (method) {
-    case 'head':
-      return httpClient!.head(uri, headers: call.headers);
-    case 'get':
-      return httpClient!.get(uri, headers: call.headers);
-    case 'post':
-      return httpClient!.post(uri,
-          headers: call.headers, body: bytes ?? body);
-    case 'put':
-      return httpClient!.put(uri, headers: call.headers, body: bytes ?? body);
-    case 'patch':
-      return httpClient!.patch(uri,
-          headers: call.headers, body: bytes ?? body);
-    case 'delete':
-      return httpClient!.delete(uri,
-          headers: call.headers, body: bytes ?? body);
-    default:
-      return httpClient!.get(uri, headers: call.headers);
+  // 普通请求：直接用 dart:io，避免 package:http 把多值头合并成逗号字符串。
+  final client = _ioHttpClient ??= io.HttpClient();
+  final request = await client.openUrl(method, uri);
+  request.followRedirects = call.followRedirects;
+  request.maxRedirects = call.followRedirects ? 5 : 0;
+  call.headers.forEach((name, value) {
+    try {
+      request.headers.set(name, value);
+    } catch (_) {
+      // 受限头（content-length 等）由底层计算，忽略插件的同名设置。
+    }
+  });
+
+  final bytes = call.bodyBytes ??
+      (call.body == null ? null : utf8.encode(call.body!));
+  if (bytes != null && method != 'HEAD') {
+    request.contentLength = bytes.length;
+    request.add(bytes);
   }
+
+  final response = await request.close();
+  final builder = BytesBuilder(copy: false);
+  await response.forEach(builder.add);
+  final headers = <String, List<String>>{};
+  response.headers.forEach((name, values) {
+    headers[name.toLowerCase()] = List<String>.from(values);
+  });
+  return XhrResponsePayload(
+    statusCode: response.statusCode,
+    reasonPhrase: response.reasonPhrase,
+    headers: headers,
+    bodyBytes: builder.takeBytes(),
+    url: response.redirects.isEmpty
+        ? call.url!
+        : response.redirects.last.location.toString(),
+  );
 }
 
 extension JavascriptRuntimeXhrExtension on JavascriptRuntime {
@@ -449,20 +502,27 @@ extension JavascriptRuntimeXhrExtension on JavascriptRuntime {
           // 失败按 UTF-8→GBK→allowMalformed 兜底（国内老接口常见 GBK）。
           String responseText = _decodeXhrText(
             response.bodyBytes,
-            response.headers['content-type'],
+            response.headers['content-type']?.first,
           );
           try {
             responseText = jsonEncode(json.decode(responseText));
           } on Exception {}
+          final info = XhtmlHttpResponseInfo(
+            statusCode: response.statusCode,
+            statusText: response.reasonPhrase,
+            url: response.url,
+            bodyB64: base64.encode(response.bodyBytes),
+          );
+          response.headers.forEach((name, values) {
+            for (final value in values) {
+              info.addResponseHeaders(name, value);
+            }
+          });
           final xhrResult = XmlHttpRequestResponse(
             responseText: responseText,
             // 原始字节以 base64 一并回灌，供 responseType=arraybuffer 的调用方使用。
             bodyB64: base64.encode(response.bodyBytes),
-            responseInfo: XhtmlHttpResponseInfo(
-              statusCode: response.statusCode,
-              statusText: response.reasonPhrase ?? '',
-              bodyB64: base64.encode(response.bodyBytes),
-            ),
+            responseInfo: info,
           );
 
           final responseInfo = jsonEncode(xhrResult.responseInfo);
@@ -524,6 +584,8 @@ extension JavascriptRuntimeXhrExtension on JavascriptRuntime {
       var cb = arguments[4];
       var context = arguments[5];
       var timeoutMs = arguments[6] || 0;
+      // 'follow' | 'manual'：不跟随重定向时把 3xx 原样回灌。
+      var redirect = arguments[7] || 'follow';
       // 记到实例上，供 abort() 通知 Dart 侧取消。
       if (context) { try { context._idRequest = idRequest; } catch (e) {} }
       xhrRequests[idRequest] = {
@@ -538,6 +600,7 @@ extension JavascriptRuntimeXhrExtension on JavascriptRuntime {
       args[3] = arguments[3];
       args[4] = idRequest;
       args[5] = timeoutMs;
+      args[6] = redirect;
       sendMessage('SendNative', JSON.stringify(args));
     }
     // abort() 通知 Dart 侧取消指定请求。
@@ -561,6 +624,8 @@ extension JavascriptRuntimeXhrExtension on JavascriptRuntime {
         int? timeoutMs = (arguments.length > 5 && arguments[5] is num)
             ? (arguments[5] as num).toInt()
             : null;
+        final redirectArg = arguments.length > 6 ? '${arguments[6]}' : 'follow';
+        final followRedirects = redirectArg != 'manual';
 
         // body 为数组时视为 multipart/form-data 字段列表；
         // 为 {__b64} 时视为二进制体。
@@ -594,6 +659,7 @@ extension JavascriptRuntimeXhrExtension on JavascriptRuntime {
             headers: headers,
             body: body,
             timeoutMs: timeoutMs,
+            followRedirects: followRedirects,
             formData: formData,
             bodyBytes: bodyBytes,
           ),
@@ -611,6 +677,7 @@ extension JavascriptRuntimeXhrExtension on JavascriptRuntime {
 class XhtmlHttpResponseInfo {
   final int? statusCode;
   final String? statusText;
+  final String? url;
   final List<List<String>> responseHeaders = [];
 
   /// 响应原始字节的 base64 编码（供 responseType=arraybuffer 使用）。
@@ -619,6 +686,7 @@ class XhtmlHttpResponseInfo {
   XhtmlHttpResponseInfo({
     this.statusCode,
     this.statusText,
+    this.url,
     this.bodyB64,
   });
 
@@ -630,7 +698,8 @@ class XhtmlHttpResponseInfo {
     return {
       "statusCode": statusCode,
       "statusText": statusText,
-      "responseHeaders": jsonEncode(responseHeaders),
+      "url": url,
+      "responseHeaders": responseHeaders,
       "bodyB64": bodyB64,
     };
   }

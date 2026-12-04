@@ -264,7 +264,7 @@ class PluginChecker {
       try {
         final source = await rt.getMediaSource(
           probeTrack,
-          'standard',
+          '320k',
           sourceKey: probeTrack.sourceKey,
         );
         final url = source?.url ?? '';

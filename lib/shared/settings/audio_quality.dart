@@ -20,6 +20,17 @@ enum AudioQuality {
     AudioQuality.lossless => 'super',
   };
 
+  /// 传给 PM 插件 `getMediaSource({ quality })` 的值。
+  ///
+  /// PM 规范使用 `128k/320k/flac/flac24bit` 这套档位名，与
+  /// `sources[].qualities` 的声明保持一致；插件不需要再做 MusicFree 风格的映射。
+  String get pmValue => switch (this) {
+    AudioQuality.low => '128k',
+    AudioQuality.standard => '320k',
+    AudioQuality.high => 'flac',
+    AudioQuality.lossless => 'flac24bit',
+  };
+
   /// 传给 LX 脚本 `musicUrl` action 的 type 值（各脚本按此映射平台音质）。
   String get lxValue => switch (this) {
     AudioQuality.low => '128k',

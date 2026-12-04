@@ -1457,7 +1457,8 @@ class PlayerActions {
     final source = await _getMediaSourceWithRetry(
       () => rt.getMediaSource(
         track,
-        quality.musicFreeValue,
+        // PM 插件用规范档位名，MusicFree/LX 走各自的历史取值。
+        plugin.isPm ? quality.pmValue : quality.musicFreeValue,
         sourceKey: sourceKey,
       ),
     );

@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../../../shared/logging/app_logger.dart';
 import '../../../shared/models/comment.dart';
@@ -219,12 +220,15 @@ class PomeloPluginRuntime {
     final polyfill = await rootBundle.loadString(
       'packages/quickjs_engine/assets/js/fetch.js',
     );
+    // worker Isolate 里拿不到 path_provider，存储目录必须在这里算好传进去。
+    final support = await getApplicationSupportDirectory();
     final host = await PluginHost.spawn(
       fetchPolyfill: polyfill,
       stackSize: stackSize,
       memoryLimit: memoryLimit,
       appVersion: _appVersion(),
       os: _platformName(),
+      storageDir: '${support.path}/plugins/storage',
     );
     host.onLog = onLog;
     final runtime = PomeloPluginRuntime._(host);
