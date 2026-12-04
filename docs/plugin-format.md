@@ -484,6 +484,9 @@ v1 记录的主键 `id` 直接取声明的 `id`；不做任何平台名推断。
 - 更新保留：`enabled`、`allowFallback`、用户设置值、排序位置。
 - 设置合并规则：同 `key` 同 `type` 保留旧值；`type` 变化重置为 `default`；schema 删除的 key 丢弃。
 - `changelogUrl` 存在时详情页展示“查看更新日志”。
+- `update.url` 统一使用 GitHub raw 地址
+  （`https://raw.githubusercontent.com/<owner>/<repo>/refs/heads/main/dist/<file>.js`），
+  不使用 gh-proxy 等加速代理。
 
 ## 10. 构建规范
 
