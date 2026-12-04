@@ -320,7 +320,8 @@ class _FilterBar extends StatelessWidget {
                 style: ButtonStyle(
                   visualDensity: VisualDensity.compact,
                   textStyle: WidgetStatePropertyAll(
-                    TextStyle(fontSize: AppText.compact),
+                    Theme.of(context).textTheme.labelLarge
+                        ?.copyWith(fontSize: AppText.compact),
                   ),
                 ),
                 segments: const [

@@ -640,11 +640,11 @@ class _ReplySection extends StatelessWidget {
             ),
             child: RichText(
               text: TextSpan(
-                style: const TextStyle(
-                  fontSize: AppText.rowSubtitle,
-                  height: 1.4,
-                  color: null,
-                ),
+                // RichText 不继承 DefaultTextStyle，主题字体要显式带上。
+                style:
+                    (Theme.of(context).textTheme.bodyMedium ??
+                            const TextStyle())
+                        .copyWith(fontSize: AppText.rowSubtitle, height: 1.4),
                 children: [
                   TextSpan(
                     text: '${reply.author}：',

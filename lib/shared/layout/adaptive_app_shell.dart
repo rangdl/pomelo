@@ -295,6 +295,10 @@ class _SideNavItem extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     const duration = Duration(milliseconds: 220);
     final iconColor = selected ? scheme.primary : scheme.onSurfaceVariant;
+    // AnimatedDefaultTextStyle 会替换整棵子树的默认样式，不继承主题字体，
+    // 必须从 bodyMedium 派生，否则中文回退到系统字体。
+    final baseTextStyle =
+        Theme.of(context).textTheme.bodyMedium ?? const TextStyle();
 
     final content = Material(
       color: Colors.transparent,
@@ -338,7 +342,7 @@ class _SideNavItem extends StatelessWidget {
                       child: AnimatedDefaultTextStyle(
                         duration: duration,
                         curve: Curves.easeOutCubic,
-                        style: TextStyle(
+                        style: baseTextStyle.copyWith(
                           fontSize: AppText.rowTitle,
                           fontWeight: selected
                               ? FontWeight.w700

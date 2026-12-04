@@ -23,6 +23,12 @@ class PluginPickerButton extends ConsumerWidget {
       orElse: () => plugins.first,
     );
     final scheme = Theme.of(context).colorScheme;
+    // 按钮的 textStyle 会整体替换主题样式，必须显式带上主题字体，
+    // 否则中文回退到系统字体，和界面其它文字字形不一致。
+    final labelStyle =
+        (Theme.of(context).textTheme.labelLarge ?? const TextStyle()).copyWith(
+          fontSize: AppText.rowTitle,
+        );
 
     return Align(
       alignment: Alignment.centerLeft,
@@ -38,7 +44,7 @@ class PluginPickerButton extends ConsumerWidget {
           foregroundColor: scheme.onSurface,
           padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
           visualDensity: VisualDensity.compact,
-          textStyle: const TextStyle(fontSize: AppText.rowTitle),
+          textStyle: labelStyle,
         ),
       ),
     );

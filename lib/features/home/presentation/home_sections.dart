@@ -74,7 +74,8 @@ class HomeSection extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(
                       horizontal: AppSpacing.sm,
                     ),
-                    textStyle: const TextStyle(fontSize: AppText.rowSubtitle),
+                    textStyle: Theme.of(context).textTheme.labelLarge
+                        ?.copyWith(fontSize: AppText.rowSubtitle),
                   ),
                   child: const Text('更多'),
                 ),

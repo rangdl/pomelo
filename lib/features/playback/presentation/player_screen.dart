@@ -1102,13 +1102,18 @@ class _LyricScrollViewState extends ConsumerState<_LyricScrollView> {
                         child: AnimatedDefaultTextStyle(
                           duration: const Duration(milliseconds: 220),
                           curve: Curves.easeOutCubic,
-                          style: TextStyle(
-                            fontSize: isActive ? 20 : 15,
-                            fontWeight: isActive
-                                ? FontWeight.w700
-                                : FontWeight.w400,
-                            color: isActive ? Colors.white : Colors.white54,
-                          ),
+                          style:
+                              (Theme.of(context).textTheme.bodyMedium ??
+                                      const TextStyle())
+                                  .copyWith(
+                                    fontSize: isActive ? 20 : 15,
+                                    fontWeight: isActive
+                                        ? FontWeight.w700
+                                        : FontWeight.w400,
+                                    color: isActive
+                                        ? Colors.white
+                                        : Colors.white54,
+                                  ),
                           child: InkWell(
                             // 点击歌词跳转到对应时间。
                             onTap: () => widget.onSeek(line.time),
