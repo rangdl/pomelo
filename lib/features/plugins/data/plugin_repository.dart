@@ -10,6 +10,7 @@ import '../../../shared/storage/json_file_store.dart';
 import '../domain/plugin_definition.dart';
 import '../domain/plugin_record.dart';
 import '../domain/source_keys.dart';
+import '../runtime/plugin_storage.dart';
 import '../runtime/pomelo_plugin_runtime.dart';
 
 /// 检查更新的结果。
@@ -491,6 +492,8 @@ class PluginRepository {
   Future<void> remove(String id) async {
     _plugins.removeWhere((e) => e.id == id);
     await _save();
+    // 卸载即清理持久化数据，避免残留 token/游标。
+    await PluginStorage.deleteFor(id);
   }
 
   Future<void> reorder(int oldIndex, int newIndex) async {

@@ -2,7 +2,7 @@ import '../../../shared/logging/app_logger.dart';
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show gzip, zlib;
+import 'dart:io' show Directory, gzip, zlib;
 import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
@@ -11,6 +11,7 @@ import 'package:quickjs_engine/quickjs_engine.dart';
 
 import 'lx_compat.dart';
 import 'musicfree_compat.dart';
+import 'plugin_storage.dart';
 import 'pm_compat.dart';
 
 /// 插件方法调用失败（带标准错误码），用于宿主按 code 决定是否兜底。
@@ -60,6 +61,7 @@ class PluginHost {
     int? memoryLimit,
     String appVersion = '',
     String os = 'android',
+    String storageDir = '',
   }) async {
     final inbox = ReceivePort();
     final ready = Completer<SendPort>();
@@ -130,6 +132,7 @@ class PluginHost {
         'memoryLimit': memoryLimit,
         'appVersion': appVersion,
         'os': os,
+        'storageDir': storageDir,
       },
       debugName: 'pomelo-plugin',
       errorsAreFatal: true,
@@ -275,6 +278,7 @@ Future<void> pluginWorkerMain(Map<String, dynamic> message) async {
     memoryLimit: message['memoryLimit'] as int?,
     appVersion: '${message['appVersion'] ?? ''}',
     os: '${message['os'] ?? 'android'}',
+    storageDir: '${message['storageDir'] ?? ''}',
   );
 
   await for (final dynamic raw in commands) {
@@ -309,9 +313,11 @@ class _WorkerEngine {
     int? memoryLimit,
     this.appVersion = '',
     this.os = 'android',
+    this.storageDir = '',
   }) : _js = QuickJsRuntime2(stackSize: stackSize, memoryLimit: memoryLimit) {
     _js.onMessage('pluginLog', (dynamic args) => _log('plugin', args));
     _js.onMessage('lxLog', (dynamic args) => _log('lx', args));
+    _js.onMessage('pmStorage', _handleStorage);
     _js.enableXhr();
     if (fetchPolyfill.isNotEmpty) {
       _js.evaluate(fetchPolyfill);
@@ -333,6 +339,12 @@ class _WorkerEngine {
   final String appVersion;
   final String os;
 
+  /// 插件持久化存储目录（主 Isolate 计算后传入，worker 内无路径服务）。
+  final String storageDir;
+
+  /// PM 插件加载成功后才创建；LX/MusicFree 插件保持 null。
+  PluginStorage? _storage;
+
   final Map<String, dynamic> sources = {};
   Map<String, List<String>> qualitys = const {};
   Map<String, dynamic>? updateAlert;
@@ -352,6 +364,70 @@ class _WorkerEngine {
     if (kDebugMode) debugPrint('[$tag] $args');
     reply.send({'type': 'log', 'tag': tag, 'message': '$args', 'level': level});
   }
+
+  /// `ctx.storage` 的同步桥：入参可能已被引擎解析为 Map，返回 `{ok, value}` 信封。
+  String _handleStorage(dynamic args) {
+    dynamic payload;
+    if (args is Map) {
+      payload = args;
+    } else if (args is List && args.isNotEmpty && args.first is Map) {
+      payload = args.first;
+    } else {
+      try {
+        payload = jsonDecode('$args');
+      } catch (_) {
+        return _storageError('存储桥参数不是合法 JSON');
+      }
+    }
+    if (payload is! Map) return _storageError('存储桥参数必须是对象');
+    try {
+      final storage = _storage;
+      if (storage == null) {
+        throw const PluginStorageException('当前插件未启用持久化存储');
+      }
+      final op = '${payload['op']}';
+      switch (op) {
+        case 'get':
+          final key = _storageKey(payload);
+          if (!storage.has(key)) return '{"ok":true}';
+          return jsonEncode({'ok': true, 'value': storage.get(key)});
+        case 'set':
+          final key = _storageKey(payload);
+          if (!payload.containsKey('value')) {
+            throw const PluginStorageException('value 必须是 JSON 可序列化值');
+          }
+          storage.set(key, payload['value']);
+          return '{"ok":true}';
+        case 'remove':
+          return jsonEncode({
+            'ok': true,
+            'value': storage.remove(_storageKey(payload)),
+          });
+        case 'keys':
+          return jsonEncode({'ok': true, 'value': storage.keys()});
+        case 'clear':
+          storage.clear();
+          return '{"ok":true}';
+        default:
+          throw PluginStorageException('未知存储操作：$op');
+      }
+    } on PluginStorageException catch (e) {
+      return _storageError(e.message);
+    } catch (e) {
+      return _storageError('存储操作失败：$e');
+    }
+  }
+
+  String _storageKey(Map payload) {
+    final key = payload['key'];
+    if (key is! String) {
+      throw const PluginStorageException('key 必须是字符串');
+    }
+    return key;
+  }
+
+  String _storageError(String message) =>
+      jsonEncode({'ok': false, 'code': 'STORAGE_ERROR', 'message': message});
 
   /// 执行一段「注入代码」并在出错时抛出（这些段出错通常说明兼容层/加载流程
   /// 本身就坏了，静默继续只会让插件行为不可预期）。
@@ -430,6 +506,7 @@ class _WorkerEngine {
     initialized = false;
     initError = null;
     _format = '';
+    _storage = null;
 
     _evalChecked(
       LxCompat.prelude(
@@ -511,6 +588,13 @@ $source
       final id = _pickString(c['id']) ?? '';
       if (id.isNotEmpty) {
         _js.evaluate('globalThis.__pm_state.pluginId = ${jsonEncode(id)}');
+        if (storageDir.isNotEmpty) {
+          _storage = PluginStorage(
+            Directory(storageDir),
+            id,
+            onWarn: (message) => _log('storage', message, level: 'warn'),
+          );
+        }
       }
       final sources =
           (c['sources'] as List?)

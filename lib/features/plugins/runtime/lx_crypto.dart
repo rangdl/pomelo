@@ -30,6 +30,14 @@ class LxCrypto {
     return c.md5.convert(bytes).toString();
   }
 
+  /// SHA-1 十六进制小写。
+  static String sha1Hex(String input) => sha1Bytes(utf8.encode(input));
+
+  /// 对任意字节做 SHA-1，返回十六进制小写。
+  static String sha1Bytes(List<int> bytes) {
+    return c.sha1.convert(bytes).toString();
+  }
+
   /// AES 加密，返回 base64。
   ///
   /// [mode] 支持 `aes-128-cbc` / `aes-192-cbc` / `aes-256-cbc` / ECB（含 PKCS7 与 NoPadding 变体）。

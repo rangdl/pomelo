@@ -4,7 +4,7 @@ import 'dart:convert';
 ///
 /// 负责三件事：
 /// 1. 注入不可写的全局 `pm` 命名空间，`pm.definePlugin` 只做登记；
-/// 2. 提供 `ctx` 工厂（settings / host / http / cache / log / error）；
+/// 2. 提供 `ctx` 工厂（settings / host / http / cache / storage / log / error）；
 /// 3. 把宿主注入的设置与宿主信息写进运行时状态。
 ///
 /// 所有请求都复用 quickjs_engine 已启用的 XMLHttpRequest，不新增原生桥。
@@ -92,6 +92,43 @@ class PmCompat {
     return parts.length ? ('?' + parts.join('&')) : '';
   }
 
+  // 把 XHR 的 "Name: value" 逐行解析成小写键的对象；同名头用逗号合并。
+  function parseResponseHeaders(raw) {
+    var out = {};
+    if (!raw) return out;
+    var lines = String(raw).split('\\n');
+    for (var i = 0; i < lines.length; i += 1) {
+      var line = lines[i];
+      var idx = line.indexOf(':');
+      if (idx <= 0) continue;
+      var name = line.slice(0, idx).trim().toLowerCase();
+      var value = line.slice(idx + 1).trim();
+      if (!name) continue;
+      if (name === 'set-cookie') {
+        // Set-Cookie 的值含逗号（Expires），不能合并，按原始值收集成数组。
+        if (!out[name]) out[name] = [];
+        out[name].push(value);
+        continue;
+      }
+      out[name] = out[name] ? (out[name] + ', ' + value) : value;
+    }
+    return out;
+  }
+
+  // 把对象编码成 x-www-form-urlencoded；数组值会展开成同名多参数。
+  function encodeFields(fields) {
+    var parts = [];
+    for (var k in fields) {
+      if (!has(fields, k) || fields[k] === undefined || fields[k] === null) continue;
+      var v = fields[k];
+      var list = Object.prototype.toString.call(v) === '[object Array]' ? v : [v];
+      for (var i = 0; i < list.length; i += 1) {
+        parts.push(encodeURIComponent(k) + '=' + encodeURIComponent(String(list[i])));
+      }
+    }
+    return parts.join('&');
+  }
+
   function httpText(method, url, opts) {
     opts = opts || {};
     return new Promise(function (resolve, reject) {
@@ -104,6 +141,7 @@ class PmCompat {
         return;
       }
       xhr.timeout = opts.timeout || 20000;
+      xhr._redirect = opts.redirect === 'manual' ? 'manual' : 'follow';
       var headers = opts.headers || {};
       if (!headers['User-Agent'] && !headers['user-agent']) {
         try {
@@ -117,9 +155,16 @@ class PmCompat {
       }
       var body = opts.body;
       if (body !== undefined && body !== null && typeof body !== 'string') {
-        body = JSON.stringify(body);
-        if (!headers['Content-Type'] && !headers['content-type']) {
-          try { xhr.setRequestHeader('Content-Type', 'application/json'); } catch (e) {}
+        if (opts.form) {
+          body = encodeFields(body);
+          if (!headers['Content-Type'] && !headers['content-type']) {
+            try { xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded'); } catch (e) {}
+          }
+        } else {
+          body = JSON.stringify(body);
+          if (!headers['Content-Type'] && !headers['content-type']) {
+            try { xhr.setRequestHeader('Content-Type', 'application/json'); } catch (e) {}
+          }
         }
       }
       xhr.onload = function () {
@@ -129,11 +174,14 @@ class PmCompat {
           reject(pmError('UPSTREAM_ERROR', '响应超过 5MB 上限: ' + full));
           return;
         }
-        if (status < 200 || status >= 300) {
-          var err = pmError('UPSTREAM_ERROR', 'HTTP ' + status + ': ' + full);
-          err.status = status;
-          err.bodySnippet = text.slice(0, 200);
-          reject(err);
+        if (opts.withHeaders) {
+          resolve({
+            status: status,
+            headers: parseResponseHeaders(
+              typeof xhr.getAllResponseHeaders === 'function' ? xhr.getAllResponseHeaders() : ''
+            ),
+            text: text
+          });
           return;
         }
         resolve(text);
@@ -161,7 +209,13 @@ class PmCompat {
       }
       xhr.responseType = 'arraybuffer';
       xhr.timeout = opts.timeout || 20000;
+      xhr._redirect = opts.redirect === 'manual' ? 'manual' : 'follow';
       var headers = opts.headers || {};
+      if (!headers['User-Agent'] && !headers['user-agent']) {
+        try {
+          xhr.setRequestHeader('User-Agent', 'Pomelo/' + ((state.host && state.host.version) || '0'));
+        } catch (e) {}
+      }
       for (var h in headers) {
         if (has(headers, h) && headers[h] != null) {
           try { xhr.setRequestHeader(h, '' + headers[h]); } catch (e) {}
@@ -169,21 +223,33 @@ class PmCompat {
       }
       var body = opts.body;
       if (body !== undefined && body !== null && typeof body !== 'string') {
-        body = JSON.stringify(body);
-        if (!headers['Content-Type'] && !headers['content-type']) {
-          try { xhr.setRequestHeader('Content-Type', 'application/json'); } catch (e) {}
+        if (opts.form) {
+          body = encodeFields(body);
+          if (!headers['Content-Type'] && !headers['content-type']) {
+            try { xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded'); } catch (e) {}
+          }
+        } else {
+          body = JSON.stringify(body);
+          if (!headers['Content-Type'] && !headers['content-type']) {
+            try { xhr.setRequestHeader('Content-Type', 'application/json'); } catch (e) {}
+          }
         }
       }
       xhr.onload = function () {
         var status = xhr.status || 0;
-        if (status < 200 || status >= 300) {
-          var err = pmError('UPSTREAM_ERROR', 'HTTP ' + status + ': ' + full);
-          err.status = status;
-          reject(err);
+        var buf = xhr.response;
+        var b64 = pmBytesToB64(buf ? new Uint8Array(buf) : new Uint8Array(0));
+        if (opts.withHeaders) {
+          resolve({
+            status: status,
+            headers: parseResponseHeaders(
+              typeof xhr.getAllResponseHeaders === 'function' ? xhr.getAllResponseHeaders() : ''
+            ),
+            bytes: b64
+          });
           return;
         }
-        var buf = xhr.response;
-        resolve(pmBytesToB64(buf ? new Uint8Array(buf) : new Uint8Array(0)));
+        resolve(b64);
       };
       xhr.onerror = function () { reject(pmError('UPSTREAM_ERROR', '网络请求失败: ' + full, { retryable: true })); };
       xhr.ontimeout = function () { reject(pmError('UPSTREAM_ERROR', '请求超时: ' + full, { retryable: true })); };
@@ -200,49 +266,68 @@ class PmCompat {
     try {
       return JSON.parse(text);
     } catch (e) {
-      var err = pmError('UPSTREAM_ERROR', '响应不是合法 JSON: ' + url);
+      var err = pmError('PARSE_ERROR', '响应不是合法 JSON: ' + url);
       err.bodySnippet = String(text).slice(0, 200);
       throw err;
     }
   }
 
+  /**
+   * 统一请求入口，始终返回 `{ status, headers, data }`。
+   * `opts.responseType` 决定 `data` 的形态：`json`（默认）/ `text` / `base64`。
+   */
+  function httpRequest(method, url, opts) {
+    var o = {};
+    if (opts) {
+      for (var k in opts) {
+        if (has(opts, k)) o[k] = opts[k];
+      }
+    }
+    var responseType = o.responseType || 'json';
+    if (responseType !== 'json' && responseType !== 'text' && responseType !== 'base64') {
+      return Promise.reject(pmError('UNSUPPORTED', '不支持的 responseType: ' + responseType + '，可选 json / text / base64'));
+    }
+    var binary = responseType === 'base64';
+    var redirect = o.redirect || 'follow';
+    if (redirect !== 'follow' && redirect !== 'manual') {
+      return Promise.reject(pmError('UNSUPPORTED', '不支持的 redirect: ' + redirect + '，可选 follow / manual'));
+    }
+    o.redirect = redirect;
+    o.withHeaders = true;
+    var verb = String(method || 'GET').toUpperCase();
+    var pending = binary ? httpBinary(verb, url, o) : httpText(verb, url, o);
+    return pending.then(function (res) {
+      var data;
+      if (binary) {
+        data = res.bytes;
+      } else if (responseType === 'text') {
+        data = res.text;
+      } else {
+        data = parseJson(res.text, url);
+      }
+      return { status: res.status, headers: res.headers, data: data };
+    });
+  }
+
   var http = {
-    getJson: function (url, opts) {
-      return httpText('GET', url, opts).then(function (t) { return parseJson(t, url); });
-    },
-    getText: function (url, opts) { return httpText('GET', url, opts); },
-    postJson: function (url, body, opts) {
-      var o = opts || {}; o.body = body;
-      return httpText('POST', url, o).then(function (t) { return parseJson(t, url); });
-    },
-    postForm: function (url, fields, opts) {
-      var o = opts || {};
-      var parts = [];
-      if (fields) {
-        for (var k in fields) {
-          if (!has(fields, k)) continue;
-          parts.push(encodeURIComponent(k) + '=' + encodeURIComponent(String(fields[k])));
+    /** GET，返回 `{ status, headers, data }`。 */
+    get: function (url, opts) { return httpRequest('GET', url, opts); },
+    /**
+     * POST，返回 `{ status, headers, data }`。
+     * body 为对象时默认序列化为 JSON；`opts.form` 为 true 时编码为 x-www-form-urlencoded。
+     */
+    post: function (url, body, opts) {
+      var o = {};
+      if (opts) {
+        for (var k in opts) {
+          if (has(opts, k)) o[k] = opts[k];
         }
       }
-      o.body = parts.join('&');
-      o.headers = o.headers || {};
-      if (!o.headers['Content-Type'] && !o.headers['content-type']) {
-        o.headers['Content-Type'] = 'application/x-www-form-urlencoded';
-      }
-      return httpText('POST', url, o).then(function (t) { return parseJson(t, url); });
+      o.body = body;
+      return httpRequest('POST', url, o);
     },
-    request: function (method, url, opts) {
-      var o = opts || {};
-      return httpText((method || 'GET').toUpperCase(), url, o).then(function (t) {
-        try { return JSON.parse(t); } catch (e) { return t; }
-      });
-    },
-    /** 读取二进制响应，返回 base64（用于解密上游加密响应）。 */
-    getBytes: function (url, opts) { return httpBinary('GET', url, opts); },
-    postBytes: function (url, body, opts) {
-      var o = opts || {}; o.body = body;
-      return httpBinary('POST', url, o);
-    }
+    /** 逃生口：任意方法，参数与返回同 get/post。 */
+    request: function (method, url, opts) { return httpRequest(method, url, opts); }
   };
 
   // 加密统一复用 LX 已有的宿主桥（sendMessage 同步调用 Dart 侧 LxCrypto），
@@ -354,6 +439,10 @@ class PmCompat {
     md5: function (text) {
       return pmCallBridge('lxMd5', { data: pmUtf8ToB64(String(text)) });
     },
+    /** 文本 SHA-1，返回 hex。 */
+    sha1: function (text) {
+      return pmCallBridge('lxSha1', { data: pmUtf8ToB64(String(text)) });
+    },
     /** AES 加密文本，返回 base64 密文；mode 默认 aes-128-cbc。 */
     aesEncrypt: function (text, key, iv, mode) {
       return pmCallBridge('lxAesEncrypt', {
@@ -446,8 +535,53 @@ class PmCompat {
     };
   }
 
-  function sanitizeSettings(config, raw) {
-    var out = {};
+  // 持久化存储：宿主按插件 id 落盘，这里只做同步转发与错误封装。
+  function pmStorageRequest(payload) {
+    var text;
+    try {
+      text = JSON.stringify(payload);
+    } catch (e) {
+      throw pmError('STORAGE_ERROR', 'value 必须是 JSON 可序列化值');
+    }
+    var raw = sendMessage('pmStorage', text);
+    var res;
+    try {
+      res = JSON.parse(String(raw));
+    } catch (e) {
+      throw pmError('STORAGE_ERROR', '存储桥返回了非法数据');
+    }
+    if (!res || res.ok !== true) {
+      throw pmError(
+        (res && res.code) || 'STORAGE_ERROR',
+        (res && res.message) || '存储操作失败'
+      );
+    }
+    return res.value;
+  }
+
+  var storage = {
+    get: function (key) {
+      if (key === undefined || key === null) throw pmError('STORAGE_ERROR', 'key 不能为空');
+      return pmStorageRequest({ op: 'get', key: String(key) });
+    },
+    set: function (key, value) {
+      if (key === undefined || key === null) throw pmError('STORAGE_ERROR', 'key 不能为空');
+      if (value === undefined) throw pmError('STORAGE_ERROR', 'value 必须是 JSON 可序列化值');
+      return pmStorageRequest({ op: 'set', key: String(key), value: value });
+    },
+    remove: function (key) {
+      if (key === undefined || key === null) throw pmError('STORAGE_ERROR', 'key 不能为空');
+      return pmStorageRequest({ op: 'remove', key: String(key) });
+    },
+    keys: function () {
+      return pmStorageRequest({ op: 'keys' }) || [];
+    },
+    clear: function () {
+      pmStorageRequest({ op: 'clear' });
+    }
+  };
+
+  function sanitizeSettings(config, raw) {    var out = {};
     var schema = (config && Array.isArray(config.settings)) ? config.settings : [];
     for (var i = 0; i < schema.length; i++) {
       var item = schema[i];
@@ -471,6 +605,7 @@ class PmCompat {
       http: http,
       crypto: crypto,
       cache: makeCache(sourceKey || ''),
+      storage: storage,
       log: {
         info: function () { try { sendMessage('pluginLog', JSON.stringify(['info'].concat([].slice.call(arguments)))); } catch (e) {} },
         warn: function () { try { sendMessage('pluginLog', JSON.stringify(['warn'].concat([].slice.call(arguments)))); } catch (e) {} },

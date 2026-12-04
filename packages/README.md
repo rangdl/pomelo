@@ -27,10 +27,11 @@ git pull
 cd packages/pomelo-plugin
 npm install
 npm run build        # 生成 dist/plugin.js（模板）
-npm run build:kugou  # 生成 dist/kugou.js（酷狗插件）
+npm run build:kugou  # 生成 dist/kugou.js（酷狗音乐）与 dist/kugou-concept.js（酷狗概念版）
 npm test
 ```
 
-仓库已包含构建产物 `dist/`，也可以直接用 Pomelo 导入 `dist/kugou.js`。
+仓库已包含构建产物 `dist/`，也可以直接用 Pomelo 导入 `dist/kugou.js` 或 `dist/kugou-concept.js`。
+两个插件各自独立实现，平台参数不同。
 
 插件规范见 [plugin-format.md](https://github.com/rangdl/pomelo-plugin/blob/main/docs/plugin-format.md)。

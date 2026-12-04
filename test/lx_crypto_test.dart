@@ -17,6 +17,17 @@ void main() {
     });
   });
 
+  group('sha1Hex', () {
+    test('与标准 SHA-1 一致', () {
+      expect(LxCrypto.sha1Hex('abc'), 'a9993e364706816aba3e25717850c26c9cd0d89d');
+      expect(LxCrypto.sha1Hex(''), 'da39a3ee5e6b4b0d3255bfef95601890afd80709');
+      expect(
+        LxCrypto.sha1Bytes([0x61, 0x62, 0x63]),
+        'a9993e364706816aba3e25717850c26c9cd0d89d',
+      );
+    });
+  });
+
   group('aesEncryptBase64', () {
     const key = '1234567890123456'; // 16 字节
     final keyB64 = base64.encode(utf8.encode(key));

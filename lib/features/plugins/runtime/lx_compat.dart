@@ -78,6 +78,16 @@ class LxCompat {
       return LxCrypto.md5Hex(input);
     });
 
+    js.onMessage('lxSha1', (dynamic args) {
+      final payload = _asMap(args);
+      final data = payload['data'];
+      if (data is String) return LxCrypto.sha1Bytes(base64.decode(data));
+      final input = (args is List && args.isNotEmpty)
+          ? '${args.first}'
+          : '$args';
+      return LxCrypto.sha1Hex(input);
+    });
+
     js.onMessage('lxAesEncrypt', (dynamic args) {
       final payload = _asMap(args);
       return LxCrypto.aesEncryptBase64(
