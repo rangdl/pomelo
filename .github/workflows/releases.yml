@@ -18,7 +18,7 @@ name: releases
 #   的 PAT），用于发版后触发巨魔源刷新；未配置则跳过该步骤。
 on:
   push:
-    # 只认发版 tag。main 的普通推送只触发 analyze，不构建安装包。
+    # 只认发版 tag。main 的普通推送不触发任何 CI；需要校验时手动跑 analyze。
     tags: ['v*']
   # 发布相关的手动触发（需要出安装包时用）。
   workflow_dispatch:
