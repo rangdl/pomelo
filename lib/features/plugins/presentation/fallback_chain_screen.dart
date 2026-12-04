@@ -441,7 +441,7 @@ class _ChainViewState extends ConsumerState<_ChainView> {
                         children: [
                           Flexible(
                             child: Text(
-                              p.platform,
+                              p.displayName,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: inactive
@@ -589,7 +589,7 @@ class _CandidateRow extends StatelessWidget {
       onChanged: (v) => onChanged(v ?? false),
       controlAffinity: ListTileControlAffinity.leading,
       title: Text(
-        plugin.platform,
+        plugin.displayName,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),

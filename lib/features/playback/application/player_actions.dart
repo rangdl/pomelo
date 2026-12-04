@@ -1362,7 +1362,7 @@ class PlayerActions {
         // 主插件已失败（或被禁用），接下来换插件兜底：同步进度文案。
         onStage?.call(const FallbackStage(pluginName: ''));
         for (final (i, candidate) in candidates.indexed) {
-          onPlugin?.call(candidate.platform, i + 1, candidates.length);
+          onPlugin?.call(candidate.displayName, i + 1, candidates.length);
           try {
             final source = await _resolveWith(
               candidate,

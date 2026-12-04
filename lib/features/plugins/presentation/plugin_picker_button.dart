@@ -30,7 +30,7 @@ class PluginPickerButton extends ConsumerWidget {
         onPressed: () => _pick(context, ref, plugins, current),
         icon: const Icon(Icons.extension_rounded, size: 16),
         label: Text(
-          current.platform,
+          current.displayName,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
@@ -58,7 +58,7 @@ class PluginPickerButton extends ConsumerWidget {
         for (final plugin in plugins)
           SelectionOption(
             value: plugin.id,
-            label: plugin.platform,
+            label: plugin.displayName,
             icon: Icons.extension_rounded,
           ),
       ],

@@ -261,7 +261,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
                   ),
                 const Spacer(),
                 Text(
-                  current.platform,
+                  current.displayName,
                   style: TextStyle(
                     fontSize: AppText.compact,
                     color: Theme.of(context).colorScheme.onSurfaceVariant,

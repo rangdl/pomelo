@@ -109,7 +109,7 @@ class _PluginManagerScreenState extends ConsumerState<PluginManagerScreen> {
       for (final p in importable)
         for (final key in const ['importMusicSheet', 'importMusicItem'])
           for (final text in p.hints[key] ?? const <String>[])
-            if (text.trim().isNotEmpty) (p.platform, text.trim()),
+            if (text.trim().isNotEmpty) (p.displayName, text.trim()),
     ];
     final url = await showAppModal<String>(
       context: context,
@@ -345,7 +345,7 @@ class _PluginManagerScreenState extends ConsumerState<PluginManagerScreen> {
         : (loaded.isLxCompat ? 'LX' : 'MusicFree');
     final lines = <(String, String)>[
       ('格式', format),
-      ('名称', loaded.isPm ? loaded.platform : loaded.platform),
+      ('名称', loaded.platform),
       ('版本', loaded.version.isEmpty ? '未知' : loaded.version),
       ('作者', loaded.author.isEmpty ? '未知' : loaded.author),
       (
@@ -438,7 +438,7 @@ class _PluginManagerScreenState extends ConsumerState<PluginManagerScreen> {
     final confirmed = await showAppModal<bool>(
       context: context,
       title: '发现新版本 ${update.version}',
-      body: (ctx) => Text(update!.log ?? '是否更新 ${plugin.platform}？'),
+      body: (ctx) => Text(update!.log ?? '是否更新 ${plugin.displayName}？'),
       actions: (ctx) => [
         // 更新地址未必是 JS 直链，也允许直接到浏览器里查看发布页。
         if (srcUrl != null && srcUrl.isNotEmpty)
@@ -466,7 +466,7 @@ class _PluginManagerScreenState extends ConsumerState<PluginManagerScreen> {
         fallbackName: plugin.platform,
       );
       ref.invalidate(pluginRuntimeProvider(r.id));
-      if (mounted) _toast('已更新: ${plugin.platform}');
+      if (mounted) _toast('已更新: ${plugin.displayName}');
     });
   }
 
@@ -493,7 +493,7 @@ class _PluginManagerScreenState extends ConsumerState<PluginManagerScreen> {
     final confirmed = await showAppConfirm(
       context: context,
       title: '删除插件',
-      message: '确定删除「${p.platform}」吗？删除后其配置与音源信息将一并移除。',
+      message: '确定删除「${p.displayName}」吗？删除后其配置与音源信息将一并移除。',
       confirmLabel: '删除',
       danger: true,
     );
@@ -820,7 +820,7 @@ class _PluginCard extends StatelessWidget {
                               children: [
                                 Flexible(
                                   child: Text(
-                                    plugin.platform,
+                                    plugin.displayName,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(

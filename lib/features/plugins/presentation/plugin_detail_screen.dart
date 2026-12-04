@@ -235,7 +235,7 @@ class _PluginDetailScreenState extends ConsumerState<PluginDetailScreen> {
     final effective = effectiveSourceKeys(plugin);
 
     return Scaffold(
-      appBar: AppBar(title: Text(plugin.platform)),
+      appBar: AppBar(title: Text(plugin.displayName)),
       body: CenteredMaxWidth(
         child: ListView(
           padding: const EdgeInsets.fromLTRB(

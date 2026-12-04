@@ -37,7 +37,7 @@ class _PluginAbilitiesScreenState extends ConsumerState<PluginAbilitiesScreen> {
           .run(plugin)
           .timeout(const Duration(seconds: 60));
       ref.read(pluginCheckResultsProvider.notifier).put(report);
-      TopToast.show('${plugin.platform}：${report.passed}/${report.total} 项可用');
+      TopToast.show('${plugin.displayName}：${report.passed}/${report.total} 项可用');
     } catch (e) {
       TopToast.error('检查失败: $e');
     } finally {
@@ -106,7 +106,7 @@ class _PluginAbilitiesScreenState extends ConsumerState<PluginAbilitiesScreen> {
               children: [
                 SettingsItem(
                   icon: Icons.extension_rounded,
-                  title: plugin.platform,
+                  title: plugin.displayName,
                   subtitle:
                       '${plugin.displayOrigin.label} · '
                       '${plugin.version.isEmpty ? '版本未知' : 'v${plugin.version}'}',

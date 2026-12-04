@@ -110,6 +110,10 @@ class PluginRecord {
 
   /// 身份标识（自有格式=导出 platform，LX=脚本名）
   String platform;
+
+  /// 界面展示名：优先用顶层 `name`，历史数据缺失时回退 `platform`。
+  String get displayName => name.trim().isNotEmpty ? name : platform;
+
   String version;
   String description;
   String author;
