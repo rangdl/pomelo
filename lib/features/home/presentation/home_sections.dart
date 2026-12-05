@@ -155,11 +155,12 @@ class _CoverStrip extends StatelessWidget {
   final List<MediaItem> items;
   final void Function(MediaItem item) onOpen;
 
-  /// 封面边长与文字区的实际高度（用固定尺寸而不是比例，避免不同屏幕下
-  /// 网格单元格被算矮导致 PosterCard 溢出）。
-  static const double _coverSize = 112;
-  static const double _textHeight = 46;
-  static const double _cellHeight = _coverSize + _textHeight;
+  /// 单元格比例：封面是正方形，下方是标题 + 副标题两行文字。
+  ///
+  /// 不再写死像素尺寸——那样网格算出的高度（宽度 / childAspectRatio）
+  /// 会和内容不一致，InkWell 的高亮框就会比卡片大一圈、右下露出灰边。
+  /// 0.72 与 mediaGridDelegate 的默认值一致，封面 1:1 后文字区约 40。
+  static const double _cellAspectRatio = 0.72;
 
   /// 最多铺两行；一行能放几个由窗口分级决定，放不下的去「更多」。
   static const int _maxRows = 2;
@@ -178,31 +179,21 @@ class _CoverStrip extends StatelessWidget {
         crossAxisCount: columns,
         mainAxisSpacing: AppSpacing.gridGap,
         crossAxisSpacing: AppSpacing.gridGap,
-        childAspectRatio: _coverSize / (_cellHeight + 8),
+        childAspectRatio: _cellAspectRatio,
       ),
       itemCount: visible.length,
-      itemBuilder: (context, i) => _Cell(
-        item: visible[i],
-        size: _coverSize,
-        height: _cellHeight,
-        onOpen: onOpen,
-      ),
+      itemBuilder: (context, i) => _Cell(item: visible[i], onOpen: onOpen),
     );
   }
 }
 
-/// 单个封面格：固定封面边长 + 标题/副标题，尺寸由外部给定。
+/// 单个封面格：正方形封面 + 标题/副标题。
+///
+/// 尺寸完全由网格单元格决定，内部不再写死宽高，保证点击高亮框与内容一致。
 class _Cell extends StatelessWidget {
-  const _Cell({
-    required this.item,
-    required this.size,
-    required this.height,
-    required this.onOpen,
-  });
+  const _Cell({required this.item, required this.onOpen});
 
   final MediaItem item;
-  final double size;
-  final double height;
   final void Function(MediaItem item) onOpen;
 
   @override
@@ -210,60 +201,69 @@ class _Cell extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final cover = item.artwork;
     final desc = item.description;
-    return SizedBox(
-      width: size,
-      height: height,
-      child: InkWell(
-        onTap: () => onOpen(item),
-        borderRadius: AppRadius.cardBorder,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ClipRRect(
-              borderRadius: AppRadius.cardBorder,
-              child: SizedBox(
-                width: size,
-                height: size,
-                child: cover.isEmpty
-                    ? ColoredBox(
-                        color: scheme.surfaceContainerHigh,
-                        child: Icon(
-                          Icons.leaderboard_rounded,
-                          size: 32,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      )
-                    : CoverImage(
-                        url: cover,
-                        decodeWidth: size,
-                        icon: Icons.leaderboard_rounded,
-                        iconSize: 32,
-                      ),
-              ),
-            ),
-            const SizedBox(height: AppSpacing.xs + 2),
-            Text(
-              item.title.isEmpty ? '未命名' : item.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: AppText.cardTitle,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            if (desc.isNotEmpty)
-              Text(
-                desc,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: AppText.compact,
-                  color: scheme.onSurfaceVariant,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final size = constraints.maxWidth;
+        // 用 Material + clipBehavior 把 hover/highlight 一起裁成圆角：
+        // InkWell 的 borderRadius 只作用于水波纹，高亮层仍是矩形，
+        // 桌面端悬停时会在卡片外露出一圈灰色方块。
+        return Material(
+          type: MaterialType.transparency,
+          borderRadius: AppRadius.cardBorder,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => onOpen(item),
+            borderRadius: AppRadius.cardBorder,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ClipRRect(
+                  borderRadius: AppRadius.cardBorder,
+                  child: SizedBox(
+                    width: size,
+                    height: size,
+                    child: cover.isEmpty
+                        ? ColoredBox(
+                            color: scheme.surfaceContainerHigh,
+                            child: Icon(
+                              Icons.leaderboard_rounded,
+                              size: 32,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          )
+                        : CoverImage(
+                            url: cover,
+                            decodeWidth: size,
+                            icon: Icons.leaderboard_rounded,
+                            iconSize: 32,
+                          ),
+                  ),
                 ),
-              ),
-          ],
-        ),
-      ),
+                const SizedBox(height: AppSpacing.xs + 2),
+                Text(
+                  item.title.isEmpty ? '未命名' : item.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: AppText.cardTitle,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (desc.isNotEmpty)
+                  Text(
+                    desc,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: AppText.compact,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }
