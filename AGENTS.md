@@ -18,9 +18,11 @@ Isolate 里的 QuickJS 引擎中，支持自有的 PM 格式以及 MusicFree、�
 
 ## 提交信息
 
-严格按 [.trae/rules/git-commit-message.md](.trae/rules/git-commit-message.md) 的格式：
-`<类型>: <描述>`，中文，短而准。类型限 `feat` / `fix` / `docs` / `refactor` / `test`。
-发版提交用 `chore(release): x.y.z+build`。
+严格按 [.trae/rules/git-commit-message.md](.trae/rules/git-commit-message.md)：
+中文，`<类型>(<范围>): <描述>`。
+
+类型与范围**只在规则文件里定义**，不要在这里再列一份——两处各写一份正是之前
+`chore` / `chore(release)` 被漏掉的原因。发版提交是 `chore(release): x.y.z+build`。
 
 ## 动手前先读
 
