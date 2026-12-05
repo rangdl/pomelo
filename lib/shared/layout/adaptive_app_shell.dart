@@ -391,19 +391,29 @@ class _GlassBottomNavigation extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     // SafeArea:全面屏手势机型上玻璃条不能压到手势区。
+    // 宽度与迷你播放胶囊共用 floatingMaxWidth,两侧留白也一致。
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.only(bottom: 6),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            NavBarCapsule(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.floatingSideInset,
+          0,
+          AppSpacing.floatingSideInset,
+          6,
+        ),
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              maxWidth: AppSpacing.floatingMaxWidth,
+            ),
+            child: NavBarCapsule(
               destinations: destinations,
               currentIndex: currentIndex,
               onTap: onTap,
             ),
-          ],
+          ),
         ),
       ),
     );

@@ -66,7 +66,12 @@
 列表页整体用 `AppSpacing.pagePadding`,分组间 `SizedBox(height: AppSpacing.xl)`。
 
 圆角:`AppRadius` badge8(图标块 28×28、chip、封面)/ card12(分组卡、输入框、封面)/
-floating16(浮动卡)/ glass26(仅底栏与迷你播放胶囊)/ sheet28(弹层顶角)。
+floating16(浮动卡)/ glass26(迷你播放胶囊)/ sheet28(弹层顶角)。
+底部导航胶囊的外框圆角**随高度自适应**(= 高度/2),与内部选中指示器同心;
+高度调大后不再固定 26,否则内外曲率会不一致。
+
+底部浮层宽度:导航胶囊与迷你播放胶囊共用 `AppSpacing.floatingMaxWidth`(760),
+两侧留白共用 `AppSpacing.floatingSideInset`,两者必须同宽。
 
 分隔线缩进:`GroupCard.dividerIndent` 必须用令牌——
 `AppSpacing.dividerIndentSettings` 46(`SettingsItem`:8 + 28 + 10);

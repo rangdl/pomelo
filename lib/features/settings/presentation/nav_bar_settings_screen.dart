@@ -77,16 +77,13 @@ class _NavBarSettingsScreenState extends ConsumerState<NavBarSettingsScreen> {
                 SizedBox(
                   height: 120,
                   child: Center(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: NavBarCapsule(
-                        destinations: appNavDestinations,
-                        currentIndex: _previewIndex,
-                        // 真实可点：点击即切换预览选中项并播放动画。
-                        onTap: (i) => setState(() => _previewIndex = i),
-                        metrics: metrics,
-                        style: style,
-                      ),
+                    child: NavBarCapsule(
+                      destinations: appNavDestinations,
+                      currentIndex: _previewIndex,
+                      // 真实可点：点击即切换预览选中项并播放动画。
+                      onTap: (i) => setState(() => _previewIndex = i),
+                      metrics: metrics,
+                      style: style,
                     ),
                   ),
                 ),
@@ -125,7 +122,7 @@ class _NavBarSettingsScreenState extends ConsumerState<NavBarSettingsScreen> {
                   label: '单项宽度',
                   value: metrics.itemWidth,
                   min: 40,
-                  max: 120,
+                  max: NavBarMetrics.maxItemWidth,
                   unit: 'px',
                   onChanged: (v) => notifier.patch(itemWidth: v),
                 ),

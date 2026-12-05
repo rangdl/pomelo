@@ -19,11 +19,8 @@ class PluginStorageException implements Exception {
 /// 只在插件 worker Isolate 内创建和使用，存储目录由主 Isolate 传入；
 /// 卸载插件时通过 [deleteFor] 清理文件。
 class PluginStorage {
-  PluginStorage(
-    Directory root,
-    String pluginId, {
-    this.onWarn,
-  }) : _file = File('${root.path}/${fileNameFor(pluginId)}') {
+  PluginStorage(Directory root, String pluginId, {this.onWarn})
+    : _file = File('${root.path}/${fileNameFor(pluginId)}') {
     try {
       root.createSync(recursive: true);
     } catch (_) {
@@ -118,7 +115,9 @@ class PluginStorage {
   /// 把损坏文件改名留存，方便排查，不阻塞插件继续运行。
   void _quarantine() {
     try {
-      _file.renameSync('${_file.path}.corrupt-${DateTime.now().millisecondsSinceEpoch}');
+      _file.renameSync(
+        '${_file.path}.corrupt-${DateTime.now().millisecondsSinceEpoch}',
+      );
     } catch (_) {
       // 改名失败也无妨：下次写入会覆盖。
     }
@@ -168,9 +167,7 @@ class PluginStorage {
       throw const PluginStorageException('value 必须是 JSON 可序列化值');
     }
     if (utf8.encode(text).length > maxValueBytes) {
-      throw const PluginStorageException(
-        '单个值超过 ${maxValueBytes ~/ 1024}KB 限制',
-      );
+      throw const PluginStorageException('单个值超过 ${maxValueBytes ~/ 1024}KB 限制');
     }
   }
 

@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/material.dart';
@@ -6,7 +7,6 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import '../settings/nav_animation.dart';
 import '../settings/nav_bar_style.dart';
-import '../ui/tokens.dart';
 
 /// 底部导航胶囊（真实导航与设置页预览共用同一份实现）。
 ///
@@ -94,63 +94,88 @@ class _NavBarCapsuleState extends ConsumerState<NavBarCapsule>
       _controller.duration = _durationFor(style);
     }
 
-    return GlassContainer(
-      shape: const LiquidRoundedSuperellipse(borderRadius: AppRadius.glass),
-      padding: EdgeInsets.all(metrics.inset),
-      child: AnimatedBuilder(
-        animation: _controller,
-        builder: (context, _) {
-          final tween = NavIndicatorTween(
-            style: style,
-            fromIndex: _from,
-            toIndex: widget.currentIndex,
-            controller: _controller,
-          );
-          return SizedBox(
-            height: metrics.height - metrics.inset * 2,
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  child: CustomPaint(
-                    painter: _IndicatorPainter(
-                      tween: tween,
-                      cellWidth: metrics.itemWidth,
-                      cellHeight: metrics.height - metrics.inset * 2,
-                      inset: metrics.inset,
-                      color: accent.withValues(alpha: 0.16),
-                    ),
-                  ),
-                ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (final (i, (icon, label))
-                        in widget.destinations.indexed)
-                      SizedBox(
-                        width: metrics.itemWidth,
-                        child: _NavItem(
-                          icon: icon,
-                          label: label,
-                          // 距离指示器中心越近越「选中」，与动画同步。
-                          emphasis: (1 - (tween.index - i).abs()).clamp(
-                            0.0,
-                            1.0,
+    // 外框圆角与选中指示器同心：指示器相对外框内缩 2×inset，
+    // 因此外框半径 = 指示器半径 + 2×inset = 高度 / 2。
+    // 固定用 AppRadius.glass 时，高度调大后内层会先变成胶囊、外框仍是 26，
+    // 两者曲率就对不上了。
+    final outerRadius = metrics.height / 2;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // 与迷你播放胶囊共用同一可用宽度；宽度不足时按格数均分，
+        // 避免「单项宽度」调大后撑破屏幕。
+        final maxWidth = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : metrics.itemWidth * widget.destinations.length +
+                  metrics.inset * 2;
+        final count = widget.destinations.length;
+        final fitWidth = (maxWidth - metrics.inset * 2) / count;
+        final itemWidth = math.min(metrics.itemWidth, fitWidth);
+        // 显式算出胶囊宽度，不依赖父级收缩（UnconstrainedBox 会把内容撑开）。
+        final capsuleWidth = itemWidth * count + metrics.inset * 2;
+
+        return SizedBox(
+          width: capsuleWidth,
+          child: GlassContainer(
+            shape: LiquidRoundedSuperellipse(borderRadius: outerRadius),
+            padding: EdgeInsets.all(metrics.inset),
+            child: AnimatedBuilder(
+              animation: _controller,
+              builder: (context, _) {
+                final tween = NavIndicatorTween(
+                  style: style,
+                  fromIndex: _from,
+                  toIndex: widget.currentIndex,
+                  controller: _controller,
+                );
+                return SizedBox(
+                  height: metrics.height - metrics.inset * 2,
+                  child: Stack(
+                    children: [
+                      Positioned.fill(
+                        child: CustomPaint(
+                          painter: _IndicatorPainter(
+                            tween: tween,
+                            cellWidth: itemWidth,
+                            cellHeight: metrics.height - metrics.inset * 2,
+                            inset: metrics.inset,
+                            color: accent.withValues(alpha: 0.16),
                           ),
-                          metrics: metrics,
-                          color: accent,
-                          idleColor: scheme.onSurfaceVariant,
-                          onTap: widget.onTap == null
-                              ? null
-                              : () => widget.onTap!(i),
                         ),
                       ),
-                  ],
-                ),
-              ],
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final (i, (icon, label))
+                              in widget.destinations.indexed)
+                            SizedBox(
+                              width: itemWidth,
+                              child: _NavItem(
+                                icon: icon,
+                                label: label,
+                                // 距离指示器中心越近越「选中」，与动画同步。
+                                emphasis: (1 - (tween.index - i).abs()).clamp(
+                                  0.0,
+                                  1.0,
+                                ),
+                                metrics: metrics,
+                                color: accent,
+                                idleColor: scheme.onSurfaceVariant,
+                                onTap: widget.onTap == null
+                                    ? null
+                                    : () => widget.onTap!(i),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+              },
             ),
-          );
-        },
-      ),
+          ),
+        );
+      },
     );
   }
 }

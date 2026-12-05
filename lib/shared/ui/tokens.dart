@@ -34,6 +34,14 @@ abstract final class AppSpacing {
 
   /// 封面网格间距。
   static const double gridGap = md;
+
+  /// 底部浮层(导航胶囊、迷你播放胶囊)的最大宽度。
+  ///
+  /// 两者必须用同一个值,否则在平板上会出现一条宽一条窄。
+  static const double floatingMaxWidth = 760;
+
+  /// 底部浮层与屏幕左右边缘的留白。
+  static const double floatingSideInset = md;
 }
 
 abstract final class AppRadius {

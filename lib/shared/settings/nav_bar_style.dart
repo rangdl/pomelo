@@ -19,6 +19,12 @@ class NavBarMetrics {
   /// 胶囊整体高度（含内边距）。
   final double height;
 
+  /// 单个标签的宽度上限。
+  ///
+  /// 取值要能让胶囊撑满 [AppSpacing.floatingMaxWidth]：三格 × 该值
+  /// 必须 ≥ 760，否则「单项宽度拉满」也追不上迷你播放胶囊的宽度。
+  static const double maxItemWidth = 260;
+
   /// 单个标签的宽度。
   final double itemWidth;
 
@@ -106,7 +112,7 @@ class NavBarMetrics {
 
     return NavBarMetrics(
       height: read('height', base.height, min: 36, max: 96),
-      itemWidth: read('itemWidth', base.itemWidth, min: 40, max: 120),
+      itemWidth: read('itemWidth', base.itemWidth, min: 40, max: maxItemWidth),
       inset: read('inset', base.inset, min: 0, max: 16),
       iconSize: read('iconSize', base.iconSize, min: 12, max: 32),
       fontSize: read('fontSize', base.fontSize, min: 8, max: 18),
