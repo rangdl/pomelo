@@ -1,28 +1,61 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+
 import '../runtime/pomelo_plugin_runtime.dart';
 import 'plugin_source.dart';
 
-/// PM 支持的 API 版本。
-const int kPmApiVersion = 1;
+/// PM 支持的插件 API 版本（三段式）。
+///
+/// 与宿主 App 版本无关：宿主在同一个 major 内向后兼容，插件声明更高的
+/// minor 时要求升级 App，patch 位宿主忽略。
+const String kPmApiVersion = '2.0.0';
 
-/// 14 个方法名，与 docs/plugin-format.md 第 6 节一致。
-const List<String> kPmMethods = [
-  'search',
-  'getMediaSource',
-  'getLyric',
-  'getMusicInfo',
-  'getMusicComments',
-  'getTopLists',
-  'getTopListDetail',
-  'getRecommendSheetTags',
-  'getRecommendSheetsByTag',
-  'getMusicSheetInfo',
-  'getArtistWorks',
-  'getAlbumInfo',
-  'importMusicSheet',
-  'importMusicItem',
-];
+/// 权限：插件**向宿主索要**的资源。安装时展示，运行时按声明放行。
+///
+/// - `network`：发起 HTTP 请求（`ctx.http`）
+/// - `cache`：读写运行时缓存（`ctx.cache`，闲置即失效，不跨重启）
+/// - `storage`：读写持久化存储（`ctx.storage`，跨重启保留，有配额）
+/// - `auth`：读取登录凭据（`ctx.auth`）
+const List<String> kPmPermissions = ['network', 'cache', 'storage', 'auth'];
 
-/// 可选的登录方法名，与 docs/plugin-format.md 6.1 一致。
+/// 能力：插件**向宿主提供**的功能分组，每组对应若干方法。
+///
+/// 这是面向用户与 UI 的粗粒度概括（搜索、取链、歌词……），安装预览按它分组展示。
+/// 组内方法实现任意一个即可声明该能力；`login` 例外，必须实现
+/// `loginStart` 与 `loginPoll`（见 6.1 节）。
+const Map<String, List<String>> kPmCapabilities = {
+  'search': ['search'],
+  'playback': ['getMediaSource'],
+  'lyric': ['getLyric'],
+  'trackInfo': ['getMusicInfo'],
+  'comment': ['getMusicComments'],
+  'toplist': ['getTopLists', 'getTopListDetail'],
+  'sheet': [
+    'getRecommendSheetTags',
+    'getRecommendSheetsByTag',
+    'getMusicSheetInfo',
+  ],
+  'recommend': ['getRecommend'],
+  'artist': ['getArtistWorks'],
+  'album': ['getAlbumInfo'],
+  'import': ['importMusicSheet', 'importMusicItem'],
+  'login': [
+    'loginStart',
+    'loginAction',
+    'loginPoll',
+    'loginLogout',
+    'loginRefresh',
+  ],
+  'report': ['reportPlay'],
+};
+
+/// 所有方法名，即 [kPmCapabilities] 的并集，与规范第 6 节一致。
+final List<String> kPmMethods = {
+  for (final methods in kPmCapabilities.values) ...methods,
+}.toList();
+
+/// 可选的登录方法名，与规范 6.1 一致。
 const List<String> kPmLoginMethods = [
   'loginStart',
   'loginAction',
@@ -31,13 +64,22 @@ const List<String> kPmLoginMethods = [
   'loginRefresh',
 ];
 
-/// 标准方法与登录方法之外的可选扩展，与 docs/plugin-format.md 6.2 / 6.3 一致。
+/// 标准方法与登录方法之外的可选扩展，与规范 6.2 / 6.3 一致。
 const List<String> kPmOptionalMethods = ['getRecommend', 'reportPlay'];
 
 const List<String> kPmSearchTypes = ['music', 'sheet', 'artist', 'album'];
 
-final RegExp _idPattern = RegExp(r'^pm\.[a-z0-9]+(\.[a-z0-9-]+)*$');
 final RegExp _versionPattern = RegExp(r'^\d+\.\d+\.\d+$');
+
+/// 插件身份：`name:author` 的 SHA-1 前 8 位，前缀 `pm.`。
+///
+/// 身份不再由插件自报：任何脚本都能自称 `pm.source.kg` 顶掉官方插件，
+/// 也无法阻止两个作者用同一个 id 互相覆盖。改由名字与作者共同决定后，
+/// 插件改名或换作者即视为另一个插件。
+String pmPluginId(String name, String author) {
+  final digest = sha1.convert(utf8.encode('$name:$author')).toString();
+  return 'pm.${digest.substring(0, 8)}';
+}
 
 /// 校验并承载 PM 插件声明。
 ///
@@ -50,6 +92,7 @@ class PomeloDefinition {
     required this.apiVersion,
     required this.author,
     required this.description,
+    required this.permissions,
     required this.capabilities,
     required this.sources,
     required this.settingsSchema,
@@ -65,10 +108,13 @@ class PomeloDefinition {
     this.warning,
   });
 
+  /// 由 [name] 与 [author] 推导，见 [pmPluginId]。
   final String id;
   final String name;
   final String version;
-  final int apiVersion;
+
+  /// 三段式 API 版本，如 `2.0.0`。
+  final String apiVersion;
   final String? minHostVersion;
   final String author;
   final String description;
@@ -79,7 +125,13 @@ class PomeloDefinition {
 
   /// 本次版本的更新说明（`update.log`），宿主发现新版本时展示。
   final String? updateLog;
+
+  /// 向宿主索要的资源，见 [kPmPermissions]。
+  final List<String> permissions;
+
+  /// 向宿主提供的功能分组，见 [kPmCapabilities]。
   final List<String> capabilities;
+
   final List<PluginSource> sources;
   final List<Map<String, dynamic>> settingsSchema;
   final List<Map<String, dynamic>> loginMethods;
@@ -89,27 +141,48 @@ class PomeloDefinition {
   /// 非致命提示（例如同时写入了 module.exports）。
   final String? warning;
 
+  /// 能力对应的实际方法名，用于安装预览与详情页展示。
+  List<String> methodsOf(String capability) =>
+      kPmCapabilities[capability] ?? const [];
+
   /// 解析并校验运行时加载结果。[hostVersion] 为空时跳过 `minHostVersion` 检查。
   static PomeloDefinition from(
     PluginLoadResult result, {
     required String hostVersion,
   }) {
-    final id = result.id.trim();
-    if (!_idPattern.hasMatch(id) || id.length > 64) {
-      throw StateError('插件 id 不合法：$id（需为 pm. 开头的反向域名形式）');
-    }
     final name = result.platform.trim();
     if (name.isEmpty || name.length > 32) {
       throw StateError('插件 name 不合法：需为 1-32 个字符');
     }
+    final author = result.author.trim();
+    if (author.isEmpty) {
+      throw StateError('插件必须声明 author');
+    }
+
     final version = result.version.trim();
     if (!_versionPattern.hasMatch(version)) {
       throw StateError('插件 version 不合法：$version（需为 x.y.z）');
     }
 
-    final apiVersion = result.apiVersion;
-    if (apiVersion != kPmApiVersion) {
-      throw StateError('不支持的插件 API 版本：${apiVersion ?? '未声明'}，请升级 Pomelo');
+    // API 版本：三段式，major 必须与宿主一致；minor 高于宿主说明插件比 App 新。
+    final apiVersion = result.apiVersion?.trim() ?? '';
+    if (!_versionPattern.hasMatch(apiVersion)) {
+      throw StateError(
+        '插件 apiVersion 必须是三段式版本号（如 $kPmApiVersion），当前：'
+        '${apiVersion.isEmpty ? '未声明' : apiVersion}',
+      );
+    }
+    final pluginParts = apiVersion.split('.').map(int.parse).toList();
+    final hostParts = kPmApiVersion.split('.').map(int.parse).toList();
+    if (pluginParts[0] != hostParts[0]) {
+      throw StateError(
+        '不支持的插件 API 版本：$apiVersion（宿主支持 $kPmApiVersion），请升级 Pomelo',
+      );
+    }
+    if (pluginParts[1] > hostParts[1]) {
+      throw StateError(
+        '该插件需要 Pomelo API ≥ $apiVersion，当前 $kPmApiVersion，请升级 App',
+      );
     }
 
     final minHost = result.minHostVersion?.trim();
@@ -135,19 +208,41 @@ class PomeloDefinition {
       }
     }
 
-    final capabilities = result.capabilities;
+    // 权限：只允许已知资源名，重复项去重。
+    final permissions = <String>[];
+    for (final permission in result.permissions) {
+      final key = permission.trim();
+      if (key.isEmpty) continue;
+      if (!kPmPermissions.contains(key)) {
+        throw StateError('未知的权限名：$key（只允许 ${kPmPermissions.join(' / ')}）');
+      }
+      if (!permissions.contains(key)) permissions.add(key);
+    }
+
+    // 能力：只允许已知分组名，且组内至少有一个方法真实导出。
+    final capabilities = <String>[];
+    for (final capability in result.capabilities) {
+      final key = capability.trim();
+      if (key.isEmpty) continue;
+      final methods = kPmCapabilities[key];
+      if (methods == null) {
+        throw StateError(
+          '未知的能力名：$key（只允许 ${kPmCapabilities.keys.join(' / ')}）',
+        );
+      }
+      if (capabilities.contains(key)) continue;
+      if (!methods.any(result.supportedMethods.contains)) {
+        throw StateError('能力 $key 需要实现 ${methods.join(' / ')} 之一，但插件未导出');
+      }
+      if (key == 'login' &&
+          !(result.supportedMethods.contains('loginStart') &&
+              result.supportedMethods.contains('loginPoll'))) {
+        throw StateError('登录能力必须实现 loginStart 与 loginPoll');
+      }
+      capabilities.add(key);
+    }
     if (capabilities.isEmpty) {
       throw StateError('插件必须声明至少一个能力（capabilities）');
-    }
-    for (final method in capabilities) {
-      if (!kPmMethods.contains(method) &&
-          !kPmLoginMethods.contains(method) &&
-          !kPmOptionalMethods.contains(method)) {
-        throw StateError('未知的能力名：$method');
-      }
-      if (!result.supportedMethods.contains(method)) {
-        throw StateError('能力 $method 已在 capabilities 中声明，但插件未实现该方法');
-      }
     }
 
     final loginMethods = result.loginMethods;
@@ -173,14 +268,13 @@ class PomeloDefinition {
           hasActions = true;
         }
       }
-      if (!capabilities.contains('loginStart') ||
-          !capabilities.contains('loginPoll')) {
-        throw StateError('声明了 login 时必须实现 loginStart 与 loginPoll');
+      if (!capabilities.contains('login')) {
+        throw StateError('声明了 login 时必须声明 login 能力');
       }
-      if (hasActions && !capabilities.contains('loginAction')) {
+      if (hasActions && !result.supportedMethods.contains('loginAction')) {
         throw StateError('登录方式包含动作，必须实现 loginAction');
       }
-    } else if (capabilities.any(kPmLoginMethods.contains)) {
+    } else if (capabilities.contains('login')) {
       throw StateError('声明了登录能力，但未提供 login.methods');
     }
 
@@ -205,18 +299,19 @@ class PomeloDefinition {
     final updateLog = update is Map ? '${update['log'] ?? ''}'.trim() : '';
 
     return PomeloDefinition(
-      id: id,
+      id: pmPluginId(name, author),
       name: name,
       version: version,
-      apiVersion: apiVersion!,
+      apiVersion: apiVersion,
       minHostVersion: minHost,
-      author: result.author,
+      author: author,
       description: result.description,
       homepage: result.homepage?.trim(),
       icon: result.icon?.trim(),
       updateUrl: (updateUrl?.isEmpty ?? true) ? null : updateUrl,
       changelogUrl: changelogUrl.isEmpty ? null : changelogUrl,
       updateLog: updateLog.isEmpty ? null : updateLog,
+      permissions: permissions,
       capabilities: capabilities,
       sources: sources,
       settingsSchema: result.settingsSchema,

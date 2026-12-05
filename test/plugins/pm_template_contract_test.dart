@@ -75,10 +75,11 @@ void main() {
       loaded,
       hostVersion: PomeloPluginRuntime.hostVersion,
     );
-    expect(definition.id, 'pm.source.demo');
-    expect(definition.apiVersion, 1);
+    expect(definition.id, pmPluginId('示例音源', 'pomelo'));
+    expect(definition.apiVersion, '2.0.0');
     expect(definition.capabilities, contains('search'));
-    expect(definition.capabilities, contains('getMediaSource'));
+    expect(definition.capabilities, contains('playback'));
+    expect(definition.permissions, contains('network'));
     expect(definition.sources.single.key, 'demo');
     expect(definition.sources.single.isShared, isTrue);
     expect(definition.searchTypes, contains('music'));

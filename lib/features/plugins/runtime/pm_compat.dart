@@ -73,6 +73,23 @@ class PmCompat {
 
   function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
 
+  // 权限声明缺失时只警告，不阻断调用：先观察一段时间，后续版本再改为禁止。
+  // 同一权限只警告一次，避免每次方法调用都刷日志。
+  var warnedPermissions = globalThis.__pm_warnedPerms = globalThis.__pm_warnedPerms || {};
+  function checkPermission(name, api) {
+    var defs = state.defs || [];
+    for (var i = 0; i < defs.length; i++) {
+      var declared = defs[i] && defs[i].permissions;
+      if (Array.isArray(declared) && declared.indexOf(name) >= 0) return;
+    }
+    if (warnedPermissions[name]) return;
+    warnedPermissions[name] = true;
+    try {
+      sendMessage('pluginLog', JSON.stringify(['warn',
+        '插件未声明 ' + name + ' 权限，但调用了 ' + api + '（后续版本将禁止）']));
+    } catch (e) {}
+  }
+
   function pmError(code, message, opts) {
     var e = new Error(message == null ? '' : String(message));
     e.code = code == null ? 'UPSTREAM_ERROR' : String(code);
@@ -277,6 +294,7 @@ class PmCompat {
    * `opts.responseType` 决定 `data` 的形态：`json`（默认）/ `text` / `base64`。
    */
   function httpRequest(method, url, opts) {
+    checkPermission('network', 'ctx.http');
     var o = {};
     if (opts) {
       for (var k in opts) {
@@ -497,6 +515,7 @@ class PmCompat {
     }
     return {
       get: function (key) {
+        checkPermission('cache', 'ctx.cache.get');
         var hit = store[prefix + key];
         if (!hit) return undefined;
         if (hit.expireAt && hit.expireAt <= Date.now()) {
@@ -506,6 +525,7 @@ class PmCompat {
         return hit.value;
       },
       set: function (key, value, ttlMs) {
+        checkPermission('cache', 'ctx.cache.set');
         if (typeof key !== 'string' || key.length > 128) {
           throw new Error('cache key 必须是 ≤128 字符的字符串');
         }
@@ -519,6 +539,7 @@ class PmCompat {
         enforceLimit();
       },
       getOrSet: function (key, ttlMs, factory) {
+        checkPermission('cache', 'ctx.cache.getOrSet');
         var self = this;
         var hit = self.get(key);
         if (hit !== undefined) return Promise.resolve(hit);
@@ -526,8 +547,12 @@ class PmCompat {
           .then(function () { return factory(); })
           .then(function (value) { self.set(key, value, ttlMs); return value; });
       },
-      remove: function (key) { delete store[prefix + key]; },
+      remove: function (key) {
+        checkPermission('cache', 'ctx.cache.remove');
+        delete store[prefix + key];
+      },
       clear: function () {
+        checkPermission('cache', 'ctx.cache.clear');
         for (var k in store) {
           if (has(store, k) && k.indexOf(prefix) === 0) delete store[k];
         }
@@ -561,22 +586,27 @@ class PmCompat {
 
   var storage = {
     get: function (key) {
+      checkPermission('storage', 'ctx.storage.get');
       if (key === undefined || key === null) throw pmError('STORAGE_ERROR', 'key 不能为空');
       return pmStorageRequest({ op: 'get', key: String(key) });
     },
     set: function (key, value) {
+      checkPermission('storage', 'ctx.storage.set');
       if (key === undefined || key === null) throw pmError('STORAGE_ERROR', 'key 不能为空');
       if (value === undefined) throw pmError('STORAGE_ERROR', 'value 必须是 JSON 可序列化值');
       return pmStorageRequest({ op: 'set', key: String(key), value: value });
     },
     remove: function (key) {
+      checkPermission('storage', 'ctx.storage.remove');
       if (key === undefined || key === null) throw pmError('STORAGE_ERROR', 'key 不能为空');
       return pmStorageRequest({ op: 'remove', key: String(key) });
     },
     keys: function () {
+      checkPermission('storage', 'ctx.storage.keys');
       return pmStorageRequest({ op: 'keys' }) || [];
     },
     clear: function () {
+      checkPermission('storage', 'ctx.storage.clear');
       pmStorageRequest({ op: 'clear' });
     }
   };
@@ -597,9 +627,8 @@ class PmCompat {
 
   globalThis.__pm_makeCtx = function (sourceKey) {
     var config = state.defs.length === 1 ? state.defs[0] : {};
-    return {
+    var ctx = {
       settings: sanitizeSettings(config, state.settings || {}),
-      auth: state.auth || null,
       host: state.host,
       sourceKey: sourceKey == null ? undefined : sourceKey,
       http: http,
@@ -613,6 +642,15 @@ class PmCompat {
       },
       error: pmError
     };
+    // auth 用取值器包一层，读取时才判定权限（插件可能拿到 ctx 却不读凭证）。
+    Object.defineProperty(ctx, 'auth', {
+      enumerable: true,
+      get: function () {
+        checkPermission('auth', 'ctx.auth');
+        return state.auth || null;
+      }
+    });
+    return ctx;
   };
 
   var namespace = {

@@ -15,6 +15,7 @@ import '../domain/plugin_definition.dart';
 import '../domain/plugin_record.dart';
 import '../runtime/pomelo_plugin_runtime.dart';
 import 'library_providers.dart';
+import 'plugin_checker.dart';
 import 'plugin_providers.dart';
 
 /// 插件管理页（从设置页进入的全屏二级页）。
@@ -343,16 +344,20 @@ class _PluginManagerScreenState extends ConsumerState<PluginManagerScreen> {
     final format = loaded.isPm
         ? 'PM'
         : (loaded.isLxCompat ? 'LX' : 'MusicFree');
+    // 能力按分组展示（搜索 / 取链播放 / 歌词……），权限单独一行列出索要的资源。
+    final capabilities = loaded.capabilities.map(capabilityLabel).toList();
+    final permissions = loaded.permissions.map(permissionLabel).toList();
     final lines = <(String, String)>[
       ('格式', format),
       ('名称', loaded.platform),
       ('版本', loaded.version.isEmpty ? '未知' : loaded.version),
       ('作者', loaded.author.isEmpty ? '未知' : loaded.author),
+      ('能力', capabilities.isEmpty ? '未声明' : capabilities.join(' · ')),
       (
-        '能力',
-        loaded.capabilities.isEmpty
-            ? '${loaded.supportedMethods.length} 项'
-            : '${loaded.capabilities.length} 项',
+        '权限',
+        permissions.isEmpty
+            ? (loaded.isPm ? '未申请' : '未声明（第三方格式）')
+            : permissions.join(' · '),
       ),
       ('音源', sources.isEmpty ? '无' : sources),
     ];

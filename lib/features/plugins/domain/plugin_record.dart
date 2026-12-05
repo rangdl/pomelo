@@ -91,6 +91,7 @@ class PluginRecord {
     this.format,
     this.apiVersion,
     this.minHostVersion,
+    this.permissions = const [],
     this.capabilities = const [],
     this.sources = const [],
     this.settingsSchema = const [],
@@ -180,13 +181,16 @@ class PluginRecord {
   /// 安装探测写入的格式；老数据为空。
   PluginFormat? format;
 
-  /// PM API 版本。
-  int? apiVersion;
+  /// PM API 版本（三段式，如 `2.0.0`）。
+  String? apiVersion;
 
   /// PM 最低宿主版本。
   String? minHostVersion;
 
-  /// PM 声明实现的能力。
+  /// PM 声明的权限：向宿主索要的资源（`network` / `cache` / `storage` / `auth`）。
+  List<String> permissions;
+
+  /// PM 声明的能力：面向用户的功能分组（`search` / `playback` / ...）。
   List<String> capabilities;
 
   /// PM 音源声明。
@@ -293,6 +297,7 @@ class PluginRecord {
     'format': format?.wire,
     'apiVersion': apiVersion,
     'minHostVersion': minHostVersion,
+    'permissions': permissions,
     'capabilities': capabilities,
     'sources': [for (final s in sources) s.toJson()],
     'settingsSchema': settingsSchema,
@@ -359,10 +364,11 @@ class PluginRecord {
               .toList() ??
           const [],
       format: PluginFormat.fromWire(json['format'] as String?),
-      apiVersion: json['apiVersion'] is num
-          ? (json['apiVersion'] as num).toInt()
-          : null,
+      apiVersion: json['apiVersion'] == null
+          ? null
+          : '${json['apiVersion']}'.trim(),
       minHostVersion: json['minHostVersion'] as String?,
+      permissions: (json['permissions'] as List?)?.cast<String>() ?? const [],
       capabilities: (json['capabilities'] as List?)?.cast<String>() ?? const [],
       sources:
           (json['sources'] as List?)

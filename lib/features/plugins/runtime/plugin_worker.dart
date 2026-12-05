@@ -630,6 +630,9 @@ $source
         'homepage': c['homepage'],
         'icon': c['icon'],
         'update': c['update'],
+        'permissions':
+            (c['permissions'] as List?)?.map((e) => '$e').toList() ??
+            const <String>[],
         'capabilities':
             (c['capabilities'] as List?)?.map((e) => '$e').toList() ??
             const <String>[],

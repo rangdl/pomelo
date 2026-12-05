@@ -43,6 +43,7 @@ class PluginLoadResult {
     this.id = '',
     this.apiVersion,
     this.minHostVersion,
+    this.permissions = const [],
     this.capabilities = const [],
     this.sources = const [],
     this.settingsSchema = const [],
@@ -65,13 +66,16 @@ class PluginLoadResult {
   /// PM 声明的 id；其它格式为空。
   final String id;
 
-  /// PM API 版本。
-  final int? apiVersion;
+  /// PM API 版本（三段式，如 `2.0.0`）。
+  final String? apiVersion;
 
   /// PM 最低宿主版本。
   final String? minHostVersion;
 
-  /// PM 声明实现的能力。
+  /// PM 向宿主索要的权限（`network` / `cache` / `storage` / `auth`）。
+  final List<String> permissions;
+
+  /// PM 向宿主提供的功能分组（`search` / `playback` / ...）。
   final List<String> capabilities;
 
   /// PM 声明的音源。
@@ -341,14 +345,14 @@ class PomeloPluginRuntime {
       isPm: map['isPm'] == true,
       format: format,
       id: pluginId,
-      apiVersion: map['apiVersion'] is int
-          ? map['apiVersion'] as int
-          : (map['apiVersion'] is num
-                ? (map['apiVersion'] as num).toInt()
-                : null),
+      apiVersion: map['apiVersion'] == null
+          ? null
+          : '${map['apiVersion']}'.trim(),
       minHostVersion: map['minHostVersion'] is String
           ? map['minHostVersion'] as String
           : null,
+      permissions:
+          (map['permissions'] as List?)?.map((e) => '$e').toList() ?? const [],
       capabilities:
           (map['capabilities'] as List?)?.map((e) => '$e').toList() ?? const [],
       sources: pmSources,

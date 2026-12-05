@@ -17,6 +17,7 @@ import '../domain/fallback_chain.dart';
 import '../domain/plugin_record.dart';
 import '../domain/source_keys.dart';
 import '../runtime/pomelo_plugin_runtime.dart';
+import 'plugin_checker.dart';
 import 'plugin_providers.dart';
 
 /// 插件设置页：类型、音源标识、兜底相关开关与熔断状态。
@@ -260,6 +261,24 @@ class _PluginDetailScreenState extends ConsumerState<PluginDetailScreen> {
                   subtitle: plugin.version.isEmpty ? '未知' : plugin.version,
                   showChevron: false,
                 ),
+                if (plugin.isPm && plugin.capabilities.isNotEmpty)
+                  SettingsItem(
+                    icon: Icons.auto_awesome_rounded,
+                    title: '能力',
+                    subtitle: plugin.capabilities
+                        .map(capabilityLabel)
+                        .join(' · '),
+                    showChevron: false,
+                  ),
+                if (plugin.isPm && plugin.permissions.isNotEmpty)
+                  SettingsItem(
+                    icon: Icons.shield_outlined,
+                    title: '权限',
+                    subtitle: plugin.permissions
+                        .map(permissionLabel)
+                        .join(' · '),
+                    showChevron: false,
+                  ),
                 // 顺序：先看插件自报什么，再看用户覆盖成什么——
                 // 「声明 → 覆盖」符合阅读习惯，改动前把覆盖放在前面容易误读成默认值。
                 // PM 插件用 sources[].name 展示（比 sourceKeys 的 key 更准确），

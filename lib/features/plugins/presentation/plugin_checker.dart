@@ -50,6 +50,41 @@ final Map<String, String> kPluginAbilityDescs = {
   'loginRefresh': '凭证过期时由宿主自动续期',
 };
 
+/// 权限（PM 的 `permissions` 声明）→ 中文名与说明。
+///
+/// 权限是插件向宿主索要的资源，与 [kCapabilityLabels] 的功能分组是两回事。
+const Map<String, ({String label, String desc})> kPermissionLabels = {
+  'network': (label: '网络请求', desc: '向第三方接口发起 HTTP 请求'),
+  'cache': (label: '运行时缓存', desc: '读写内存缓存，闲置后失效，不跨重启'),
+  'storage': (label: '持久化存储', desc: '跨重启保存数据，有容量上限'),
+  'auth': (label: '登录凭据', desc: '读取宿主托管的登录凭证'),
+};
+
+/// 能力（PM 的 `capabilities` 声明）→ 中文名。
+///
+/// 能力是插件向宿主提供的功能分组，一个分组对应 [kPluginAbilities] 里的若干方法。
+const Map<String, String> kCapabilityLabels = {
+  'search': '搜索',
+  'playback': '取链播放',
+  'lyric': '歌词',
+  'trackInfo': '歌曲详情',
+  'comment': '评论',
+  'toplist': '榜单',
+  'sheet': '歌单',
+  'recommend': '推荐',
+  'artist': '歌手',
+  'album': '专辑',
+  'import': '导入',
+  'login': '登录',
+  'report': '播放上报',
+};
+
+/// 权限名 → 中文名；未知权限原样返回，避免新增项在 UI 里消失。
+String permissionLabel(String key) => kPermissionLabels[key]?.label ?? key;
+
+/// 能力分组名 → 中文名；未知分组原样返回。
+String capabilityLabel(String key) => kCapabilityLabels[key] ?? key;
+
 /// 单条能力的探测结果。
 class AbilityCheck {
   const AbilityCheck({required this.ability, required this.ok, this.detail});

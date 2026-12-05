@@ -7,14 +7,14 @@
 // 以及 search → getMediaSource → getLyric 链路。全部返回合成数据。
 
 pm.definePlugin({
-  id: 'pm.source.fixture',
   name: '离线测试音源',
   version: '1.0.0',
-  apiVersion: 1,
+  apiVersion: '2.0.0',
   author: 'pomelo',
   description: '离线测试插件：固定曲目，不联网',
 
-  capabilities: ['search', 'getMediaSource', 'getLyric', 'getTopLists'],
+  permissions: ['cache'],
+  capabilities: ['search', 'playback', 'lyric', 'toplist'],
 
   sources: [
     { key: 'fixture', name: '测试源', qualities: ['128k', '320k', 'flac'] },

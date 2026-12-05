@@ -198,6 +198,7 @@ class PluginRepository {
       format: next.format,
       apiVersion: next.apiVersion,
       minHostVersion: next.minHostVersion,
+      permissions: next.permissions,
       capabilities: next.capabilities,
       sources: next.sources,
       settingsSchema: next.settingsSchema,
@@ -269,11 +270,9 @@ class PluginRepository {
         allowFallback: false,
         origin: origin,
         source: source,
-        // 能力清单按“实际实现的方法”展示：PM 的 capabilities 是作者声明，
-        // 可能落后于代码；运行时反射结果才是插件当前真正导出的能力。
-        supportedMethods: loaded.supportedMethods.isNotEmpty
-            ? loaded.supportedMethods
-            : (definition?.capabilities ?? const <String>[]),
+        // 方法清单只认运行时反射结果：PM 的 capabilities 是功能分组，
+        // 不能当成方法名用；反射结果才是插件当前真正导出的方法。
+        supportedMethods: loaded.supportedMethods,
         // 音源标识完全采用插件自报的值，宿主不再按 platform 名推断。
         sourceKeys: definition != null
             ? [for (final s in definition.sources) s.key]
@@ -295,6 +294,7 @@ class PluginRepository {
         format: format,
         apiVersion: definition?.apiVersion ?? loaded.apiVersion,
         minHostVersion: definition?.minHostVersion ?? loaded.minHostVersion,
+        permissions: definition?.permissions ?? loaded.permissions,
         capabilities: definition?.capabilities ?? loaded.capabilities,
         sources: definition?.sources ?? loaded.sources,
         settingsSchema: definition?.settingsSchema ?? loaded.settingsSchema,
