@@ -374,37 +374,47 @@ class _SingleItemTracksState extends ConsumerState<_SingleItemTracks> {
       );
     }
     // 横向滚动、竖向最多三行：每列 3 首，超出往右滚；竖向不滚。
+    // 单元格直接复用 TrackTile，行高与歌名/歌手/字号都和歌曲列表一致，
+    // 不再用自制的窄卡（那版歌名挤成一行、没有歌手）。
     const rows = 3;
-    const cardWidth = 104.0;
-    const cardHeight = 46.0;
+    // TrackTile 的自然行高（ListTile 两行 + 40 封面），实测 72。
+    const rowHeight = TrackTile.coverSize + 32;
     final columns = (tracks.length / rows).ceil();
-    return SizedBox(
-      height: cardHeight * rows,
-      child: ListView.builder(
-        scrollDirection: Axis.horizontal,
-        padding: EdgeInsets.zero,
-        itemCount: columns,
-        itemBuilder: (context, column) {
-          final start = column * rows;
-          return SizedBox(
-            width: cardWidth,
-            child: Column(
-              children: [
-                for (var r = 0; r < rows; r++) ...[
-                  if (start + r < tracks.length)
-                    SizedBox(
-                      height: cardHeight,
-                      child: _TrackCell(
-                        item: tracks[start + r],
-                        onTap: () => _play(tracks, start + r),
-                      ),
-                    ),
-                ],
-              ],
-            ),
-          );
-        },
-      ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // 卡片宽度：窄屏至少放两列，宽屏最多四列，剩余空间横向滚动。
+        final available =
+            constraints.maxWidth - AppSpacing.page * 2 - AppSpacing.sm;
+        final cardWidth = (available / 2).clamp(180.0, 300.0);
+        return SizedBox(
+          height: rowHeight * rows,
+          child: ListView.builder(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.page),
+            itemCount: columns,
+            itemBuilder: (context, column) {
+              final start = column * rows;
+              return SizedBox(
+                width: cardWidth,
+                child: Column(
+                  children: [
+                    for (var r = 0; r < rows; r++) ...[
+                      if (start + r < tracks.length)
+                        SizedBox(
+                          height: rowHeight,
+                          child: TrackTile(
+                            item: tracks[start + r],
+                            onTap: () => _play(tracks, start + r),
+                          ),
+                        ),
+                    ],
+                  ],
+                ),
+              );
+            },
+          ),
+        );
+      },
     );
   }
 
@@ -417,54 +427,6 @@ class _SingleItemTracksState extends ConsumerState<_SingleItemTracks> {
     } catch (e) {
       if (mounted) TopToast.error('播放失败: $e');
     }
-  }
-}
-
-/// 窄版歌曲格：小封面 + 单行歌名（横向三行排布时用，比 TrackTile 窄）。
-class _TrackCell extends StatelessWidget {
-  const _TrackCell({required this.item, required this.onTap});
-
-  final Track item;
-  final VoidCallback onTap;
-
-  static const double _cover = 32;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: AppRadius.badgeBorder,
-      child: Row(
-        children: [
-          ClipRRect(
-            borderRadius: AppRadius.badgeBorder,
-            child: SizedBox(
-              width: _cover,
-              height: _cover,
-              child: CoverImage(
-                url: item.artwork,
-                decodeWidth: _cover,
-                iconSize: 16,
-              ),
-            ),
-          ),
-          const SizedBox(width: AppSpacing.sm),
-          Expanded(
-            child: Text(
-              item.title.isEmpty ? '未知' : item.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: AppText.rowSubtitle,
-                fontWeight: FontWeight.w600,
-                color: scheme.onSurface,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
   }
 }
 
