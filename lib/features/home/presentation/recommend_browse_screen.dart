@@ -61,9 +61,13 @@ class _Body extends ConsumerWidget {
           return const Center(child: Text('暂无内容'));
         }
         return SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.page,
-            vertical: AppSpacing.sm,
+          // 底部留出迷你播放胶囊 + 导航胶囊的高度，否则最后一行会被
+          // 浮层压住、滚不上来。
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.page,
+            AppSpacing.sm,
+            AppSpacing.page,
+            AppSpacing.floatingPlayerInset,
           ),
           child: CoverGrid(
             items: list[index].items,

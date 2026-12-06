@@ -27,7 +27,7 @@ import 'playback_providers.dart';
 /// 竖向三段式:上部封面(适度大小、不铺满),中部歌词(约三行,当前行大、
 /// 上下行小),下部歌名-进度-控制。背景是封面的模糊暗化版,保证整体沉浸感。
 ///
-/// 点封面可隐藏封面、把上半区整块让给歌词（此时歌词占满且可自由滚动），
+/// 点歌词区可隐藏封面、把上半区整块让给歌词（此时歌词占满且可自由滚动），
 /// 再点切回封面布局。封面可见时歌词区不接竖向拖拽，下滑手势留给外层
 /// 「下拉关闭播放页」。
 class PlayerScreen extends ConsumerStatefulWidget {
@@ -40,7 +40,7 @@ class PlayerScreen extends ConsumerStatefulWidget {
 class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   double? _dragValue;
 
-  /// 是否处于「隐藏封面、歌词铺满」模式（点封面切换）。
+  /// 是否处于「隐藏封面、歌词铺满」模式（点歌词区切换）。
   bool _lyricFullscreen = false;
 
   void _toggleLyricFullscreen() {
@@ -143,8 +143,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                         ),
                       ],
                     ),
-                    // 上部:封面主图。点一下隐藏封面、把这块让给歌词；
-                    // 再点一次恢复。切歌时交叉淡入淡出过渡。
+                    // 上部:封面主图。点歌词区会隐藏封面、把这块让给歌词。
+                    // 切歌时交叉淡入淡出过渡。
                     //
                     // 隐藏时整段子树移除（Expanded 的 flex 为 0 仍会按自身
                     // 约束布局，封面不会真的让出空间），歌词区随之接管。
@@ -161,21 +161,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                           child: Center(
                             child: AspectRatio(
                               aspectRatio: 1,
-                              // 点封面切换歌词全屏。用 GestureDetector 而不是
-                              // InkWell：封面是图片，不要水波纹。
-                              child: GestureDetector(
-                                onTap: _toggleLyricFullscreen,
-                                // Hero 只包住 AnimatedSwitcher：飞行中显示的
-                                // 是终点（本页）的 child，外面再套一层会和
-                                // 切歌动画互相干扰。
-                                child: Hero(
-                                  tag: playerCoverHeroTag,
-                                  child: AnimatedSwitcher(
-                                    duration: const Duration(milliseconds: 300),
-                                    child: _CoverArt(
-                                      key: ValueKey(artwork),
-                                      artwork: artwork,
-                                    ),
+                              child: Hero(
+                                tag: playerCoverHeroTag,
+                                child: AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 300),
+                                  child: _CoverArt(
+                                    key: ValueKey(artwork),
+                                    artwork: artwork,
                                   ),
                                 ),
                               ),
@@ -183,23 +175,22 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                           ),
                         ),
                       ),
-                    // 中部:歌词滚动区。歌词全屏模式下占满封面让出的空间，
-                    // 并允许竖向滚动（此时外层不再拦截竖动手势）。
+                    // 中部:歌词滚动区。点一下让歌词占满上半区（隐藏封面），
+                    // 再点一下切回封面布局；歌词全屏时还允许竖向滚动。
                     Expanded(
                       flex: _lyricFullscreen
                           ? coverFlex + lyricFlex
                           : lyricFlex,
                       child: GestureDetector(
-                        // 歌词全屏时点空白背景切回封面布局。
+                        // 整块歌词区都响应点击：行内文字不拦截，点哪里都算。
                         behavior: HitTestBehavior.opaque,
-                        onTap: _lyricFullscreen ? _toggleLyricFullscreen : null,
+                        onTap: _toggleLyricFullscreen,
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
                             horizontal: AppSpacing.xl,
                           ),
                           child: _LyricScrollView(
                             positionStream: player.positionStream,
-                            onSeek: (d) => player.seek(d),
                             // 歌词全屏时可自由滚动；封面可见时不接竖动手势，
                             // 把下滑留给外层关闭页面。
                             scrollable: _lyricFullscreen,
@@ -382,7 +373,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                   ),
                   child: _LyricScrollView(
                     positionStream: player.positionStream,
-                    onSeek: (d) => player.seek(d),
                   ),
                 ),
               ),
@@ -1013,20 +1003,16 @@ class _BlurredBackdrop extends StatelessWidget {
 class _LyricScrollView extends ConsumerStatefulWidget {
   const _LyricScrollView({
     required this.positionStream,
-    required this.onSeek,
     this.scrollable = false,
   });
 
   final Stream<Duration> positionStream;
 
-  /// 点击某行歌词时跳转到该行时间点（桌面端无手势拖动也能定位）。
-  final void Function(Duration) onSeek;
-
   /// 是否接受用户的竖向拖拽。
   ///
   /// 封面可见时歌词区只有几行、本来就不需要手动滚动，但 ListView 仍会
   /// 吞掉竖动手势，导致外层「下拉关闭播放页」失效。此时关掉滚动，
-  /// 手势直接穿透给外层。点封面进入歌词全屏后才打开。
+  /// 手势直接穿透给外层。点歌词区进入歌词全屏后才打开。
   final bool scrollable;
 
   @override
@@ -1171,40 +1157,38 @@ class _LyricScrollViewState extends ConsumerState<_LyricScrollView> {
                                         ? Colors.white
                                         : Colors.white54,
                                   ),
-                          child: InkWell(
-                            // 点击歌词跳转到对应时间。
-                            onTap: () => widget.onSeek(line.time),
-                            borderRadius: BorderRadius.circular(6),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 2,
-                              ),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
+                          // 歌词行不再响应点击：整块歌词区统一交给外层
+                          // 处理「点一下切换封面/歌词全屏」，单行 seek 会抢走
+                          // 这个手势，导致点在文字上时切换不生效。
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  line.text.isEmpty ? '♪' : line.text,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                ),
+                                if (hasTrans)
                                   Text(
-                                    line.text.isEmpty ? '♪' : line.text,
+                                    translation,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     textAlign: TextAlign.center,
-                                  ),
-                                  if (hasTrans)
-                                    Text(
-                                      translation,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w400,
-                                        color: isActive
-                                            ? Colors.white70
-                                            : Colors.white38,
-                                      ),
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w400,
+                                      color: isActive
+                                          ? Colors.white70
+                                          : Colors.white38,
                                     ),
-                                ],
-                              ),
+                                  ),
+                              ],
                             ),
                           ),
                         ),
