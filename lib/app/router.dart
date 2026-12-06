@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../features/home/presentation/home_screen.dart';
+import '../features/home/presentation/recommend_browse_screen.dart';
 import '../features/plugins/presentation/collection_screens.dart';
 import '../features/plugins/presentation/library_screen.dart';
 import '../features/plugins/presentation/fallback_chain_screen.dart';
@@ -168,6 +169,22 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/sheets',
         builder: (context, state) =>
             const ShellDetailScaffold(child: SheetsBrowseScreen()),
+      ),
+      // 首页推荐分组「更多」：extra = {index, title}，按原始下标定位分组
+      // （分组可能重名，不能按标题找）。
+      GoRoute(
+        path: '/recommend',
+        builder: (context, state) {
+          final extra = state.extra;
+          final map = extra is Map ? extra : const {};
+          final index = map['index'];
+          return ShellDetailScaffold(
+            child: RecommendBrowseScreen(
+              index: index is int ? index : 0,
+              title: '${map['title'] ?? ''}',
+            ),
+          );
+        },
       ),
       // 歌单/专辑/歌手详情:extra 必须带宿主 MediaItem 本身(含 pluginId/sourceKey),否则按不可用处理。
       GoRoute(

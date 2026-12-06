@@ -17,6 +17,8 @@ import '../../plugins/presentation/discover_providers.dart';
 import '../../plugins/presentation/plugin_providers.dart';
 import '../../plugins/presentation/toplists_providers.dart';
 import '../../plugins/runtime/plugin_worker.dart';
+import 'cover_grid.dart';
+import 'recommend_browse_screen.dart';
 
 // ---------------------------------------------------------------------------
 // 首页区块通用外壳
@@ -113,6 +115,7 @@ class HomeCoverSection extends StatelessWidget {
     required this.onOpen,
     required this.trackLoader,
     this.showMore = true,
+    this.maxRows = 2,
   });
 
   final String title;
@@ -121,6 +124,10 @@ class HomeCoverSection extends StatelessWidget {
 
   /// 是否有独立「更多」页；推荐位没有目录页时置 false。
   final bool showMore;
+
+  /// 多条目时最多铺几行，超出的进「更多」页；null 表示全部铺开
+  /// （「更多」页用这个值把整组铺完）。
+  final int? maxRows;
 
   /// 打开条目详情（榜单 → 榜单歌曲页，歌单 → 歌单页）。
   final void Function(MediaItem item) onOpen;
@@ -143,127 +150,12 @@ class HomeCoverSection extends StatelessWidget {
       title: title,
       onMore: onMore,
       showMore: showMore,
-      child: _CoverStrip(items: items, onOpen: onOpen),
-    );
-  }
-}
-
-/// 多个条目：**不横向滚动**，按当前窗口铺成最多两行网格，多余的进「更多」。
-class _CoverStrip extends StatelessWidget {
-  const _CoverStrip({required this.items, required this.onOpen});
-
-  final List<MediaItem> items;
-  final void Function(MediaItem item) onOpen;
-
-  /// 单元格比例：封面是正方形，下方是标题 + 副标题两行文字。
-  ///
-  /// 不再写死像素尺寸——那样网格算出的高度（宽度 / childAspectRatio）
-  /// 会和内容不一致，InkWell 的高亮框就会比卡片大一圈、右下露出灰边。
-  /// 0.72 与 mediaGridDelegate 的默认值一致，封面 1:1 后文字区约 40。
-  static const double _cellAspectRatio = 0.72;
-
-  /// 最多铺两行；一行能放几个由窗口分级决定，放不下的去「更多」。
-  static const int _maxRows = 2;
-
-  @override
-  Widget build(BuildContext context) {
-    final columns = mediaGridColumns(context.windowClass);
-    final capacity = columns * _maxRows;
-    final visible = items.take(capacity).toList();
-    return GridView.builder(
-      shrinkWrap: true,
-      // 首页整体竖向滚动，这里不自己滚：铺满两行即可。
-      physics: const NeverScrollableScrollPhysics(),
-      padding: EdgeInsets.zero,
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: columns,
-        mainAxisSpacing: AppSpacing.gridGap,
-        crossAxisSpacing: AppSpacing.gridGap,
-        childAspectRatio: _cellAspectRatio,
+      child: CoverGrid(
+        items: items,
+        onOpen: onOpen,
+        trackLoader: trackLoader,
+        maxRows: maxRows,
       ),
-      itemCount: visible.length,
-      itemBuilder: (context, i) => _Cell(item: visible[i], onOpen: onOpen),
-    );
-  }
-}
-
-/// 单个封面格：正方形封面 + 标题/副标题。
-///
-/// 尺寸完全由网格单元格决定，内部不再写死宽高，保证点击高亮框与内容一致。
-class _Cell extends StatelessWidget {
-  const _Cell({required this.item, required this.onOpen});
-
-  final MediaItem item;
-  final void Function(MediaItem item) onOpen;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final cover = item.artwork;
-    final desc = item.description;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final size = constraints.maxWidth;
-        // 用 Material + clipBehavior 把 hover/highlight 一起裁成圆角：
-        // InkWell 的 borderRadius 只作用于水波纹，高亮层仍是矩形，
-        // 桌面端悬停时会在卡片外露出一圈灰色方块。
-        return Material(
-          type: MaterialType.transparency,
-          borderRadius: AppRadius.cardBorder,
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: () => onOpen(item),
-            borderRadius: AppRadius.cardBorder,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                ClipRRect(
-                  borderRadius: AppRadius.cardBorder,
-                  child: SizedBox(
-                    width: size,
-                    height: size,
-                    child: cover.isEmpty
-                        ? ColoredBox(
-                            color: scheme.surfaceContainerHigh,
-                            child: Icon(
-                              Icons.leaderboard_rounded,
-                              size: 32,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          )
-                        : CoverImage(
-                            url: cover,
-                            decodeWidth: size,
-                            icon: Icons.leaderboard_rounded,
-                            iconSize: 32,
-                          ),
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.xs + 2),
-                Text(
-                  item.title.isEmpty ? '未命名' : item.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: AppText.cardTitle,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                if (desc.isNotEmpty)
-                  Text(
-                    desc,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: AppText.compact,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        );
-      },
     );
   }
 }
@@ -454,10 +346,10 @@ class HomeTopListSection extends ConsumerWidget {
         for (final group in groups) {
           final items = group.items;
           if (items.isEmpty) continue;
-          final groupTitle = group.title.trim();
+          final heading = group.title.trim();
           sections.add(
             HomeCoverSection(
-              title: groupTitle.isEmpty ? '榜单' : groupTitle,
+              title: heading.isEmpty ? '榜单' : heading,
               items: items,
               onMore: () => context.push('/toplists'),
               onOpen: (item) => openTopList(context, plugin, item),
@@ -504,6 +396,12 @@ Future<void> openTopList(
 // 推荐位区块数据
 // ---------------------------------------------------------------------------
 
+/// 推荐分组标题：插件可能返回空标题，统一兜底成「为你推荐」。
+String groupTitle(String title) {
+  final trimmed = title.trim();
+  return trimmed.isEmpty ? '为你推荐' : trimmed;
+}
+
 /// 首页「为你推荐」区块。
 ///
 /// 插件通过可选方法 `getRecommend` 返回推荐位（每日推荐 / 最近收听 /
@@ -520,17 +418,35 @@ class HomeRecommendSection extends ConsumerWidget {
       loading: () => const SizedBox.shrink(),
       error: (_, _) => const SizedBox.shrink(),
       data: (groups) {
-        final visible = groups.where((g) => g.items.isNotEmpty).toList();
+        // 下标要保留原始顺序：推荐分组可能重名（多个空标题都会兜底成
+        // 「为你推荐」），「更多」页按原始下标定位，不能按标题找。
+        final visible = <({int index, RecommendGroup group})>[];
+        for (var i = 0; i < groups.length; i++) {
+          if (groups[i].items.isNotEmpty) {
+            visible.add((index: i, group: groups[i]));
+          }
+        }
         if (visible.isEmpty) return const SizedBox.shrink();
         // 每组独立成一个区块：组内只有一个条目时直接列歌曲，多个条目时铺封面。
         return Column(
           children: [
-            for (final group in visible)
+            for (final entry in visible)
               HomeCoverSection(
-                title: group.title.isEmpty ? '为你推荐' : group.title,
-                items: group.items,
-                showMore: false,
-                onMore: () {},
+                title: groupTitle(entry.group.title),
+                items: entry.group.items,
+                // 单条目分组：首页已经横向铺开全部歌曲，标题旁直接进歌单详情。
+                // 多条目分组：只有首页两行装不下时才给「更多」，否则点进去
+                // 只是把同一批封面再列一遍。
+                showMore:
+                    entry.group.items.length == 1 ||
+                    entry.group.items.length > _homePreviewCapacity(context),
+                onMore: () => entry.group.items.length == 1
+                    ? context.push('/sheet', extra: entry.group.items.first)
+                    : openRecommendGroup(
+                        context,
+                        index: entry.index,
+                        title: groupTitle(entry.group.title),
+                      ),
                 onOpen: (sheet) => context.push('/sheet', extra: sheet),
                 trackLoader: (sheet) => _loadSheetTracks(ref, plugin, sheet),
               ),
@@ -550,6 +466,13 @@ class HomeRecommendSection extends ConsumerWidget {
         .fetchSheetSongs(plugin, sheet, page: 1);
     return res.data;
   }
+
+  /// 首页一个分组最多能铺下的条目数（两行）。
+  ///
+  /// 只有超出这个数量才需要「更多」：全都能看见时点进去只是把同一批
+  /// 封面再列一遍。
+  static int _homePreviewCapacity(BuildContext context) =>
+      mediaGridColumns(context.windowClass) * 2;
 }
 
 // ---------------------------------------------------------------------------
