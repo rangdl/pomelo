@@ -660,6 +660,27 @@ class MediaProxyServer {
     }
   }
 
+  /// 预解析播放链接（只取链、不拉流）。
+  ///
+  /// 冷启动首次播一首没缓存的歌时，播放器会立刻对代理地址发起 open，
+  /// 而代理这时才开始向音源取链（含兜底，数秒）。mpv 等不到首个字节就
+  /// 报 `Failed to open`——这正是「播放过一次之后，冷启动直接点播放失败、
+  /// 第二次才正常」的原因（第二次链接已缓存，代理秒回）。
+  ///
+  /// 播放前先等这次取链完成，open 时链接已在缓存里，代理可以立即响应。
+  /// 失败不影响调用方：真正的错误由播放器那条路径上报。
+  Future<void> prefetchAudio(String cacheKey) async {
+    if (_tracks[cacheKey] == null) return;
+    // 本地已有完整音频（或链接已缓存）时 open 本来就能秒回，不必再取链。
+    if (_hasContentSync(_audioFile(_hash('audio:$cacheKey')))) return;
+    if (MediaLinkCache.instance?.get(cacheKey) != null) return;
+    try {
+      await _resolveRemote(cacheKey);
+    } catch (_) {
+      // 取链失败：播放器随后自行请求时还会再试一次，这里静默。
+    }
+  }
+
   /// 预取封面到磁盘（失败静默）。
   ///
   /// 只处理 http(s)：插件可能返回 `data:` 内联图片或本地路径，无法预取。
@@ -710,6 +731,19 @@ class MediaProxyServer {
       final token = segments[2];
       final entry = _entries[token];
       if (entry == null) {
+        // 这条路径原来静默 404，是「冷启动点播放失败」最难定位的一环：
+        // 播放器只会报 “Failed to open http://127.0.0.1…”，看不出是代理
+        // 没登记、口令不对还是条目被清理。至少把是哪一种记下来。
+        AppLogger.instance.warn(
+          LogModule.proxy,
+          '代理请求的条目不存在，返回 404',
+          fields: {
+            'kind': segments[1],
+            'token': token,
+            'entries': '${_entries.length}',
+            'knownToken': '${_tokenToKey.containsKey(token)}',
+          },
+        );
         _respondNotFound(request);
         return;
       }

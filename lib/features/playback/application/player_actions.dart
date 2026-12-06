@@ -203,6 +203,12 @@ class PlayerActions {
         item: item,
         quality: _ref.read(audioQualityProvider).musicFreeValue,
       );
+      // 先把链接取好再 open：冷启动首次播放时链接还没缓存，代理要现取链
+      // （含兜底，数秒），mpv 等不到首字节就报 “Failed to open”——表现为
+      // 「冷启动点播放失败、再点一次正常」。这一步失败不致命，交给下面
+      // 的 open 流程照常处理（代理自己还会再取一次）。
+      await proxy.prefetchAudio(cacheKey);
+      if (_gen.isStale(generation)) return;
       try {
         await _openAndVerify(
           item,
