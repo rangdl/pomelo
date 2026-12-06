@@ -14,12 +14,17 @@ import '../domain/play_mode.dart';
 ///
 /// [position] 是上次退出时的播放进度。重启后引擎里并没有加载媒体，
 /// 进度条若只看引擎会显示 0；带上它，界面与歌词才能停在正确位置。
+///
+/// [duration] 是上次**实际播放时**引擎解析出的总时长。有些插件（如酷狗）
+/// 返回的条目本身不带时长，重启后既没有引擎也没有元信息，总时长就会显示
+/// 00:00；把它一并存下来，冷启动恢复时才有可用值。
 class PlaybackSnapshot {
   const PlaybackSnapshot({
     required this.queue,
     required this.index,
     required this.mode,
     this.position = Duration.zero,
+    this.duration,
   });
 
   /// 当前落盘格式版本；缺失时按旧格式（插件形状 Map）迁移。
@@ -32,12 +37,16 @@ class PlaybackSnapshot {
   /// 上次退出时的播放位置。
   final Duration position;
 
+  /// 上次播放时引擎解析出的总时长；未知时为 null。
+  final Duration? duration;
+
   Map<String, dynamic> toJson() => {
     'schemaVersion': schemaVersion,
     'queue': [for (final track in queue) trackToJson(track)],
     'index': index,
     'mode': mode.name,
     'positionMs': position.inMilliseconds,
+    if (duration != null) 'durationMs': duration!.inMilliseconds,
   };
 
   static PlaybackSnapshot? fromJson(Map<String, dynamic> json) {
@@ -61,11 +70,14 @@ class PlaybackSnapshot {
     );
     final rawPos = json['positionMs'];
     final posMs = rawPos is int ? rawPos : int.tryParse('${rawPos ?? 0}') ?? 0;
+    final rawDur = json['durationMs'];
+    final durMs = rawDur is int ? rawDur : int.tryParse('${rawDur ?? 0}') ?? 0;
     return PlaybackSnapshot(
       queue: queue,
       index: index.clamp(0, queue.length - 1),
       mode: mode,
       position: Duration(milliseconds: posMs < 0 ? 0 : posMs),
+      duration: durMs > 0 ? Duration(milliseconds: durMs) : null,
     );
   }
 }

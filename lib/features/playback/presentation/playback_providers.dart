@@ -36,10 +36,18 @@ class NowPlaying extends Notifier<Track?> {
       final item = snap.queue[snap.index];
       // 重启后引擎里没有媒体：把上次的进度连同曲目 id 交给播放器兜底，
       // 进度条与歌词才不会停在开头；首次播放时再 seek 回去。
-      if (snap.position > Duration.zero) {
+      //
+      // 时长也要一并给：有些插件的条目本身不带时长（酷狗等），冷启动时既
+      // 没有引擎也没有元信息，总时长就会显示 00:00。快照里的时长是上次
+      // 真实播放时引擎解析出来的，比条目字段可靠。
+      if (snap.position > Duration.zero || snap.duration != null) {
         ref
             .read(audioPlayerProvider)
-            .setResumeState(item.id, snap.position, duration: item.duration);
+            .setResumeState(
+              item.id,
+              snap.position,
+              duration: snap.duration ?? item.duration,
+            );
       }
       return item;
     }
@@ -303,12 +311,20 @@ final playbackPersistenceProvider = Provider<void>((ref) {
   PlaybackSnapshot? buildSnapshot(Duration? position) {
     final queue = ref.read(playQueueProvider);
     if (queue.isEmpty) return null;
+    final player = ref.read(audioPlayerProvider);
+    // 引擎解析出的真实时长优先；拿不到就用条目自带的。
+    // 后者可能是空的（酷狗等插件不返回时长），所以必须把前者存下来，
+    // 否则冷启动恢复后总时长只能显示 00:00。
+    final engineDuration = player.duration;
+    final fallback = queue[ref.read(playQueueProvider.notifier).index].duration;
+    final duration = engineDuration > Duration.zero ? engineDuration : fallback;
     return PlaybackSnapshot(
       queue: queue,
       index: ref.read(playQueueProvider.notifier).index,
       mode: ref.read(playModeProvider),
       // 优先用位置流给出的值：暂停瞬间引擎的 state.position 可能滞后为 0。
-      position: position ?? ref.read(audioPlayerProvider).displayPosition,
+      position: position ?? player.displayPosition,
+      duration: duration != null && duration > Duration.zero ? duration : null,
     );
   }
 
