@@ -876,6 +876,12 @@ class PlayerActions {
     // safePlay 内部会自增代次；若期间用户又点了别的歌，这里不应再把旧曲的
     // 恢复位置 seek 到新曲上——只有引擎确实加载的仍是目标曲才续播。
     if (resumeAt != null && player.hasLoaded(currentId)) {
+      // 先等链路流出数据再 seek。seek 会带 Range 请求走代理那条「必须等上游
+      // 响应头才能回 206」的分支，冷启动时上游还在 TLS 握手，mpv 等不到就报
+      // `Failed to open`。等数据到了再 seek，Range 请求打在已经热起来的连接上。
+      // 等不到（超时）也照常 seek：宁可冒一次失败，也不能让续播永远不生效。
+      await player.waitUntilReady();
+      if (!player.hasLoaded(currentId)) return;
       await player.seek(resumeAt);
       player.clearResumeState();
     }

@@ -267,6 +267,9 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
 
   Duration get position => _player.state.position;
   Duration get duration => _player.state.duration;
+
+  /// mpv 已缓存到的位置。>0 说明链路真的通了、拿到并写进了数据。
+  Duration get buffered => _player.state.buffer;
   bool get playing => _player.state.playing;
   double get volume => _player.state.volume;
 
@@ -524,6 +527,30 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> seek(Duration position) => _player.seek(position);
+
+  /// 等到「链路确实已经流出数据」再返回。
+  ///
+  /// 冷启动续播要先 seek 回上次的位置，而 seek 会向本地代理发**带 Range 的
+  /// 请求**；代理那一段必须等上游响应头才知道真实总长度、才能回 206，冷启动
+  /// 时上游还要做 TLS 握手，这一等就是一两秒。此时 mpv 刚 open 完、连接还没
+  /// 走顺，等不到这条 Range 响应就报 `Failed to open`——表现为「只有冷启动
+  /// 接着上次那首歌播才会失败，正常从头播没事」（从头播是 `bytes=0-`，
+  /// 代理不转发 Range，可以边转边存）。
+  ///
+  /// 判据用 [buffered] > 0 而不是 `buffering == false`：后者受 `cache-secs`
+  /// 影响，要等缓存攒够 30 秒才翻转，太晚。
+  Future<bool> waitUntilReady({
+    Duration timeout = const Duration(seconds: 8),
+  }) async {
+    if (buffered > Duration.zero || position > Duration.zero) return true;
+    final deadline = DateTime.now().add(timeout);
+    while (DateTime.now().isBefore(deadline)) {
+      // 用户中途暂停/切歌时不必再等：上层会用代次守卫丢掉结果。
+      if (buffered > Duration.zero || position > Duration.zero) return true;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    return false;
+  }
 
   @override
   Future<void> skipToNext() async {

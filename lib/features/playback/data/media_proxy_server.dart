@@ -751,15 +751,50 @@ class MediaProxyServer {
       entry.lastUsed = DateTime.now();
       _entries.remove(token);
       _entries[token] = entry;
-      if (segments[1] == 'stream') {
-        await _serveAudio(request, entry, cacheKey: _keyOf(token));
-      } else if (segments[1] == 'local') {
-        // 纯本地命中：远端地址已失效也不影响，直接读磁盘。
-        await _serveAudio(request, entry, localOnly: true);
-      } else if (segments[1] == 'cover') {
-        await _serveCover(request, entry);
-      } else {
-        _respondNotFound(request);
+      // 音频请求单独记一条：播放器只会报一句 “Failed to open
+      // http://127.0.0.1…”，看不出它到底要了哪一段、代理最慢卡在哪一步。
+      // 这条与 _serveAudio 内的分支日志配合，能直接定位是「本地缓存 /
+      // 链接缓存 / 现取链」中的哪条、Range 头是什么、总共耗时多久。
+      final kind = segments[1];
+      final isAudio = kind == 'stream' || kind == 'local';
+      final rangeHeader = request.headers.value(HttpHeaders.rangeHeader);
+      final watch = Stopwatch()..start();
+      if (isAudio) {
+        AppLogger.instance.info(
+          LogModule.proxy,
+          '收到音频请求',
+          fields: {
+            'kind': kind,
+            'range': rangeHeader ?? '无',
+            'cacheKey': _keyOf(token) ?? '',
+            'localOnly': '${entry.localOnly}',
+          },
+        );
+      }
+      try {
+        if (kind == 'stream') {
+          await _serveAudio(request, entry, cacheKey: _keyOf(token));
+        } else if (kind == 'local') {
+          // 纯本地命中：远端地址已失效也不影响，直接读磁盘。
+          await _serveAudio(request, entry, localOnly: true);
+        } else if (kind == 'cover') {
+          await _serveCover(request, entry);
+        } else {
+          _respondNotFound(request);
+        }
+      } finally {
+        if (isAudio) {
+          AppLogger.instance.info(
+            LogModule.proxy,
+            '音频请求处理结束',
+            fields: {
+              'kind': kind,
+              'range': rangeHeader ?? '无',
+              'status': '${request.response.statusCode}',
+              'elapsedMs': '${watch.elapsedMilliseconds}',
+            },
+          );
+        }
       }
     } catch (e) {
       AppLogger.instance.error(
@@ -791,6 +826,15 @@ class MediaProxyServer {
     // 1) 已完整落盘的音频：直接读盘，不碰网络也不取链。
     if (await _hasContent(file, minBytes: _minAudioBytes)) {
       onCacheHit?.call(cacheKey ?? '', MediaCacheHit.file);
+      AppLogger.instance.info(
+        LogModule.proxy,
+        '音频命中本地文件',
+        fields: {
+          'bytes': '${await file.length()}',
+          'cacheKey': cacheKey ?? '',
+          'contentType': entry.contentType ?? _guessAudioType(entry.url),
+        },
+      );
       await _serveFile(
         request,
         file,
@@ -800,6 +844,11 @@ class MediaProxyServer {
     }
     if (localOnly) {
       // 纯本地登记却找不到文件（被容量淘汰等）：让播放器走重新取链。
+      AppLogger.instance.warn(
+        LogModule.proxy,
+        '本地登记却找不到音频文件，返回 404',
+        fields: {'cacheKey': cacheKey ?? '', 'file': entry.cacheId},
+      );
       _respondNotFound(request);
       return;
     }
@@ -820,7 +869,22 @@ class MediaProxyServer {
 
     // 3) 没有缓存链接：向音源取链（含兜底）。
     if (remoteUrl.isEmpty) {
+      AppLogger.instance.info(
+        LogModule.proxy,
+        '无链接缓存，开始取链',
+        fields: {'cacheKey': cacheKey ?? ''},
+      );
+      final resolveWatch = Stopwatch()..start();
       final resolved = await _resolveRemote(cacheKey);
+      AppLogger.instance.info(
+        LogModule.proxy,
+        resolved == null ? '取链失败' : '取链完成',
+        fields: {
+          'cacheKey': cacheKey ?? '',
+          'elapsedMs': '${resolveWatch.elapsedMilliseconds}',
+          if (resolved != null) 'host': hostOf(resolved.url),
+        },
+      );
       if (resolved == null) {
         _respondNotFound(request);
         return;
@@ -966,7 +1030,23 @@ class MediaProxyServer {
           'bytes=$resumeFrom-',
         );
       }
+      final upstreamWatch = Stopwatch()..start();
       final upstream = await upstreamRequest.close();
+      // 代理在这里才第一次拿到上游响应——冷启动时上游还要做 TLS 握手，
+      // 这段耗时决定了播放器等多久才看到响应头。之前完全没有这条记录，
+      // 只能靠「猜」判断是不是卡在这里。
+      AppLogger.instance.info(
+        LogModule.proxy,
+        '上游已响应',
+        fields: {
+          'status': '${upstream.statusCode}',
+          'host': hostOf(entry.url),
+          'contentLength': '${upstream.contentLength}',
+          'mime': upstream.headers.contentType?.mimeType ?? '',
+          'upstreamMs': '${upstreamWatch.elapsedMilliseconds}',
+          'resumeFrom': '$resumeFrom',
+        },
+      );
 
       // 链接过期（签名失效）时上游不会给内容：交给调用方重取链接。
       if (_isLinkExpired(upstream.statusCode)) {
