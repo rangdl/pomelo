@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../../shared/layout/window_class.dart';
+import '../../../shared/settings/nav_bar_style.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/widgets.dart';
 
@@ -10,15 +12,22 @@ import '../../../shared/widgets/widgets.dart';
 ///
 /// 一级页只保留入口，具体设置项拆到二级页（外观 / 播放 / 存储），
 /// 避免设置项越加越长、需要长时间滚动。
-class SettingsScreen extends StatelessWidget {
+class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    // 超宽窗口限行宽,避免列表被拉满整屏。
+  Widget build(BuildContext context, WidgetRef ref) {
+    // 底部留白跟随导航胶囊高度：用户在设置里把胶囊调高后，写死常量会让
+    // 最后一行被浮层压住、滚不上来。安全区（iPhone 的 Home Indicator）
+    // 也算在浮层之下，一并计入。
+    final navHeight = ref.watch(navBarMetricsProvider).height;
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
     return CenteredMaxWidth(
       child: ListView(
-        padding: AppSpacing.pagePadding,
+        // 固定 PageStorageKey：底部留白随导航胶囊高度变化时会重建列表，
+        // 没有 key 的话滚动位置会被丢掉（表现为「滑到底又跳回去」）。
+        key: const PageStorageKey<String>('settings-home'),
+        padding: AppSpacing.pagePaddingFor(navHeight, extraBottom: safeBottom),
         children: [
           const SectionHeader('偏好设置'),
           GroupCard(

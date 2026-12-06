@@ -22,14 +22,46 @@ abstract final class AppSpacing {
 
   /// 底部浮层占用高度：迷你播放胶囊 + 底部导航胶囊 + 间距，
   /// 列表底部留出这么多，避免最后一行被浮层遮住。
+  ///
+  /// 这是**默认导航高度**下的值，仅用作旧代码与无 Provider 场景的兜底。
+  /// 导航胶囊高度可在设置里调整，需要精确留白时请用 [floatingBottomInset]。
   static const double floatingPlayerInset = 150;
 
+  /// 迷你播放胶囊（含顶部进度条与上下内边距）的估算高度。
+  static const double miniPlayerHeight = 62;
+
+  /// 导航胶囊与上方迷你播放胶囊之间的间距。
+  static const double floatingStackGap = 8;
+
+  /// 底部浮层的实际总高度：迷你播放胶囊 + 间距 + 导航胶囊。
+  ///
+  /// 导航胶囊高度由用户在设置里调整，写死常量会让「调高后列表底部被压住」。
+  /// [navHeight] 传当前生效的胶囊高度（不含安全区）。
+  static double floatingBottomInset(double navHeight) =>
+      miniPlayerHeight + floatingStackGap + navHeight + md;
+
   /// 分组列表页整体 padding(底部预留底部浮层空间)。
+  ///
+  /// 同 [floatingPlayerInset]：默认高度下的兜底值。有 Provider 的页面
+  /// 请用 `AppSpacing.pagePaddingFor(navHeight)` 得到跟随设置的值。
   static const EdgeInsets pagePadding = EdgeInsets.fromLTRB(
     page,
     sm,
     page,
     floatingPlayerInset,
+  );
+
+  /// 与 [pagePadding] 相同，但底部留白按当前导航胶囊高度计算。
+  ///
+  /// [extraBottom] 用于叠加系统安全区：浮层贴着屏幕底边，安全区在它下面。
+  static EdgeInsets pagePaddingFor(
+    double navHeight, {
+    double extraBottom = 0,
+  }) => EdgeInsets.fromLTRB(
+    page,
+    sm,
+    page,
+    floatingBottomInset(navHeight) + extraBottom,
   );
 
   /// 封面网格间距。
