@@ -992,8 +992,9 @@ class MediaProxyServer {
     final part = File('${cacheFile.path}.downloading');
     final partMeta = File('${part.path}.meta');
     var resumable = false;
+    // 416（续传偏移超出上游范围）时丢弃残片从头重来，最多一次。
+    var retriedFromZero = false;
     try {
-      // 有残片就尝试偏移续传；上游不支持（回 200 全量）时会重新从头写。
       var resumeFrom = await _hasContent(part) ? await part.length() : 0;
 
       // 残片必须来自同一条远端地址才能续传：链接缓存失效后重新取链会拿到
@@ -1016,60 +1017,98 @@ class MediaProxyServer {
         }
       }
 
-      final upstreamRequest = await client.getUrl(Uri.parse(entry.url));
-      _applyHeaders(upstreamRequest, entry.headers);
       final rawRange = request.headers.value(HttpHeaders.rangeHeader)?.trim();
       // `bytes=0-` 就是「从头整段拉」：不转发 Range，让上游返回 200 全量，
       // 这样首次播放也能边播边存；真正的拖动（带具体区间）才原样透传。
       final fullFromStart = rawRange == null || rawRange == 'bytes=0-';
-      if (!fullFromStart) {
-        upstreamRequest.headers.set(HttpHeaders.rangeHeader, rawRange);
-      } else if (resumeFrom > 0) {
-        upstreamRequest.headers.set(
-          HttpHeaders.rangeHeader,
-          'bytes=$resumeFrom-',
-        );
-      }
-      final upstreamWatch = Stopwatch()..start();
-      final upstream = await upstreamRequest.close();
-      // 代理在这里才第一次拿到上游响应——冷启动时上游还要做 TLS 握手，
-      // 这段耗时决定了播放器等多久才看到响应头。之前完全没有这条记录，
-      // 只能靠「猜」判断是不是卡在这里。
-      AppLogger.instance.info(
-        LogModule.proxy,
-        '上游已响应',
-        fields: {
-          'status': '${upstream.statusCode}',
-          'host': hostOf(entry.url),
-          'contentLength': '${upstream.contentLength}',
-          'mime': upstream.headers.contentType?.mimeType ?? '',
-          'upstreamMs': '${upstreamWatch.elapsedMilliseconds}',
-          'resumeFrom': '$resumeFrom',
-        },
-      );
 
-      // 链接过期（签名失效）时上游不会给内容：交给调用方重取链接。
-      if (_isLinkExpired(upstream.statusCode)) {
-        await upstream.drain<void>();
-        AppLogger.instance.warn(
+      HttpClientResponse upstream;
+      while (true) {
+        final upstreamRequest = await client.getUrl(Uri.parse(entry.url));
+        _applyHeaders(upstreamRequest, entry.headers);
+        if (!fullFromStart) {
+          upstreamRequest.headers.set(HttpHeaders.rangeHeader, rawRange);
+        } else if (resumeFrom > 0) {
+          upstreamRequest.headers.set(
+            HttpHeaders.rangeHeader,
+            'bytes=$resumeFrom-',
+          );
+        }
+        final upstreamWatch = Stopwatch()..start();
+        upstream = await upstreamRequest.close();
+        // 代理在这里才第一次拿到上游响应——冷启动时上游还要做 TLS 握手，
+        // 这段耗时决定了播放器等多久才看到响应头。之前完全没有这条记录，
+        // 只能靠「猜」判断是不是卡在这里。
+        AppLogger.instance.info(
           LogModule.proxy,
-          '播放链接已过期，准备重新取链',
-          fields: {'status': '${upstream.statusCode}'},
+          '上游已响应',
+          fields: {
+            'status': '${upstream.statusCode}',
+            'host': hostOf(entry.url),
+            'contentLength': '${upstream.contentLength}',
+            'mime': upstream.headers.contentType?.mimeType ?? '',
+            'upstreamMs': '${upstreamWatch.elapsedMilliseconds}',
+            'resumeFrom': '$resumeFrom',
+          },
         );
-        onLinkExpired?.call(entry.cacheKey, entry.cacheId);
-        if (entry.cacheKey != null) {
-          onResolveProgress?.call(entry.cacheKey!, const LinkExpiredProgress());
+
+        // 链接过期（签名失效）时上游不会给内容：交给调用方重取链接。
+        if (_isLinkExpired(upstream.statusCode)) {
+          await upstream.drain<void>();
+          AppLogger.instance.warn(
+            LogModule.proxy,
+            '播放链接已过期，准备重新取链',
+            fields: {'status': '${upstream.statusCode}'},
+          );
+          onLinkExpired?.call(entry.cacheKey, entry.cacheId);
+          if (entry.cacheKey != null) {
+            onResolveProgress?.call(
+              entry.cacheKey!,
+              const LinkExpiredProgress(),
+            );
+          }
+          // 残片可能来自旧链接，续传没有意义，丢弃。
+          try {
+            if (await part.exists()) await part.delete();
+          } catch (_) {
+            // 忽略。
+          }
+          // 上游连接必须彻底释放：iOS 上泄漏会迅速耗尽文件句柄。
+          client.close(force: true);
+          // 不关闭客户端响应：交给调用方重新取链后再写。
+          return true;
         }
-        // 残片可能来自旧链接，续传没有意义，丢弃。
-        try {
-          if (await part.exists()) await part.delete();
-        } catch (_) {
-          // 忽略。
+
+        // 416 = 续传偏移超出了上游文件范围（残片比上游还长，或上游换了
+        // 文件、链接指向了另一份内容）。这个时候残片已经没法用，必须丢掉
+        // 从头重下——否则会把上游那段 text/html 错误页原样转给播放器，mpv
+        // 解不开就报 `Failed to open`。这正是「播过一次之后，冷启动再播这首
+        // 就失败」：上次边播边存留下的 `.downloading` 残片还在，重启后
+        // resumeFrom 直接用了它的长度。
+        if (upstream.statusCode == HttpStatus.requestedRangeNotSatisfiable &&
+            resumeFrom > 0 &&
+            !retriedFromZero) {
+          await upstream.drain<void>();
+          AppLogger.instance.warn(
+            LogModule.proxy,
+            '续传偏移超出上游范围，丢弃残片从头重下',
+            fields: {
+              'host': hostOf(entry.url),
+              'resumeFrom': '$resumeFrom',
+              'cacheKey': entry.cacheKey ?? '',
+            },
+          );
+          try {
+            if (await part.exists()) await part.delete();
+            if (await partMeta.exists()) await partMeta.delete();
+          } catch (_) {
+            // 删不掉也继续：下面从头请求，残片会被 FileMode.write 覆盖。
+          }
+          resumeFrom = 0;
+          retriedFromZero = true;
+          continue;
         }
-        // 上游连接必须彻底释放：iOS 上泄漏会迅速耗尽文件句柄。
-        client.close(force: true);
-        // 不关闭客户端响应：交给调用方重新取链后再写。
-        return true;
+        break;
       }
 
       // 上游不认续传（回 200 全量）时只能重下。
