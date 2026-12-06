@@ -9,6 +9,12 @@ import '../data/lrc_parser.dart';
 import 'playback_providers.dart';
 import 'player_sheet.dart';
 
+/// 迷你胶囊与全屏播放页共用的小封面 Hero tag。
+///
+/// 两端必须用同一个值：打开播放页时封面从胶囊位置放大到播放页的位置，
+/// 下滑关闭时再缩回胶囊。
+const Object playerCoverHeroTag = 'player-cover-hero';
+
 /// 浮在内容之上的迷你播放胶囊。
 ///
 /// 与底部导航栏一致：玻璃材质、按内容宽度自适应（超宽窗口限宽并居中），
@@ -119,15 +125,20 @@ class NowPlayingBar extends ConsumerWidget {
                   ),
                   child: Row(
                     children: [
-                      ClipRRect(
-                        borderRadius: AppRadius.badgeBorder,
-                        child: SizedBox(
-                          width: 36,
-                          height: 36,
-                          child: CoverImage(
-                            url: artwork,
-                            decodeWidth: 36,
-                            iconSize: 20,
+                      // 与播放页封面共用 Hero tag：打开播放页时放大过去。
+                      // 外面的 SizedBox 决定「起点」尺寸，播放页那边是终点。
+                      Hero(
+                        tag: playerCoverHeroTag,
+                        child: ClipRRect(
+                          borderRadius: AppRadius.badgeBorder,
+                          child: SizedBox(
+                            width: 36,
+                            height: 36,
+                            child: CoverImage(
+                              url: artwork,
+                              decodeWidth: 36,
+                              iconSize: 20,
+                            ),
                           ),
                         ),
                       ),

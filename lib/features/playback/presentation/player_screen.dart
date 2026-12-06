@@ -19,12 +19,17 @@ import '../data/audio_player_service.dart';
 import '../data/lrc_parser.dart';
 import '../data/media_proxy_server.dart';
 import '../domain/play_mode.dart';
+import 'now_playing_bar.dart' show playerCoverHeroTag;
 import 'playback_providers.dart';
 
 /// 沉浸式全屏播放页。
 ///
 /// 竖向三段式:上部封面(适度大小、不铺满),中部歌词(约三行,当前行大、
 /// 上下行小),下部歌名-进度-控制。背景是封面的模糊暗化版,保证整体沉浸感。
+///
+/// 点封面可隐藏封面、把上半区整块让给歌词（此时歌词占满且可自由滚动），
+/// 再点切回封面布局。封面可见时歌词区不接竖向拖拽，下滑手势留给外层
+/// 「下拉关闭播放页」。
 class PlayerScreen extends ConsumerStatefulWidget {
   const PlayerScreen({super.key});
 
@@ -34,6 +39,13 @@ class PlayerScreen extends ConsumerStatefulWidget {
 
 class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   double? _dragValue;
+
+  /// 是否处于「隐藏封面、歌词铺满」模式（点封面切换）。
+  bool _lyricFullscreen = false;
+
+  void _toggleLyricFullscreen() {
+    setState(() => _lyricFullscreen = !_lyricFullscreen);
+  }
 
   /// 状态文案行的固定高度：无论有没有文案都占这么多，布局不会跳动。
   /// 高度取得和下面的间距相当，空闲时这段留白就当作歌名与进度条的间隔，
@@ -131,40 +143,67 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                         ),
                       ],
                     ),
-                    // 上部:封面主图(调大)。切歌时交叉淡入淡出过渡。
-                    Expanded(
-                      flex: coverFlex,
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(
-                          AppSpacing.xxl,
-                          0,
-                          AppSpacing.xxl,
-                          AppSpacing.sm,
-                        ),
-                        child: Center(
-                          child: AspectRatio(
-                            aspectRatio: 1,
-                            child: AnimatedSwitcher(
-                              duration: const Duration(milliseconds: 300),
-                              child: _CoverArt(
-                                key: ValueKey(artwork),
-                                artwork: artwork,
+                    // 上部:封面主图。点一下隐藏封面、把这块让给歌词；
+                    // 再点一次恢复。切歌时交叉淡入淡出过渡。
+                    //
+                    // 隐藏时整段子树移除（Expanded 的 flex 为 0 仍会按自身
+                    // 约束布局，封面不会真的让出空间），歌词区随之接管。
+                    if (!_lyricFullscreen)
+                      Expanded(
+                        flex: coverFlex,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(
+                            AppSpacing.xxl,
+                            0,
+                            AppSpacing.xxl,
+                            AppSpacing.sm,
+                          ),
+                          child: Center(
+                            child: AspectRatio(
+                              aspectRatio: 1,
+                              // 点封面切换歌词全屏。用 GestureDetector 而不是
+                              // InkWell：封面是图片，不要水波纹。
+                              child: GestureDetector(
+                                onTap: _toggleLyricFullscreen,
+                                // Hero 只包住 AnimatedSwitcher：飞行中显示的
+                                // 是终点（本页）的 child，外面再套一层会和
+                                // 切歌动画互相干扰。
+                                child: Hero(
+                                  tag: playerCoverHeroTag,
+                                  child: AnimatedSwitcher(
+                                    duration: const Duration(milliseconds: 300),
+                                    child: _CoverArt(
+                                      key: ValueKey(artwork),
+                                      artwork: artwork,
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                    // 中部:歌词滚动区(当前行居中,整首随播放平滑上移)。
+                    // 中部:歌词滚动区。歌词全屏模式下占满封面让出的空间，
+                    // 并允许竖向滚动（此时外层不再拦截竖动手势）。
                     Expanded(
-                      flex: lyricFlex,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppSpacing.xl,
-                        ),
-                        child: _LyricScrollView(
-                          positionStream: player.positionStream,
-                          onSeek: (d) => player.seek(d),
+                      flex: _lyricFullscreen
+                          ? coverFlex + lyricFlex
+                          : lyricFlex,
+                      child: GestureDetector(
+                        // 歌词全屏时点空白背景切回封面布局。
+                        behavior: HitTestBehavior.opaque,
+                        onTap: _lyricFullscreen ? _toggleLyricFullscreen : null,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.xl,
+                          ),
+                          child: _LyricScrollView(
+                            positionStream: player.positionStream,
+                            onSeek: (d) => player.seek(d),
+                            // 歌词全屏时可自由滚动；封面可见时不接竖动手势，
+                            // 把下滑留给外层关闭页面。
+                            scrollable: _lyricFullscreen,
+                          ),
                         ),
                       ),
                     ),
@@ -269,11 +308,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                           ),
                           child: AspectRatio(
                             aspectRatio: 1,
-                            child: AnimatedSwitcher(
-                              duration: const Duration(milliseconds: 300),
-                              child: _CoverArt(
-                                key: ValueKey(artwork),
-                                artwork: artwork,
+                            // 与迷你胶囊共用 Hero tag，桌面端同样是放大过渡。
+                            child: Hero(
+                              tag: playerCoverHeroTag,
+                              child: AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 300),
+                                child: _CoverArt(
+                                  key: ValueKey(artwork),
+                                  artwork: artwork,
+                                ),
                               ),
                             ),
                           ),
@@ -968,12 +1011,23 @@ class _BlurredBackdrop extends StatelessWidget {
 
 /// 歌词滚动视图:整首歌词连续滚动,当前行始终停在中间并放大高亮。
 class _LyricScrollView extends ConsumerStatefulWidget {
-  const _LyricScrollView({required this.positionStream, required this.onSeek});
+  const _LyricScrollView({
+    required this.positionStream,
+    required this.onSeek,
+    this.scrollable = false,
+  });
 
   final Stream<Duration> positionStream;
 
   /// 点击某行歌词时跳转到该行时间点（桌面端无手势拖动也能定位）。
   final void Function(Duration) onSeek;
+
+  /// 是否接受用户的竖向拖拽。
+  ///
+  /// 封面可见时歌词区只有几行、本来就不需要手动滚动，但 ListView 仍会
+  /// 吞掉竖动手势，导致外层「下拉关闭播放页」失效。此时关掉滚动，
+  /// 手势直接穿透给外层。点封面进入歌词全屏后才打开。
+  final bool scrollable;
 
   @override
   ConsumerState<_LyricScrollView> createState() => _LyricScrollViewState();
@@ -1087,8 +1141,11 @@ class _LyricScrollViewState extends ConsumerState<_LyricScrollView> {
                   onNotification: _onScroll,
                   child: ListView.builder(
                     controller: _controller,
-                    // 允许手动回看;用户拖动后 4 秒内不自动回中。
-                    physics: const ClampingScrollPhysics(),
+                    // 不可滚动时（封面可见）不接竖动手势：ListView 会把手势
+                    // 让给外层，「下拉关闭播放页」才生效。点击歌词行仍然有效。
+                    physics: widget.scrollable
+                        ? const ClampingScrollPhysics()
+                        : const NeverScrollableScrollPhysics(),
                     padding: EdgeInsets.symmetric(vertical: pad),
                     itemExtent: _rowHeight,
                     itemCount: lines.length,
