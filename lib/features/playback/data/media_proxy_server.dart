@@ -8,35 +8,15 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../../shared/logging/app_logger.dart';
+import '../../../shared/media/media_contract.dart';
 import '../../../shared/models/track.dart';
 
-/// 是否为可直接下载的远端 http(s) 地址。
+/// 本地代理实现的封面地址改写函数。
 ///
-/// 插件有时把封面写成 `data:image/svg+xml;base64,…`（占位图）或本地路径，
-/// 这类地址既不能交给代理下载，也不能交给 `Image.network`，需调用方单独处理。
-bool isRemoteHttpUrl(String url) =>
-    url.startsWith('http://') || url.startsWith('https://');
-
-/// 把远端封面地址换成「本地代理地址」。
-///
-/// 本地服务会下载并落盘缓存，避免每次列表滚动都重新请求远端；
-/// 非 http(s) 地址与本地服务未启动时（如单测）原样返回。
-String cachedArtworkUrl(String url) {
-  if (!isRemoteHttpUrl(url)) return url;
-  return MediaProxyServer.instance?.coverUrl(url) ?? url;
-}
-
-/// 媒体缓存占用（字节）。
-class MediaCacheUsage {
-  const MediaCacheUsage({required this.audioBytes, required this.coverBytes});
-
-  static const empty = MediaCacheUsage(audioBytes: 0, coverBytes: 0);
-
-  final int audioBytes;
-  final int coverBytes;
-
-  int get total => audioBytes + coverBytes;
-}
+/// 在 `main.dart` 启动代理后注入 [artworkUrlRewriter]：
+/// `shared/` 侧只认识这个函数类型，不认识 [MediaProxyServer]。
+String? rewriteArtworkUrl(String url) =>
+    MediaProxyServer.instance?.coverUrl(url);
 
 /// 一条已解析出的远端播放地址（带防盗链请求头）。
 class CachedMediaLink {

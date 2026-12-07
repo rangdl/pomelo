@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../features/playback/presentation/now_playing_bar.dart';
-import 'adaptive_app_shell.dart';
-import 'window_class.dart';
+import '../features/playback/presentation/now_playing_bar.dart';
+import '../shared/layout/adaptive_app_shell.dart';
+import '../shared/layout/window_class.dart';
 
 /// 详情页外壳：宽屏时保留左侧导航，详情内容显示在右侧；
 /// 移动端退回普通全屏页面。播放页等约定的全屏页面不使用它。

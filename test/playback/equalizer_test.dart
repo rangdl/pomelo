@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:pomelo/features/playback/domain/equalizer.dart';
+import 'package:pomelo/shared/models/equalizer.dart';
 
 void main() {
   group('buildAudioFilter', () {

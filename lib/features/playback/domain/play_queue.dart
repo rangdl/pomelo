@@ -3,7 +3,7 @@ import 'dart:math';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/models/track.dart';
-import '../presentation/playback_providers.dart';
+import 'playback_snapshot.dart';
 
 /// 播放队列。
 class PlayQueue extends Notifier<List<Track>> {

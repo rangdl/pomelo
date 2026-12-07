@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 
-import '../runtime/pomelo_plugin_runtime.dart';
+import 'plugin_load_result.dart';
 import 'plugin_source.dart';
 
 /// PM 支持的插件 API 版本（三段式）。

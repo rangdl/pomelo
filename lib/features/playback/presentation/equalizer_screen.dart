@@ -7,7 +7,7 @@ import '../../../shared/layout/window_class.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/section_header.dart';
 import '../application/equalizer_controller.dart';
-import '../domain/equalizer.dart';
+import '../../../shared/models/equalizer.dart';
 
 /// 均衡器设置页。
 ///

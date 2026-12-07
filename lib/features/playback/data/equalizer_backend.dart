@@ -1,7 +1,7 @@
 import 'package:media_kit/media_kit.dart';
 
 import '../../../shared/logging/app_logger.dart';
-import '../domain/equalizer.dart';
+import '../../../shared/models/equalizer.dart';
 
 /// 均衡器可用性探测结果。
 enum EqualizerSupport {

@@ -23,6 +23,7 @@ import 'features/plugins/domain/fallback_chain.dart';
 import 'features/plugins/presentation/plugin_providers.dart';
 import 'features/plugins/runtime/pomelo_plugin_runtime.dart';
 import 'shared/logging/app_logger.dart';
+import 'shared/media/media_contract.dart';
 import 'shared/settings/app_font.dart';
 import 'shared/settings/cache_limit.dart';
 import 'shared/settings/equalizer.dart';
@@ -125,6 +126,28 @@ Future<void> main() async {
       // 用户选择放宽证书校验时，启动即按该策略新建连接。
       MediaProxyServer.instance?.allowInvalidCertificate =
           initialTlsPolicy.allowInvalidCertificate;
+      // 把具体实现注入 shared 层的约定钩子：shared 不认识代理类，
+      // 但设置项变更要能立刻作用到代理上。
+      artworkUrlRewriter = rewriteArtworkUrl;
+      mediaRuntimeHooks = MediaRuntimeHooks(
+        applyCacheLimit: (bytes) {
+          final server = MediaProxyServer.instance;
+          if (server == null) return;
+          server.maxCacheBytes = bytes;
+          unawaited(server.enforceLimit());
+        },
+        applyTlsPolicy: ({required allowInvalidCertificate}) {
+          MediaProxyServer.instance?.allowInvalidCertificate =
+              allowInvalidCertificate;
+        },
+        readUsage: () async =>
+            await MediaProxyServer.instance?.usage() ?? MediaCacheUsage.empty,
+        clearAudioCache: () async =>
+            await MediaProxyServer.instance?.clearAudioCache(),
+        clearCoverCache: () async =>
+            await MediaProxyServer.instance?.clearCoverCache(),
+        clearLinkCache: () async => await MediaLinkCache.instance?.clear(),
+      );
       mark('媒体服务启动');
       // 环境快照：用户报问题时导出的日志会带上这些，省去一轮来回追问。
       // 放在媒体服务启动之后，才能记录到实际监听的端口。

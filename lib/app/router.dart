@@ -23,8 +23,10 @@ import '../features/playback/presentation/equalizer_screen.dart';
 import '../features/settings/presentation/playback_settings_screen.dart';
 import '../features/settings/presentation/settings_screen.dart';
 import '../features/settings/presentation/storage_settings_screen.dart';
+import '../features/playback/presentation/now_playing_bar.dart';
+import '../features/plugins/presentation/plugin_picker_button.dart';
 import '../shared/layout/adaptive_app_shell.dart';
-import '../shared/layout/detail_scaffold.dart';
+import 'detail_scaffold.dart';
 import '../shared/models/media_item.dart';
 
 /// 应用路由器。必须在 `ProviderScope` 内部创建：
@@ -35,8 +37,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     routes: [
       // 一级页面收进 IndexedStack 壳:切分支/换断点不丢状态。
       StatefulShellRoute.indexedStack(
-        builder: (context, state, navigationShell) =>
-            AdaptiveAppShell(navigationShell: navigationShell),
+        builder: (context, state, navigationShell) => AdaptiveAppShell(
+          navigationShell: navigationShell,
+          // 壳层不 import feature：首屏与播放胶囊在这里装配。
+          miniPlayer: ({aboveNavigation = false}) =>
+              FloatingNowPlaying(aboveNavigation: aboveNavigation),
+          homeTitleLeading: const PluginPickerButton(),
+        ),
         branches: [
           StatefulShellBranch(
             routes: [

@@ -5,7 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../shared/logging/app_logger.dart';
 import '../../../shared/settings/equalizer.dart';
 import '../data/equalizer_backend.dart';
-import '../domain/equalizer.dart';
+import '../../../shared/models/equalizer.dart';
 import '../presentation/playback_providers.dart';
 
 /// 均衡器对外的完整状态。

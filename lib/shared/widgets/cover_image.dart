@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
-import '../../features/playback/data/media_proxy_server.dart';
+import '../media/media_contract.dart';
 
 /// 统一网络封面：按显示尺寸解码 + 首帧淡入 + 内置占位。
 ///

@@ -4,19 +4,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../../shared/layout/window_class.dart';
+import '../../../shared/media/media_contract.dart';
 import '../../../shared/settings/cache_limit.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
-import '../../playback/data/media_proxy_server.dart';
 
 /// 当前缓存占用（打开存储设置页时统计一次）。
 final cacheUsageProvider = FutureProvider.autoDispose<MediaCacheUsage>((
   ref,
 ) async {
-  final server = MediaProxyServer.instance;
-  if (server == null) return MediaCacheUsage.empty;
-  return server.usage();
+  final hooks = mediaRuntimeHooks;
+  if (hooks == null) return MediaCacheUsage.empty;
+  return hooks.readUsage();
 });
 
 /// 存储设置：缓存占用 / 上限 / 数据目录，以及各项缓存清理。
@@ -95,7 +95,7 @@ class _StorageSettingsScreenState extends ConsumerState<StorageSettingsScreen> {
                   subtitle: '删除边播边存的歌曲文件',
                   label: '音频缓存',
                   action: () async {
-                    await MediaProxyServer.instance?.clearAudioCache();
+                    await mediaRuntimeHooks?.clearAudioCache();
                   },
                 ),
                 _clearItem(
@@ -105,7 +105,7 @@ class _StorageSettingsScreenState extends ConsumerState<StorageSettingsScreen> {
                   subtitle: '下次展示时重新下载',
                   label: '封面缓存',
                   action: () async {
-                    await MediaProxyServer.instance?.clearCoverCache();
+                    await mediaRuntimeHooks?.clearCoverCache();
                   },
                 ),
                 _clearItem(
@@ -115,7 +115,7 @@ class _StorageSettingsScreenState extends ConsumerState<StorageSettingsScreen> {
                   subtitle: '下次播放时重新向音源取链',
                   label: '播放链接缓存',
                   action: () async {
-                    await MediaLinkCache.instance?.clear();
+                    await mediaRuntimeHooks?.clearLinkCache();
                   },
                 ),
               ],

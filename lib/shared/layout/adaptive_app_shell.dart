@@ -2,8 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../features/playback/presentation/now_playing_bar.dart';
-import '../../features/plugins/presentation/plugin_picker_button.dart';
 import 'nav_bar_capsule.dart';
 import '../ui/tokens.dart';
 import 'window_class.dart';
@@ -39,10 +37,28 @@ final activeBranchProvider = NotifierProvider<ActiveBranchNotifier, int>(
 ///
 /// 断点切换只换导航形态,[StatefulNavigationShell] 的 IndexedStack
 /// 不重建,各分支的滚动位置与表单状态在拖动窗口大小时保留。
+///
+/// 壳层本身属于 `shared/`，不能 import 任何 feature。首屏与播放胶囊这类
+/// 业务组件由装配层（`app/router.dart`）通过 [miniPlayer] /
+/// [homeTitleLeading] 注入：壳层只决定“放在哪”，不决定“放什么”。
 class AdaptiveAppShell extends ConsumerWidget {
-  const AdaptiveAppShell({super.key, required this.navigationShell});
+  const AdaptiveAppShell({
+    super.key,
+    required this.navigationShell,
+    required this.miniPlayer,
+    required this.homeTitleLeading,
+  });
 
   final StatefulNavigationShell navigationShell;
+
+  /// 迷你播放条工厂（各分支与详情页共用同一个 widget 实现）。
+  ///
+  /// [aboveNavigation] 为 true 时返回“叠在底部导航栏上方”的变体；
+  /// 移动端与桌面端需要的边距不同，交给实现方自己处理。
+  final Widget Function({bool aboveNavigation}) miniPlayer;
+
+  /// 首页标题栏左侧入口（当前是插件切换）。
+  final Widget homeTitleLeading;
 
   void _goBranch(WidgetRef ref, int index) {
     ref.read(activeBranchProvider.notifier).set(index);
@@ -75,7 +91,10 @@ class AdaptiveAppShell extends ConsumerWidget {
           centerTitle: !isHome,
           titleSpacing: isHome ? 0 : AppSpacing.sm,
           title: isHome
-              ? _HomeTitleBar(onSearch: () => context.push('/search'))
+              ? _HomeTitleBar(
+                  onSearch: () => context.push('/search'),
+                  leading: homeTitleLeading,
+                )
               : title,
         );
 
@@ -94,7 +113,10 @@ class AdaptiveAppShell extends ConsumerWidget {
                 Expanded(
                   child: Scaffold(
                     appBar: appBar,
-                    body: _ShellBody(child: navigationShell),
+                    body: _ShellBody(
+                      miniPlayer: miniPlayer(),
+                      child: navigationShell,
+                    ),
                   ),
                 ),
               ],
@@ -115,7 +137,7 @@ class AdaptiveAppShell extends ConsumerWidget {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const FloatingNowPlaying(aboveNavigation: true),
+                    miniPlayer(aboveNavigation: true),
                     _GlassBottomNavigation(
                       destinations: appNavDestinations,
                       currentIndex: index,
@@ -137,9 +159,10 @@ class AdaptiveAppShell extends ConsumerWidget {
 /// 首页不开居中标题，标题栏只用满宽的三段式：左侧插件、右侧搜索，
 /// 中间留空，不显示「柚子音乐」文字。
 class _HomeTitleBar extends StatelessWidget {
-  const _HomeTitleBar({required this.onSearch});
+  const _HomeTitleBar({required this.onSearch, required this.leading});
 
   final VoidCallback onSearch;
+  final Widget leading;
 
   @override
   Widget build(BuildContext context) {
@@ -151,7 +174,7 @@ class _HomeTitleBar extends StatelessWidget {
             alignment: Alignment.centerLeft,
             child: Padding(
               padding: const EdgeInsets.only(left: AppSpacing.sm),
-              child: PluginPickerButton(),
+              child: leading,
             ),
           ),
         ),
@@ -173,21 +196,17 @@ class _HomeTitleBar extends StatelessWidget {
 
 /// 内容区 + 浮在内容之上的迷你播放胶囊。
 class _ShellBody extends StatelessWidget {
-  const _ShellBody({required this.child});
+  const _ShellBody({required this.child, required this.miniPlayer});
 
   final Widget child;
+  final Widget miniPlayer;
 
   @override
   Widget build(BuildContext context) {
     return Stack(
       children: [
         Positioned.fill(child: child),
-        const Positioned(
-          left: 0,
-          right: 0,
-          bottom: 0,
-          child: FloatingNowPlaying(),
-        ),
+        Positioned(left: 0, right: 0, bottom: 0, child: miniPlayer),
       ],
     );
   }

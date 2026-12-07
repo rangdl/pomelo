@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:pomelo/features/playback/application/equalizer_controller.dart';
 import 'package:pomelo/features/playback/data/equalizer_backend.dart';
-import 'package:pomelo/features/playback/domain/equalizer.dart';
+import 'package:pomelo/shared/models/equalizer.dart';
 import 'package:pomelo/shared/settings/equalizer.dart';
 import 'package:pomelo/shared/settings/settings_store.dart';
 

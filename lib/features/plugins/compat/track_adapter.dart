@@ -71,6 +71,21 @@ Track trackFromPlugin(Map raw, {required TrackOrigin origin}) {
   );
 }
 
+/// 把「单曲详情」并回原条目，得到新宿主曲目。
+///
+/// 详情接口通常只回补字段（简介、时长、封面），缺的字段要沿用列表阶段的
+/// 原条目；合并顺序因此是「原条目在前、详情覆盖在后」。
+///
+/// 放在兼容层的原因：合并必须读写 [Track.raw]，而这个口子按硬规则只允许
+/// 兼容层碰。调用方（runtime 的 `getMusicInfo`）只看到 [Track] 进出。
+Track mergeTrackDetail(Track track, Map detail, {required TrackOrigin origin}) {
+  final merged = <String, dynamic>{
+    ...asStringMap(track.raw),
+    for (final entry in detail.entries) '${entry.key}': entry.value,
+  };
+  return trackFromPlugin(merged, origin: origin);
+}
+
 /// 从已落盘的 JSON 还原 [Track]（新格式）。
 Track trackFromJson(Map json) {
   final raw = json['raw'];

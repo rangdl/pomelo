@@ -11,6 +11,7 @@ import '../../../shared/models/comment.dart';
 import '../../../shared/models/lyric_doc.dart';
 import '../../../shared/models/media_item.dart';
 import '../../../shared/models/media_source.dart';
+import '../../../shared/media/media_contract.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/settings/audio_quality.dart';
 import '../../../shared/settings/playback_resilience.dart';
@@ -484,7 +485,7 @@ class PlayerActions {
     if (_lyricCache.containsKey(cacheKey)) return _lyricCache[cacheKey];
 
     // 条目自带的歌词优先（歌词搜索类型在搜索阶段就带回了歌词）。
-    final embedded = embeddedLyricOf(item.raw);
+    final embedded = embeddedLyricOfTrack(item);
     if (embedded != null && !embedded.isEmpty) {
       final materialized = await _materializeLyric(embedded);
       _lyricCache[cacheKey] = materialized;

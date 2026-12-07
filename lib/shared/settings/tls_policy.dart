@@ -1,6 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../features/playback/data/media_proxy_server.dart';
+import '../media/media_contract.dart';
 import 'settings_store.dart';
 
 /// 对证书校验异常的 CDN 如何处理。
@@ -45,8 +45,9 @@ class TlsPolicyNotifier extends Notifier<TlsPolicy> {
     if (policy == state) return;
     state = policy;
     // 立刻生效：代理后续新建的 HttpClient 就按新策略走。
-    MediaProxyServer.instance?.allowInvalidCertificate =
-        policy.allowInvalidCertificate;
+    mediaRuntimeHooks?.applyTlsPolicy(
+      allowInvalidCertificate: policy.allowInvalidCertificate,
+    );
     await ref.read(settingsStoreProvider).patch({'tlsPolicy': policy.key});
   }
 }

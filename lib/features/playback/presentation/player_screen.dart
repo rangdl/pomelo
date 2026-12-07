@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/layout/window_class.dart';
+import '../../../shared/media/media_contract.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/settings/theme_mode.dart';
 import '../../../shared/ui/duration_fmt.dart';
@@ -17,7 +18,6 @@ import '../../plugins/presentation/track_more.dart';
 import '../application/player_actions.dart';
 import '../data/audio_player_service.dart';
 import '../data/lrc_parser.dart';
-import '../data/media_proxy_server.dart';
 import '../domain/play_mode.dart';
 import 'now_playing_bar.dart' show playerCoverHeroTag;
 import 'playback_providers.dart';
