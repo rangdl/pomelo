@@ -3,8 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../features/playback/application/player_actions.dart';
-import '../../features/playback/presentation/playback_providers.dart';
+import '../features/playback/application/player_actions.dart';
+import '../features/playback/presentation/playback_providers.dart';
 
 /// 桌面端全局快捷键。
 ///

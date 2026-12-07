@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../shared/app_keys.dart';
-import '../../shared/widgets/top_toast.dart';
-import '../../shared/layout/player_shortcuts.dart';
-import '../../shared/settings/app_font.dart';
-import '../../shared/settings/theme_color.dart';
-import '../../shared/settings/theme_mode.dart';
+import '../shared/app_keys.dart';
+import '../shared/widgets/top_toast.dart';
+import 'player_shortcuts.dart';
+import '../shared/settings/app_font.dart';
+import '../shared/settings/theme_color.dart';
+import '../shared/settings/theme_mode.dart';
 import '../features/playback/presentation/playback_providers.dart';
 import 'router.dart';
 import 'theme.dart';

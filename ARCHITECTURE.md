@@ -10,11 +10,15 @@ lib/
 ├── app/                           # 应用级装配
 │   ├── app.dart                   # MaterialApp.router + 双主题接线
 │   ├── theme.dart                 # 浅色/深色双主题(seed 为主题色,默认蓝,设置页可换)
-│   └── router.dart                # go_router:两级 shell + 全屏子页
+│   ├── router.dart                # go_router:两级 shell + 全屏子页
+│   ├── detail_scaffold.dart       # 二级页外壳(宽屏保留左侧导航)
+│   └── player_shortcuts.dart      # 桌面全局快捷键(包在 MaterialApp.builder 外)
 ├── shared/                        # 跨 feature 的共享层
 │   ├── layout/                    # ★ 自适应布局层(核心,见 §2)
 │   │   ├── window_class.dart      #   断点定义与测量(M3 标准,永不改)
 │   │   └── adaptive_app_shell.dart #   应用外壳:桌面 rail / 移动底栏
+│   ├── media/                     #   媒体代理的共享约定(见 §6.3)
+│   │   └── media_contract.dart    #   地址判定 + 注入钩子(不依赖 features)
 │   ├── settings/
 │   │   ├── settings_store.dart    # settings.json 读写(所有设置的持久化底座)
 │   │   ├── theme_mode.dart        # 主题模式(系统/浅色/深色)
@@ -29,15 +33,19 @@ lib/
 │   │   ├── media_item.dart        #     MediaItem 密封类(歌单/专辑/歌手)
 │   │   ├── media_source.dart      #     MediaSource(播放地址)
 │   │   ├── lyric_doc.dart         #     LyricDoc(歌词 + 译文)
+│   │   ├── equalizer.dart         #     均衡器纯数据模型(频段/增益/预设)
 │   │   └── comment.dart           #     Comment(评论)
 │   └── widgets/                   #   通用组件(SectionHeader/GroupCard/SettingsItem/EmptyState/选择弹层/媒体网格)
 └── features/                      # 按功能纵向切分
     ├── home/                      # 首页(搜索 + 播放条)
     ├── search/                    # 搜索(providers + view)
-    ├── playback/                  # 播放(domain/application/presentation)
-    ├── plugins/                   # 插件与 LX 音源(data/domain/presentation)
+    ├── playback/                  # 播放(domain/application/data/presentation)
+    │                              #   application/source_resolver.dart 为取链与兜底(见 §6.4)
+    ├── plugins/                   # 插件与 LX 音源(application/data/domain/presentation)
     │                              #   runtime/ 为独立 Isolate 中的 QuickJS 运行时(见 §6)
     │                              #   compat/  为插件↔宿主模型的唯一转换层(见 §6.2)
+    │                              #   application/plugin_content_service.dart 为「向插件要内容」(见 §6.4)
+    ├── backup/                    # WebDAV 备份(见 §4.1)
     └── settings/                  # 设置页(分组卡片列表)
 ```
 
@@ -45,11 +53,38 @@ lib/
 
 | 层 | 目录 | 职责 | 是否关心窗口大小 |
 |---|---|---|---|
-| 装配层 | `app/` | 主题、路由、应用壳接线 | 否 |
+| 装配层 | `app/` | 主题、路由、应用壳接线、跨 feature 组件装配 | 否 |
 | **断点层** | `shared/layout/window_class.dart` | 定义并测量窗口分级 | **唯一标准来源** |
 | **壳层** | `shared/layout/adaptive_app_shell.dart` | 标题栏 + 导航形态切换 | 是(读断点层) |
+| 应用层 | `features/*/application` | 跨页面的业务流程(取链、内容获取、安装) | 否 |
+| 数据层 | `features/*/data` | 持久化、网络、原生桥 | 否 |
+| 领域层 | `features/*/domain` | 纯数据模型与规则,不依赖 Flutter | 否 |
 | 页面层 | `features/*/presentation` | 纯内容,各自管理局部重排 | 只许用 `WindowClassBuilder` |
 | 状态层 | `shared/settings`、各 feature 的 providers | 持久化与业务状态 | 否 |
+
+### 1.1 分层约束(由测试守护)
+
+这些规则不是风格偏好,`test/architecture/layer_rules_test.dart` 会在 CI 里
+逐条检查。**新增规则先加测试再接代码**,违规会在引入的那次提交被挡下。
+
+| 规则 | 为什么 |
+|---|---|
+| `shared/` 不得 import `features/` | 底座反向依赖业务,会让任何 feature 都变成「shared 的依赖」,复用通用组件时必须引入整个业务模块 |
+| `domain/` 不得 import `presentation/`、`application/` | 业务模型保持纯净;需要状态就下沉到 domain 或抽接口 |
+| `data/` 不得 import `presentation/`、`application/` | 持久化与网络不该知道界面流程 |
+| 只有 `features/plugins/compat/` 可读写 `Track.raw` | 插件原始条目只允许在兼容层进出,格式一变只影响一处 |
+| `features/plugins/runtime/` 不得 import `presentation/` | 插件跑在独立 isolate,不应知道界面层存在 |
+| 页面层不得裸比较 `MediaQuery` 尺寸 | 断点只有一个来源(见 §2) |
+| 不得使用 `StateProvider` | Riverpod 3 已移除,统一 `NotifierProvider` |
+
+**依赖方向的判断法**:问「这个模块被删掉,谁应该毫不知情」。`shared/` 删掉
+任何 feature 都应该照常编译;`plugins` 删掉播放页面也应该照常编译。做不到,
+就是方向反了。
+
+**feature 之间允许横向依赖,但要选对入口**:`plugins` 的页面要播放,依赖
+`playerActionsProvider` 是正常的(那是「用户点了播放」);`plugins` 的页面要
+歌单/专辑/评论,应依赖 `pluginContentServiceProvider`(见 §6.4),不要经由
+播放器绕一圈。
 
 ## 2. 自适应布局方案
 
@@ -182,3 +217,51 @@ PM 为自有格式,规范见 [docs/plugin-format.md](docs/plugin-format.md),模�
 
 - MusicFree 插件:[docs/compat/musicfree.md](docs/compat/musicfree.md)
 - LX 音源脚本:[docs/compat/lx.md](docs/compat/lx.md)
+
+### 6.3 媒体代理与宿主约定(`shared/media/`)
+
+本地媒体代理(`features/playback/data/media_proxy_server.dart`)负责取流、落盘
+缓存与封面下载。设置项(缓存上限、证书策略、清理缓存)却在 `shared/settings/`
+与设置页里,而 `shared/` 不能反向依赖播放模块。
+
+解法是把「约定」抽到 `shared/media/media_contract.dart`,实现由 `main.dart`
+在启动媒体服务后注入:
+
+- `isRemoteHttpUrl` / `cachedArtworkUrl` / `MediaCacheUsage` — 各处都要用的
+  纯工具,不关心代理是谁;
+- `artworkUrlRewriter` — 封面地址改写函数;未注入时(单测)原样返回远端地址;
+- `MediaRuntimeHooks` — 设置项变更时的回调(缓存上限、证书策略、读占用、
+  三种清理)。
+
+这样设置页与封面组件只认识 `shared/media/`,换掉代理实现不需要改它们。
+**新增「设置项要立刻作用于媒体服务」的能力时,继续往钩子里加,不要在
+`shared/` 里 import 代理类。**
+
+### 6.4 业务流程的拆分边界
+
+两个跨页面的服务,分别回答不同的问题:
+
+| 服务 | 问题 | 位置 |
+|---|---|---|
+| `SourceResolver` | 「这首歌的播放地址从哪来」 | `features/playback/application/source_resolver.dart` |
+| `PluginContentService` | 「向插件要一份内容」 | `features/plugins/application/plugin_content_service.dart` |
+
+`SourceResolver` 管链接缓存、来源插件、条目直链、跨插件兜底与熔断;
+`PlayerActions` 管播放编排(队列、自动切歌、失败重试),调用前者取地址。
+`PluginContentService` 管歌词、单曲详情、评论、分享导入、歌单/专辑/歌手,
+不碰播放器。`PlayerActions` 上保留了同名转发方法,新代码应直接用
+`pluginContentServiceProvider`。
+
+**加新能力时的判断**:需要播放器状态 → `PlayerActions`;只需要插件返回
+数据 → `PluginContentService`;两者都不需要、只是地址解析 → `SourceResolver`。
+
+### 6.5 大文件的拆分原则
+
+超过约 600 行的文件在 code review 里会被问「为什么还没拆」。拆分按职责,
+不按行数硬切:
+
+- **能独立的整块流程**先拆(安装流程、登录弹窗、取链、队列面板);
+- **共用的小控件**提到 `*_widgets.dart`,但只放真正被两处以上使用的;
+- **互相引用的螺旋**(如 `PluginHost` ↔ `playerWorkerMain`)不硬拆,
+  拆开只会把循环依赖换个地方;用分区注释与文档代替;
+- 拆分后**保持公开符号与导出不变**,避免同一个重构牵扯几十个调用点。

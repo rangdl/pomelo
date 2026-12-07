@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../features/playback/data/media_proxy_server.dart';
+import '../media/media_contract.dart';
 import 'settings_store.dart';
 
 /// 缓存上限选项（0 表示不限制）。
@@ -33,11 +33,7 @@ class CacheLimitNotifier extends Notifier<CacheLimitOption> {
   Future<void> set(CacheLimitOption option) async {
     if (option == state) return;
     state = option;
-    final server = MediaProxyServer.instance;
-    if (server != null) {
-      server.maxCacheBytes = option.bytes;
-      unawaited(server.enforceLimit());
-    }
+    mediaRuntimeHooks?.applyCacheLimit(option.bytes);
     await ref.read(settingsStoreProvider).patch({
       'cacheLimitMb': option.megabytes,
     });

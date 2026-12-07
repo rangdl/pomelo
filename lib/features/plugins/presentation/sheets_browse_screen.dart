@@ -7,7 +7,7 @@ import '../../../shared/models/media_item.dart';
 import '../../../shared/paging/paged_controller.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/widgets.dart';
-import '../../playback/application/player_actions.dart';
+import '../application/plugin_content_service.dart';
 import '../domain/plugin_record.dart';
 import 'discover_providers.dart';
 
@@ -57,7 +57,7 @@ class _SheetsBrowseScreenState extends ConsumerState<SheetsBrowseScreen> {
     final plugin = _plugin!;
     final tag = _tag!;
     return ref
-        .read(playerActionsProvider)
+        .read(pluginContentServiceProvider)
         .fetchRecommendSheets(plugin, tag, page: page);
   }
 
@@ -71,7 +71,7 @@ class _SheetsBrowseScreenState extends ConsumerState<SheetsBrowseScreen> {
       final tags = target == null
           ? const <MediaItem>[]
           : await ref
-                .read(playerActionsProvider)
+                .read(pluginContentServiceProvider)
                 .fetchRecommendSheetTags(target);
       if (!mounted || generation != _bootGeneration) return;
       setState(() {

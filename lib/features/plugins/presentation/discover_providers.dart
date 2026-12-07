@@ -1,7 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/models/media_item.dart';
-import '../../playback/application/player_actions.dart';
+import '../application/plugin_content_service.dart';
 import '../domain/plugin_record.dart';
 import 'plugin_providers.dart';
 
@@ -52,7 +52,7 @@ final recommendSheetsPreviewProvider =
       final list = ref.watch(pluginListProvider).value ?? const [];
       final plugin = list.where((p) => p.id == pluginId).firstOrNull;
       if (plugin == null) return const [];
-      final actions = ref.read(playerActionsProvider);
+      final actions = ref.read(pluginContentServiceProvider);
       final tags = await actions.fetchRecommendSheetTags(plugin);
       if (tags.isEmpty) return const [];
       final res = await actions.fetchRecommendSheets(

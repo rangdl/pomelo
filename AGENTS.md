@@ -29,6 +29,7 @@ Isolate 里的 QuickJS 引擎中，支持自有的 PM 格式以及 MusicFree、�
 | 要碰的东西 | 先读 |
 |---|---|
 | 任何 UI / 布局 / 新页面 | [ARCHITECTURE.md](ARCHITECTURE.md) §2（断点与分层规则） |
+| 分层、依赖方向、拆文件 | [ARCHITECTURE.md](ARCHITECTURE.md) §1.1、§6.4、§6.5 |
 | 间距离散值、圆角、字号 | [UI_DESIGN.md](UI_DESIGN.md)、`lib/shared/ui/tokens.dart` |
 | 插件运行时 / 插件格式 | [docs/plugin-format.md](docs/plugin-format.md)、[docs/compat/](docs/compat/) |
 | 写测试 / 跑测试 | [docs/testing.md](docs/testing.md) |
@@ -52,6 +53,16 @@ Isolate 里的 QuickJS 引擎中，支持自有的 PM 格式以及 MusicFree、�
    动态决定的表单，一律按子页面处理。
 6. **状态用 Riverpod 3。** 没有 `StateProvider`，用 `NotifierProvider`。
 7. **魔法数字进 tokens。** 新的间距/圆角/字号先加到 `lib/shared/ui/tokens.dart`。
+8. **分层依赖方向**：`shared/` 不得 import `features/`；`domain/`、`data/` 不得
+   import `presentation/`、`application/`；`plugins/runtime/` 不得 import
+   `plugins/presentation/`。`shared/` 需要业务能力时用注入钩子（见
+   `shared/media/media_contract.dart`），不要反向依赖。
+9. **`shared/` 与壳层装配收敛在 `app/`。** 壳层（`adaptive_app_shell.dart`）只决定
+   「放在哪」，首屏、播放胶囊这类业务组件由 `app/router.dart` 注入。
+
+以上第 3、6、8 条以及「页面层不得裸比 MediaQuery 尺寸」由
+`test/architecture/layer_rules_test.dart` 在 CI 中检查。**新增分层规则先加测试**，
+否则规则会在几次提交内失守。
 
 ## 常用命令
 

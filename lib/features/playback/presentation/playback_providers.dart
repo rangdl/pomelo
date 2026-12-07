@@ -15,15 +15,11 @@ import '../data/media_proxy_server.dart';
 import '../data/playback_store.dart';
 import '../domain/play_mode.dart';
 import '../domain/play_queue.dart';
+import '../domain/playback_snapshot.dart';
 
-// ---------------------------------------------------------------------------
-// 启动时注入的播放快照（无记录时为空壳）
-// ---------------------------------------------------------------------------
-
-/// 由 main() 启动时读取磁盘后注入；未 override 时返回 null。
-final playbackSnapshotInitializerProvider = Provider<PlaybackSnapshot?>(
-  (ref) => null,
-);
+// 启动快照的注入点定义在 domain 层，这里重新导出：
+// 既有调用方仍从 playback_providers.dart 取，不必改 import。
+export '../domain/playback_snapshot.dart';
 
 // ---------------------------------------------------------------------------
 // 当前播放

@@ -69,6 +69,21 @@ server，不触网**：
 
 它们依赖 QuickJS 原生库，但不需要网络。
 
+## 架构约束测试
+
+`test/architecture/layer_rules_test.dart` 把 `ARCHITECTURE.md` §1.1 的分层规则
+变成可执行检查：`shared/` 不得依赖 `features/`、`domain/` 与 `data/` 不得依赖
+上层、只有 `compat/` 可读写 `Track.raw`、页面层不得裸比 `MediaQuery` 尺寸、
+不得使用 `StateProvider`。
+
+它直接读 `lib/` 下的源码文本、解析 import 语句，不启动分析器，几秒钟跑完。
+**违反时失败信息会直接列出文件与行号**，按提示改依赖方向，不要改测试绕过。
+需要新增规则时，先写测试并确认它在当前代码上为红，再接代码。
+
+```bash
+flutter test test/architecture   # 只跑分层规则
+```
+
 ## 测试约定
 
 - **新增测试一律不得联网**：需要 HTTP 时用 `HttpServer.bind(loopbackIPv4, 0)`

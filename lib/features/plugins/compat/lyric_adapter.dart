@@ -1,4 +1,5 @@
 import '../../../shared/models/lyric_doc.dart';
+import '../../../shared/models/track.dart';
 
 /// 解析插件 `getLyric` 的返回值，归一成宿主 [LyricDoc]。
 ///
@@ -33,6 +34,12 @@ LyricDoc? embeddedLyricOf(Map raw) {
   }
   return null;
 }
+
+/// 宿主曲目自带的歌词（插件在搜索/详情阶段就回填进来的）。
+///
+/// 兼容层对外只暴露这个「宿主模型进、宿主模型出」的入口：
+/// 播放层与 runtime 都不需要碰 [Track.raw]，格式变化只影响本文件。
+LyricDoc? embeddedLyricOfTrack(Track track) => embeddedLyricOf(track.raw);
 
 /// 取第一个非空字符串字段，支持嵌套一层 Map（部分插件返回 `{lyric: {rawLrc}}`）。
 String? _firstString(Map raw, List<String> keys) {

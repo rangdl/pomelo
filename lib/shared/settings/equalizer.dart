@@ -1,6 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../features/playback/domain/equalizer.dart';
+import '../models/equalizer.dart';
 import 'settings_store.dart';
 
 /// 均衡器的持久化配置。
