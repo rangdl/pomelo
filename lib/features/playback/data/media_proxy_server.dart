@@ -8,6 +8,11 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../../shared/logging/app_logger.dart';
+
+// 链接缓存已拆到独立文件，这里重新导出：调用方无需同时改 import。
+import 'media_link_cache.dart';
+export 'media_link_cache.dart';
+import 'media_proxy_http_utils.dart';
 import '../../../shared/media/media_contract.dart';
 import '../../../shared/models/track.dart';
 
@@ -17,146 +22,6 @@ import '../../../shared/models/track.dart';
 /// `shared/` 侧只认识这个函数类型，不认识 [MediaProxyServer]。
 String? rewriteArtworkUrl(String url) =>
     MediaProxyServer.instance?.coverUrl(url);
-
-/// 一条已解析出的远端播放地址（带防盗链请求头）。
-class CachedMediaLink {
-  const CachedMediaLink({
-    required this.url,
-    this.headers,
-    required this.savedAt,
-  });
-
-  final String url;
-  final Map<String, String>? headers;
-  final DateTime savedAt;
-}
-
-/// 播放链接缓存（内存 + 磁盘）。
-///
-/// **不设过期时间**：音源返回的地址虽然带签名会失效，但本地代理每次播放都会
-/// 真正去请求一次；请求失败（401/403/404/410 或超时）才判定「链接过期」并
-/// 重新取链。这样正常重播完全不碰音源接口，失效时也能立刻发现而不是干等 TTL。
-class MediaLinkCache {
-  MediaLinkCache._(this._file);
-
-  /// 由 main() 启动时注入；未初始化时为 null（单测/纯逻辑场景）。
-  static MediaLinkCache? instance;
-
-  static const String _fileName = 'media_links.json';
-
-  final File _file;
-  final Map<String, CachedMediaLink> _items = {};
-  Timer? _writeTimer;
-  bool _dirty = false;
-
-  static Future<MediaLinkCache> open() async {
-    final dir = await getApplicationSupportDirectory();
-    final cache = MediaLinkCache._(
-      File('${dir.path}${Platform.pathSeparator}$_fileName'),
-    );
-    await cache._load();
-    return cache;
-  }
-
-  Future<void> _load() async {
-    try {
-      if (!await _file.exists()) return;
-      final data = jsonDecode(await _file.readAsString());
-      if (data is! Map) return;
-      data.forEach((key, value) {
-        if (value is! Map) return;
-        final url = value['url'];
-        if (url is! String || url.isEmpty) return;
-        final headers = value['headers'];
-        _items['$key'] = CachedMediaLink(
-          url: url,
-          headers: headers is Map
-              ? {for (final e in headers.entries) '${e.key}': '${e.value}'}
-              : null,
-          savedAt:
-              DateTime.tryParse('${value['savedAt'] ?? ''}') ?? DateTime.now(),
-        );
-      });
-    } catch (e) {
-      AppLogger.instance.warn(
-        LogModule.storage,
-        '读取播放链接缓存失败',
-        fields: {'kind': describeError(e)},
-        exception: e,
-      );
-    }
-  }
-
-  CachedMediaLink? get(String key) => _items[key];
-
-  void put(String key, String url, Map<String, String>? headers) {
-    _items[key] = CachedMediaLink(
-      url: url,
-      headers: headers,
-      savedAt: DateTime.now(),
-    );
-    _dirty = true;
-    _writeTimer?.cancel();
-    _writeTimer = Timer(const Duration(seconds: 2), _flush);
-  }
-
-  int get count => _items.length;
-
-  /// 淘汰单条链接（播放失败时调用，避免反复命中同一个失效地址）。
-  void remove(String key) {
-    if (_items.remove(key) == null) return;
-    _dirty = true;
-    _writeTimer?.cancel();
-    _writeTimer = Timer(const Duration(seconds: 2), _flush);
-  }
-
-  /// 清空链接缓存（内存 + 磁盘）。
-  Future<void> clear() async {
-    _items.clear();
-    _dirty = false;
-    _writeTimer?.cancel();
-    try {
-      if (await _file.exists()) await _file.delete();
-    } catch (e) {
-      AppLogger.instance.warn(
-        LogModule.storage,
-        '清除播放链接缓存失败',
-        fields: {'kind': describeError(e)},
-        exception: e,
-      );
-    }
-  }
-
-  /// 立即落盘（进程退出/退后台前调用，避免 2s 防抖窗口内的最后一次变更丢失）。
-  Future<void> flushNow() {
-    _writeTimer?.cancel();
-    _writeTimer = null;
-    return _flush();
-  }
-
-  Future<void> _flush() async {
-    if (!_dirty) return;
-    _dirty = false;
-    try {
-      final payload = <String, dynamic>{
-        for (final entry in _items.entries)
-          entry.key: {
-            'url': entry.value.url,
-            if (entry.value.headers != null) 'headers': entry.value.headers,
-            'savedAt': entry.value.savedAt.toIso8601String(),
-          },
-      };
-      await _file.writeAsString(jsonEncode(payload));
-    } catch (e) {
-      AppLogger.instance.warn(
-        LogModule.storage,
-        '保存播放链接缓存失败',
-        fields: {'kind': describeError(e)},
-        exception: e,
-      );
-    }
-  }
-}
 
 /// 一个登记在本地服务里的远端资源。
 class _RemoteEntry {
@@ -666,12 +531,12 @@ class MediaProxyServer {
   /// 只处理 http(s)：插件可能返回 `data:` 内联图片或本地路径，无法预取。
   Future<void> prefetchCover(String remoteUrl) async {
     if (!isRemoteHttpUrl(remoteUrl)) return;
-    final file = _coverFile(_hash('cover:$remoteUrl'));
-    if (await _hasContent(file)) return;
+    final file = coverFile(_root, _hash('cover:$remoteUrl'));
+    if (await hasContent(file)) return;
     final client = _newHttpClient(timeoutSeconds: 10);
     try {
       final request = await client.getUrl(Uri.parse(remoteUrl));
-      _applyHeaders(request, null);
+      applyHeaders(request, null);
       // 建连超时不够：半死的 CDN 连接会让读取永久挂起，这里对关闭与读字节
       // 各加读超时，超时即断开，避免预取协程与句柄长期占用。
       final response = await request.close().timeout(_readTimeout);
@@ -705,7 +570,7 @@ class MediaProxyServer {
       final segments = request.uri.pathSegments;
       // 首段必须是随机口令，否则视为未授权访问（用 404 不泄露服务存在）。
       if (segments.length < 3 || segments[0] != _secret) {
-        _respondNotFound(request);
+        respondNotFound(request);
         return;
       }
       final token = segments[2];
@@ -724,7 +589,7 @@ class MediaProxyServer {
             'knownToken': '${_tokenToKey.containsKey(token)}',
           },
         );
-        _respondNotFound(request);
+        respondNotFound(request);
         return;
       }
       // 命中即更新最近使用时间，并挪到 Map 末尾（LRU 顺序）。
@@ -760,7 +625,7 @@ class MediaProxyServer {
         } else if (kind == 'cover') {
           await _serveCover(request, entry);
         } else {
-          _respondNotFound(request);
+          respondNotFound(request);
         }
       } finally {
         if (isAudio) {
@@ -804,7 +669,7 @@ class MediaProxyServer {
   }) async {
     final file = _audioFile(entry.cacheId);
     // 1) 已完整落盘的音频：直接读盘，不碰网络也不取链。
-    if (await _hasContent(file, minBytes: _minAudioBytes)) {
+    if (await hasContent(file, minBytes: _minAudioBytes)) {
       onCacheHit?.call(cacheKey ?? '', MediaCacheHit.file);
       AppLogger.instance.info(
         LogModule.proxy,
@@ -812,13 +677,13 @@ class MediaProxyServer {
         fields: {
           'bytes': '${await file.length()}',
           'cacheKey': cacheKey ?? '',
-          'contentType': entry.contentType ?? _guessAudioType(entry.url),
+          'contentType': entry.contentType ?? guessAudioType(entry.url),
         },
       );
       await _serveFile(
         request,
         file,
-        contentType: entry.contentType ?? _guessAudioType(entry.url),
+        contentType: entry.contentType ?? guessAudioType(entry.url),
       );
       return;
     }
@@ -829,7 +694,7 @@ class MediaProxyServer {
         '本地登记却找不到音频文件，返回 404',
         fields: {'cacheKey': cacheKey ?? '', 'file': entry.cacheId},
       );
-      _respondNotFound(request);
+      respondNotFound(request);
       return;
     }
 
@@ -866,7 +731,7 @@ class MediaProxyServer {
         },
       );
       if (resolved == null) {
-        _respondNotFound(request);
+        respondNotFound(request);
         return;
       }
       remoteUrl = resolved.url;
@@ -884,7 +749,7 @@ class MediaProxyServer {
       MediaLinkCache.instance?.remove(cacheKey);
       final retried = await _resolveRemote(cacheKey);
       if (retried == null) {
-        _respondNotFound(request);
+        respondNotFound(request);
         return;
       }
       resolvedEntry = _RemoteEntry(
@@ -897,7 +762,7 @@ class MediaProxyServer {
       final expiredAgain = await _proxyAudio(request, resolvedEntry, file);
       if (expiredAgain) {
         MediaLinkCache.instance?.remove(cacheKey);
-        _respondNotFound(request);
+        respondNotFound(request);
       }
     }
   }
@@ -975,7 +840,7 @@ class MediaProxyServer {
     // 416（续传偏移超出上游范围）时丢弃残片从头重来，最多一次。
     var retriedFromZero = false;
     try {
-      var resumeFrom = await _hasContent(part) ? await part.length() : 0;
+      var resumeFrom = await hasContent(part) ? await part.length() : 0;
 
       // 残片必须来自同一条远端地址才能续传：链接缓存失效后重新取链会拿到
       // 新 URL，新旧地址可能指向不同节点/不同编码，拼接出来就是坏文件，
@@ -1005,7 +870,7 @@ class MediaProxyServer {
       HttpClientResponse upstream;
       while (true) {
         final upstreamRequest = await client.getUrl(Uri.parse(entry.url));
-        _applyHeaders(upstreamRequest, entry.headers);
+        applyHeaders(upstreamRequest, entry.headers);
         if (!fullFromStart) {
           upstreamRequest.headers.set(HttpHeaders.rangeHeader, rawRange);
         } else if (resumeFrom > 0) {
@@ -1115,8 +980,7 @@ class MediaProxyServer {
       // 同上：转发流也强制短连接，避免并发 Range 请求堆积句柄。
       response.headers.set(HttpHeaders.connectionHeader, 'close');
       final contentTypeHeader =
-          upstream.headers.contentType?.toString() ??
-          _guessAudioType(entry.url);
+          upstream.headers.contentType?.toString() ?? guessAudioType(entry.url);
       response.headers.set(HttpHeaders.contentTypeHeader, contentTypeHeader);
 
       if (resumable) {
@@ -1149,7 +1013,7 @@ class MediaProxyServer {
           fullFromStart &&
           upstream.statusCode == HttpStatus.ok &&
           length >= _minAudioBytes &&
-          _looksLikeAudio(mime);
+          looksLikeAudio(mime);
       if (cacheable) {
         await cacheFile.parent.create(recursive: true);
         sink = part.openWrite(
@@ -1253,9 +1117,9 @@ class MediaProxyServer {
       statusCode == HttpStatus.gone;
 
   Future<void> _serveCover(HttpRequest request, _RemoteEntry entry) async {
-    final file = _coverFile(entry.cacheId);
-    if (await _hasContent(file, minBytes: _minCoverBytes)) {
-      await _serveFile(request, file, contentType: _guessImageType(entry.url));
+    final file = coverFile(_root, entry.cacheId);
+    if (await hasContent(file, minBytes: _minCoverBytes)) {
+      await _serveFile(request, file, contentType: guessImageType(entry.url));
       return;
     }
 
@@ -1266,14 +1130,14 @@ class MediaProxyServer {
     final failedAt = _coverFailures[entry.cacheId];
     if (failedAt != null &&
         DateTime.now().difference(failedAt) < _coverFailureTtl) {
-      _respondNotFound(request);
+      respondNotFound(request);
       return;
     }
 
     final client = _newHttpClient();
     try {
       final upstreamRequest = await client.getUrl(Uri.parse(entry.url));
-      _applyHeaders(upstreamRequest, entry.headers);
+      applyHeaders(upstreamRequest, entry.headers);
       final upstream = await upstreamRequest.close();
       if (upstream.statusCode != HttpStatus.ok) {
         _coverFailures[entry.cacheId] = DateTime.now();
@@ -1288,7 +1152,7 @@ class MediaProxyServer {
             'url': _short(entry.url),
           },
         );
-        _respondNotFound(request);
+        respondNotFound(request);
         return;
       }
       // 逐块读取以便对「长时间没有数据」做超时判断。
@@ -1321,7 +1185,7 @@ class MediaProxyServer {
       response.statusCode = HttpStatus.ok;
       response.headers.set(
         HttpHeaders.contentTypeHeader,
-        upstream.headers.contentType?.toString() ?? _guessImageType(entry.url),
+        upstream.headers.contentType?.toString() ?? guessImageType(entry.url),
       );
       if (bytes.length >= _minCoverBytes) {
         response.headers.set(
@@ -1346,7 +1210,7 @@ class MediaProxyServer {
         },
         exception: e,
       );
-      _respondNotFound(request);
+      respondNotFound(request);
     } finally {
       client.close(force: true);
     }
@@ -1389,7 +1253,7 @@ class MediaProxyServer {
     required String contentType,
   }) async {
     final total = await file.length();
-    final range = _parseRange(
+    final range = parseRange(
       request.headers.value(HttpHeaders.rangeHeader),
       total,
     );
@@ -1418,114 +1282,6 @@ class MediaProxyServer {
       await response.addStream(file.openRead(start, end + 1));
     }
     await response.close();
-  }
-
-  // -------------------------------------------------------------------------
-  // 工具
-  // -------------------------------------------------------------------------
-
-  File _coverFile(String cacheId) => File(
-    '${_root.path}${Platform.pathSeparator}cover'
-    '${Platform.pathSeparator}$cacheId',
-  );
-
-  void _applyHeaders(HttpClientRequest request, Map<String, String>? headers) {
-    const defaultUa =
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
-        'AppleWebKit/537.36 (KHTML, like Gecko) '
-        'Chrome/120.0.0.0 Safari/537.36';
-    // UA 大小写不敏感：MusicFree 插件常写成小写 `user-agent`，
-    // 只精确匹配 `User-Agent` 会让防盗链 UA 丢失，CDN 直接回 403。
-    String? userAgent;
-    headers?.forEach((key, value) {
-      if (key.toLowerCase() == 'user-agent') userAgent = value;
-    });
-    request.headers.set(
-      HttpHeaders.userAgentHeader,
-      (userAgent != null && userAgent!.trim().isNotEmpty)
-          ? userAgent!
-          : defaultUa,
-    );
-    headers?.forEach((key, value) {
-      final lower = key.toLowerCase();
-      if (lower == 'user-agent' || lower == 'range') return;
-      try {
-        request.headers.set(key, value);
-      } catch (_) {
-        // 非法头（如 Host）忽略。
-      }
-    });
-  }
-
-  Future<bool> _hasContent(File file, {int minBytes = 1}) async {
-    try {
-      return await file.exists() && await file.length() >= minBytes;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  /// 上游响应是否可能是音频（用于决定要不要落盘）。
-  ///
-  /// 有些 CDN 会返回 application/octet-stream，也一并放行；html/json 等错误页
-  /// 则明确排除。
-  bool _looksLikeAudio(String mimeType) {
-    if (mimeType.isEmpty) return true;
-    final lower = mimeType.toLowerCase();
-    return lower.startsWith('audio/') ||
-        lower.startsWith('video/') ||
-        lower == 'application/octet-stream' ||
-        lower == 'binary/octet-stream';
-  }
-
-  void _respondNotFound(HttpRequest request) {
-    unawaited(() async {
-      try {
-        request.response.statusCode = HttpStatus.notFound;
-        await request.response.close();
-      } catch (_) {
-        // 忽略。
-      }
-    }());
-  }
-
-  (int, int)? _parseRange(String? header, int total) {
-    if (header == null || !header.startsWith('bytes=')) return null;
-    final spec = header.substring(6).split(',').first.trim();
-    final dash = spec.indexOf('-');
-    if (dash < 0) return null;
-    final startText = spec.substring(0, dash).trim();
-    final endText = spec.substring(dash + 1).trim();
-    var start = startText.isEmpty ? -1 : int.tryParse(startText) ?? -1;
-    var end = endText.isEmpty ? -1 : int.tryParse(endText) ?? -1;
-    if (start < 0 && end > 0) {
-      // 后缀范围：最后 end 个字节。
-      start = total - end;
-      end = total - 1;
-    } else if (start >= 0 && end < 0) {
-      end = total - 1;
-    }
-    if (start < 0 || start >= total) return null;
-    if (end >= total) end = total - 1;
-    if (end < start) return null;
-    return (start, end);
-  }
-
-  String _guessAudioType(String url) {
-    final path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
-    if (path.endsWith('.flac')) return 'audio/flac';
-    if (path.endsWith('.m4a') || path.endsWith('.mp4')) return 'audio/mp4';
-    if (path.endsWith('.ogg') || path.endsWith('.opus')) return 'audio/ogg';
-    if (path.endsWith('.wav')) return 'audio/wav';
-    return 'audio/mpeg';
-  }
-
-  String _guessImageType(String url) {
-    final path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
-    if (path.endsWith('.png')) return 'image/png';
-    if (path.endsWith('.webp')) return 'image/webp';
-    if (path.endsWith('.gif')) return 'image/gif';
-    return 'image/jpeg';
   }
 
   String _hash(String input) => md5.convert(utf8.encode(input)).toString();
