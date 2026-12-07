@@ -1,0 +1,432 @@
+/// 播放页的共用小控件。
+///
+/// 从 `player_screen.dart` 拆出：这些控件在桌面布局和移动布局里各用一次，
+/// 只依赖宿主模型与流，不持有页面状态。
+library;
+
+import 'dart:ui' show ImageFilter;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../shared/media/media_contract.dart';
+import '../../../shared/models/track.dart';
+import '../../../shared/ui/duration_fmt.dart';
+import '../../../shared/ui/tokens.dart';
+import '../../../shared/widgets/adaptive_dialog.dart';
+import '../../../shared/widgets/top_toast.dart';
+import '../../plugins/presentation/library_providers.dart';
+import '../../plugins/presentation/plugin_providers.dart';
+import '../application/player_actions.dart';
+import '../data/audio_player_service.dart';
+import '../domain/play_mode.dart';
+import 'playback_providers.dart';
+
+/// 播放模式切换按钮（列表循环 / 单曲循环 / 顺序播放）。
+class PlayModeButton extends ConsumerWidget {
+  const PlayModeButton({super.key, required this.mode});
+
+  final PlayMode mode;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return IconButton(
+      iconSize: 24,
+      color: Colors.white70,
+      onPressed: () => ref.read(playModeProvider.notifier).cycle(),
+      icon: Icon(switch (mode) {
+        PlayMode.listLoop => Icons.repeat_rounded,
+        PlayMode.singleLoop => Icons.repeat_one_rounded,
+        PlayMode.sequential => Icons.trending_flat_rounded,
+      }),
+    );
+  }
+}
+
+/// 播放/暂停按钮：点击后立即按用户意图显示，等播放器真实状态追上再交还。
+class PlayPauseButton extends ConsumerWidget {
+  const PlayPauseButton({super.key, required this.player});
+
+  final AudioPlayerService player;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final intent = ref.watch(playbackIntentProvider);
+    return StreamBuilder<bool>(
+      stream: player.playingStream,
+      initialData: player.playing,
+      builder: (context, snap) {
+        final playing = intent ?? (snap.data ?? false);
+        return IconButton(
+          iconSize: 60,
+          color: Colors.white,
+          onPressed: () => ref.read(playerActionsProvider).togglePlay(),
+          // 播放/暂停切换时缩放过渡,替代生硬跳变。
+          icon: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 200),
+            transitionBuilder: (child, animation) =>
+                ScaleTransition(scale: animation, child: child),
+            child: Icon(
+              playing
+                  ? Icons.pause_circle_filled_rounded
+                  : Icons.play_circle_fill_rounded,
+              key: ValueKey(playing),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// 收藏按钮：切换当前曲目的收藏状态，实心/空心红心反馈。
+class FavoriteButton extends ConsumerWidget {
+  const FavoriteButton({super.key, required this.item});
+
+  final Track item;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final favorites = ref.watch(favoritesProvider);
+    final isFav =
+        favorites.value != null &&
+        ref.read(favoritesProvider.notifier).contains(item);
+    return IconButton(
+      tooltip: isFav ? '取消收藏' : '收藏',
+      icon: Icon(
+        isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+        color: isFav ? Colors.redAccent : Colors.white,
+        size: 26,
+      ),
+      onPressed: () async {
+        final nowFav = await ref.read(favoritesProvider.notifier).toggle(item);
+        if (context.mounted) {
+          TopToast.show(nowFav ? '已收藏' : '已取消收藏');
+        }
+      },
+    );
+  }
+}
+
+/// 封面主图:圆角 + 阴影,空封面时用主题色渐变占位。
+class CoverArt extends StatelessWidget {
+  const CoverArt({super.key, required this.artwork});
+
+  final String artwork;
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = AppRadius.floatingBorder;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: const [
+          BoxShadow(
+            color: AppOverlay.coverShadow,
+            blurRadius: 24,
+            offset: Offset(0, 8),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: radius,
+        child: !isRemoteHttpUrl(artwork)
+            ? const _CoverPlaceholder()
+            : Image.network(
+                cachedArtworkUrl(artwork),
+                fit: BoxFit.cover,
+                errorBuilder: (context, error, stack) =>
+                    const _CoverPlaceholder(),
+              ),
+      ),
+    );
+  }
+}
+
+/// 封面占位:主题色渐变(跟随设置里的主题色,不再写死品牌色)。
+class _CoverPlaceholder extends StatelessWidget {
+  const _CoverPlaceholder();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            scheme.primary.withValues(alpha: 0.25),
+            scheme.primary,
+            scheme.primary.withValues(alpha: 0.15),
+          ],
+        ),
+      ),
+      child: const Center(
+        child: Icon(Icons.music_note_rounded, color: Colors.white24, size: 64),
+      ),
+    );
+  }
+}
+
+/// 背景:封面放大 + 强模糊 + 暗化。
+class BlurredBackdrop extends StatelessWidget {
+  const BlurredBackdrop({super.key, required this.artwork});
+
+  final String artwork;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (!isRemoteHttpUrl(artwork))
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [scheme.primary.withValues(alpha: 0.2), Colors.black],
+              ),
+            ),
+          )
+        else
+          ImageFiltered(
+            imageFilter: ImageFilter.blur(sigmaX: 40, sigmaY: 40),
+            child: Image.network(
+              cachedArtworkUrl(artwork),
+              fit: BoxFit.cover,
+              // 背景被 40px 模糊，没必要按原图解码。
+              cacheWidth: 240,
+              errorBuilder: (context, error, stack) =>
+                  const ColoredBox(color: Colors.black),
+            ),
+          ),
+        const ColoredBox(color: AppOverlay.scrim),
+      ],
+    );
+  }
+}
+
+/// 进度条 + 时间标签 + 中间说明文案(如音质/格式)。
+class PlayerProgressBar extends StatelessWidget {
+  const PlayerProgressBar({
+    super.key,
+    required this.playerPosition,
+    required this.playerDuration,
+    required this.onSeek,
+    required this.dragValue,
+    required this.onDrag,
+    this.centerText,
+    this.fallbackDuration = Duration.zero,
+  });
+
+  final Stream<Duration> playerPosition;
+  final Stream<Duration> playerDuration;
+  final void Function(Duration) onSeek;
+  final double? dragValue;
+  final void Function(double?) onDrag;
+  final String? centerText;
+
+  /// 流尚未发射时的兜底时长（来自媒体元信息），避免总时长一直显示 0。
+  final Duration fallbackDuration;
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<Duration>(
+      stream: playerPosition,
+      builder: (context, posSnap) {
+        return StreamBuilder<Duration>(
+          stream: playerDuration,
+          builder: (context, durSnap) {
+            final position = posSnap.data ?? Duration.zero;
+            var duration = durSnap.data ?? Duration.zero;
+            if (duration <= Duration.zero) duration = fallbackDuration;
+            final total = duration.inMilliseconds.toDouble();
+            final max = total <= 0 ? 1.0 : total;
+            final value =
+                dragValue ?? position.inMilliseconds.toDouble().clamp(0, max);
+            final current = dragValue == null
+                ? position
+                : Duration(milliseconds: dragValue!.round());
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    trackHeight: 3,
+                    // 只留滑块本身必需的高度，去掉默认上下各 24 的触控留白，
+                    // 让进度条与相邻行的间距和歌名行保持一致。
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    thumbShape: const RoundSliderThumbShape(
+                      enabledThumbRadius: 6,
+                    ),
+                    overlayShape: const RoundSliderOverlayShape(
+                      overlayRadius: 14,
+                    ),
+                    thumbColor: Colors.white,
+                    activeTrackColor: Colors.white,
+                    inactiveTrackColor: Colors.white24,
+                    overlayColor: Colors.white24,
+                  ),
+                  child: Slider(
+                    value: value,
+                    max: max,
+                    onChanged: total <= 0 ? null : (v) => onDrag(v),
+                    onChangeEnd: total <= 0
+                        ? null
+                        : (v) {
+                            onSeek(Duration(milliseconds: v.round()));
+                            onDrag(null);
+                          },
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  child: Row(
+                    children: [
+                      Text(
+                        formatDuration(current),
+                        style: const TextStyle(
+                          fontSize: AppText.compact,
+                          color: Colors.white70,
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          centerText ?? '',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: AppText.compact,
+                            color: Colors.white54,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        formatDuration(duration),
+                        style: const TextStyle(
+                          fontSize: AppText.compact,
+                          color: Colors.white70,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+/// 来源插件是否提供评论能力（决定播放页是否显示评论入口）。
+bool canShowComments(WidgetRef ref, Track item) {
+  final ownerId = item.pluginId;
+  if (ownerId == null) return false;
+  final repo = ref.watch(pluginRepositoryProvider).value;
+  final plugin = repo?.plugins.where((p) => p.id == ownerId).firstOrNull;
+  return plugin?.supportedMethods.contains('getMusicComments') ?? false;
+}
+
+/// 右上角「更多」：从底部弹出的操作面板。
+///
+/// 低频操作（刷新链接、音量）集中在这里，歌名行与控制行只留高频入口。
+void showMoreSheet(
+  BuildContext context,
+  WidgetRef ref, {
+  required AudioPlayerService player,
+  required PlaybackStage stage,
+}) {
+  showAppModal<void>(
+    context: context,
+    title: '更多',
+    body: (ctx) => Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.refresh_rounded),
+          title: Text(stage.isBusy ? '正在获取播放链接…' : '刷新播放链接'),
+          subtitle: const Text('丢弃当前链接，重新向音源获取'),
+          // 取链进行中禁用，避免重复触发。
+          enabled: !stage.isBusy,
+          onTap: stage.isBusy
+              ? null
+              : () {
+                  Navigator.pop(ctx);
+                  ref.read(playerActionsProvider).refreshCurrent();
+                },
+        ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.volume_up_rounded),
+          title: const Text('音量'),
+          subtitle: StreamBuilder<double>(
+            stream: player.volumeStream,
+            initialData: player.volume,
+            builder: (_, snap) => Text('${(snap.data ?? 100).round()}%'),
+          ),
+          onTap: () {
+            Navigator.pop(ctx);
+            showVolumeSheet(context, player);
+          },
+        ),
+      ],
+    ),
+    actions: (ctx) => [
+      TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('关闭')),
+    ],
+  );
+}
+
+/// 音量弹层。
+void showVolumeSheet(BuildContext context, AudioPlayerService player) {
+  final volumeStream = player.volumeStream;
+  // 弹层背景走主题(跟随亮/暗模式),不写死深色。
+  showAppModal<void>(
+    context: context,
+    title: '音量',
+    body: (ctx) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // 点击喇叭图标静音 / 取消静音。
+        StreamBuilder<double>(
+          stream: volumeStream,
+          initialData: player.volume,
+          builder: (context, snap) {
+            final vol = (snap.data ?? 100.0).clamp(0.0, 100.0);
+            return IconButton(
+              tooltip: vol <= 0 ? '取消静音' : '静音',
+              onPressed: player.toggleMute,
+              icon: Icon(
+                vol <= 0
+                    ? Icons.volume_off_rounded
+                    : vol < 50
+                    ? Icons.volume_down_rounded
+                    : Icons.volume_up_rounded,
+              ),
+            );
+          },
+        ),
+        Flexible(
+          child: StreamBuilder<double>(
+            stream: volumeStream,
+            initialData: player.volume,
+            builder: (context, snap) {
+              final vol = (snap.data ?? 100.0).clamp(0.0, 100.0).toDouble();
+              return Slider(
+                value: vol,
+                max: 100,
+                onChanged: (v) => player.setVolume(v),
+              );
+            },
+          ),
+        ),
+        const Icon(Icons.volume_up_rounded),
+      ],
+    ),
+  );
+}
