@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -57,13 +59,15 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
             if (state.applyFailed) const _ApplyFailedBanner(),
             _EnableSwitch(state: state, ctrl: ctrl),
             const SizedBox(height: AppSpacing.lg),
-            const SectionHeader('预设'),
-            _PresetRow(state: state, ctrl: ctrl),
-            const SizedBox(height: AppSpacing.lg),
+            // 频段在上、预设在下：调音时视线主要落在滑杆上，预设是「换一套」
+            // 的辅助操作，放下面更顺手。
             const SectionHeader('频段'),
             _BandsPanel(state: state, ctrl: ctrl),
             const SizedBox(height: AppSpacing.md),
             _ClipWarning(state: state),
+            const SizedBox(height: AppSpacing.lg),
+            const SectionHeader('预设'),
+            _PresetGrid(state: state, ctrl: ctrl),
           ],
         ),
       ),
@@ -158,46 +162,119 @@ class _EnableSwitch extends StatelessWidget {
   }
 }
 
-class _PresetRow extends StatelessWidget {
-  const _PresetRow({required this.state, required this.ctrl});
+/// 预设：按文字宽度自动排布的网格。
+///
+/// 不用固定列数：固定列数会让「平坦」这种两字预设和「低音增强」占同样宽的
+/// 格子，短标签周围留一大片空白。这里先用 [TextPainter] 量出每个标签的实际
+/// 宽度，取**最宽的那个**作为格子宽度（保证所有格子等宽、纵向对齐），再按
+/// 可用宽度算出这一屏能放几列。窗口变宽 → 自动多排一列；字体放大 → 格子
+/// 跟着变宽。
+class _PresetGrid extends StatelessWidget {
+  const _PresetGrid({required this.state, required this.ctrl});
 
   final EqualizerUiState state;
   final EqualizerController ctrl;
+
+  /// 格子内左右内边距之和（与下面 Padding 的 horizontal 对应）。
+  static const double _tilePaddingX = AppSpacing.md * 2;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final disabled = !state.supported;
-    return SizedBox(
-      height: AppEqualizer.presetRowHeight,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: EqualizerPreset.values.length,
-        separatorBuilder: (_, _) => const SizedBox(width: AppSpacing.sm),
-        itemBuilder: (context, i) {
-          final preset = EqualizerPreset.values[i];
-          final selected = state.preset == preset;
-          return ChoiceChip(
-            label: Text(preset.label),
-            selected: selected,
-            onSelected: disabled ? null : (_) => ctrl.applyPreset(preset),
-            labelStyle: TextStyle(
-              fontSize: AppText.cardTitle,
-              color: selected ? scheme.onPrimary : null,
-            ),
-            selectedColor: scheme.primary,
-          );
-        },
-      ),
+    final presets = EqualizerPreset.values;
+
+    final textStyle = TextStyle(
+      fontSize: AppText.cardTitle,
+      fontWeight: FontWeight.w600,
+    );
+    final textScaler = MediaQuery.textScalerOf(context);
+
+    // 量出最宽的预设标签，作为统一格子宽度。
+    var widest = 0.0;
+    for (final p in presets) {
+      final painter = TextPainter(
+        text: TextSpan(text: p.label, style: textStyle),
+        textDirection: TextDirection.ltr,
+        textScaler: textScaler,
+        maxLines: 1,
+      )..layout();
+      if (painter.width > widest) widest = painter.width;
+      painter.dispose();
+    }
+    final tileWidth = widest + _tilePaddingX;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final available = constraints.maxWidth;
+        // 按可用宽度能放几列；至少 1 列，避免除零或负数。
+        final columns = math.max(
+          1,
+          ((available + AppSpacing.sm) / (tileWidth + AppSpacing.sm)).floor(),
+        );
+        // 用剩余空间把格子稍微拉宽一点，铺满整行，避免右侧留一条空隙。
+        final gap = AppSpacing.sm;
+        final stretched = (available - gap * (columns - 1)) / columns;
+
+        return GridView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          padding: EdgeInsets.zero,
+          itemCount: presets.length,
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: columns,
+            mainAxisSpacing: gap,
+            crossAxisSpacing: gap,
+            mainAxisExtent: AppEqualizer.presetTileHeight,
+          ),
+          itemBuilder: (context, i) {
+            final preset = presets[i];
+            final selected = state.preset == preset;
+            return SizedBox(
+              width: stretched,
+              child: Material(
+                color: selected
+                    ? scheme.primary
+                    : scheme.surfaceContainerHighest,
+                borderRadius: AppRadius.cardBorder,
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: disabled ? null : () => ctrl.applyPreset(preset),
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.md,
+                      ),
+                      child: Text(
+                        preset.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: textStyle.copyWith(
+                          color: selected
+                              ? scheme.onPrimary
+                              : disabled
+                              ? scheme.onSurfaceVariant.withValues(alpha: 0.5)
+                              : scheme.onSurface,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
     );
   }
 }
 
-/// 10 段竖向滑杆。
+/// 10 段横向滑杆，每段一行。
 ///
-/// 手机宽度放不下 10 条，横向滚动；桌面端直接均分。竖向滑杆用
-/// [RotatedBox] 把横向 Slider 转 90°，这是 Flutter 里唯一不引入额外依赖
-/// 的做法。
+/// 布局：`[频率标签] [横向滑杆] [dB 值]`，10 行自上而下排列（低频在上、
+/// 高频在下，与多数播放器一致）。滑杆直接用 Flutter 原生的横向 [Slider]，
+/// 不需要 RotatedBox 旋转。
 class _BandsPanel extends StatelessWidget {
   const _BandsPanel({required this.state, required this.ctrl});
 
@@ -207,29 +284,6 @@ class _BandsPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final enabled = state.supported;
-    // 断点只从 windowClass 来（AGENTS.md 硬规则 1）：medium 及以上放得下，
-    // compact（手机竖屏）用横向滚动。
-    final wide = context.windowClass != WindowClass.compact;
-
-    final bands = <Widget>[
-      for (var i = 0; i < kEqualizerBandCount; i++)
-        _BandSlider(
-          index: i,
-          gain: state.gains[i],
-          enabled: enabled,
-          width: AppEqualizer.bandWidth,
-          onChanged: (v) => ctrl.setGain(i, v),
-          onChangeEnd: (v) => ctrl.setGain(i, v, immediate: true),
-        ),
-    ];
-
-    final child = wide
-        ? Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: bands)
-        : SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-            child: Row(children: bands),
-          );
 
     return Material(
       color: Theme.of(context).cardTheme.color,
@@ -237,21 +291,33 @@ class _BandsPanel extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: Padding(
         padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.xs,
-          vertical: AppSpacing.md,
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.sm,
         ),
-        child: child,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < kEqualizerBandCount; i++)
+              _BandRow(
+                index: i,
+                gain: state.gains[i],
+                enabled: enabled,
+                onChanged: (v) => ctrl.setGain(i, v),
+                onChangeEnd: (v) => ctrl.setGain(i, v, immediate: true),
+              ),
+          ],
+        ),
       ),
     );
   }
 }
 
-class _BandSlider extends StatelessWidget {
-  const _BandSlider({
+/// 单段：频率标签 + 横向滑杆 + 当前 dB。
+class _BandRow extends StatelessWidget {
+  const _BandRow({
     required this.index,
     required this.gain,
     required this.enabled,
-    required this.width,
     required this.onChanged,
     required this.onChangeEnd,
   });
@@ -259,7 +325,6 @@ class _BandSlider extends StatelessWidget {
   final int index;
   final double gain;
   final bool enabled;
-  final double width;
   final ValueChanged<double> onChanged;
   final ValueChanged<double> onChangeEnd;
 
@@ -271,43 +336,44 @@ class _BandSlider extends StatelessWidget {
         ? '${(hz / 1000).toStringAsFixed(hz % 1000 == 0 ? 0 : 1)}k'
         : '$hz';
 
-    return SizedBox(
-      width: width,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            _formatGain(gain),
+    return Row(
+      children: [
+        // 频率标签定宽，保证 10 条滑杆左右起点对齐。
+        SizedBox(
+          width: AppEqualizer.bandLabelWidth,
+          child: Text(
+            label,
             style: TextStyle(
               fontSize: AppText.compact,
               color: scheme.onSurfaceVariant,
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
-          SizedBox(
-            height: AppEqualizer.bandSliderLength,
-            // 旋转 -90°：横向 Slider 变竖向，向右拖 = 增大。
-            child: RotatedBox(
-              quarterTurns: 3,
-              child: Slider(
-                value: gain,
-                min: -kEqualizerGainLimit,
-                max: kEqualizerGainLimit,
-                divisions: (kEqualizerGainLimit * 2 * 2).round(), // 0.5 dB 步进
-                onChanged: enabled ? onChanged : null,
-                onChangeEnd: enabled ? onChangeEnd : null,
-              ),
-            ),
+        ),
+        Expanded(
+          child: Slider(
+            value: gain,
+            min: -kEqualizerGainLimit,
+            max: kEqualizerGainLimit,
+            divisions: (kEqualizerGainLimit * 2 * 2).round(), // 0.5 dB 步进
+            onChanged: enabled ? onChanged : null,
+            onChangeEnd: enabled ? onChangeEnd : null,
           ),
-          Text(
-            label,
+        ),
+        // dB 值定宽并右对齐，避免 +15.0 / -0.5 宽度变化时滑杆左右跳。
+        SizedBox(
+          width: AppEqualizer.gainLabelWidth,
+          child: Text(
+            _formatGain(gain),
+            textAlign: TextAlign.end,
             style: TextStyle(
               fontSize: AppText.compact,
               color: scheme.onSurfaceVariant,
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 

@@ -109,6 +109,14 @@ void main() {
     await tester.pumpAndSettle();
     backend.applyCount = 0;
 
+    // 预设区在频段下方，默认视口里不在首屏；ListView 懒构建，必须滚动
+    // 才能让目标 widget 被创建（ensureVisible 对未构建的 widget 无效）。
+    await tester.scrollUntilVisible(
+      find.text('摇滚'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.text('摇滚'));
     await tester.pumpAndSettle();
 
@@ -148,6 +156,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('+9.0'), findsNothing);
+    // 平坦时每行 dB 值都显示 "0"（频率标签是 31/62/… 不会与 "0" 撞）。
     expect(find.text('0'), findsNWidgets(kEqualizerBandCount));
   });
 
@@ -159,6 +168,13 @@ void main() {
           gains: [10, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         ),
       ),
+    );
+    await tester.pumpAndSettle();
+    // 削波提示紧跟频段下方，默认视口里在屏幕外，需要滚动才会被构建。
+    await tester.scrollUntilVisible(
+      find.textContaining('可能产生削波'),
+      200,
+      scrollable: find.byType(Scrollable).first,
     );
     await tester.pumpAndSettle();
     expect(find.textContaining('可能产生削波'), findsOneWidget);

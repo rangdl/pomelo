@@ -79,17 +79,17 @@ abstract final class AppSpacing {
 /// 均衡器页面专用尺寸。
 ///
 /// 单独放一组而不是塞进 [AppSpacing]：这些是某个具体控件的结构尺寸
-/// （滑杆长度、频段列宽），不是通用间距，混在一起会让 AppSpacing 失去
+/// （标签定宽等），不是通用间距，混在一起会让 AppSpacing 失去
 /// "间距阶梯"的含义。
 abstract final class AppEqualizer {
-  /// 单条频段滑杆占的列宽（含上下文字）。
-  static const double bandWidth = 52;
+  /// 每行左侧频率标签的宽度（"31" 到 "16k" 都能放下）。
+  static const double bandLabelWidth = 40;
 
-  /// 竖向滑杆的长度（旋转前是 Slider 的横向长度）。
-  static const double bandSliderLength = 180;
+  /// 每行右侧 dB 值的宽度（"+15.0" / "-15.0" 都能放下且不跳）。
+  static const double gainLabelWidth = 48;
 
-  /// 预设快捷选择行的高度。
-  static const double presetRowHeight = 40;
+  /// 预设网格单个格子的高度。
+  static const double presetTileHeight = 48;
 
   /// 超过这个正增益（dB）就提示可能削波。
   static const double clipWarnThreshold = 6;

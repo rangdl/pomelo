@@ -25,9 +25,10 @@ const int kEqualizerBandCount = 10;
 
 /// 单段增益上下限（dB）。
 ///
-/// 取 ±12 是播放器惯例；再大时 ffmpeg 的 equalizer 滤波器在 16k 段容易
-/// 产生可闻的相位失真，且满增益叠加必然削波。
-const double kEqualizerGainLimit = 12.0;
+/// 取 ±15 是用户要求的口径（部分播放器如 Poweramp 也用这一档）。相比
+/// ±12 给了更大的调整余量，代价是满增益叠加更容易削波——界面上的削波
+/// 提示因此更重要，不要去掉。
+const double kEqualizerGainLimit = 15.0;
 
 /// 平坦（全 0）增益。
 const List<double> kEqualizerFlatGains = <double>[0, 0, 0, 0, 0, 0, 0, 0, 0, 0];

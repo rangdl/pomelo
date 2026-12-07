@@ -30,10 +30,10 @@ void main() {
       );
     });
 
-    test('增益超出 ±12 被钳制', () {
+    test('增益超出 ±15 被钳制', () {
       final af = buildAudioFilter([99, 0, 0, 0, 0, 0, 0, 0, 0, -99]);
-      expect(af, contains('f=31:t=q:w=1:g=12.0'));
-      expect(af, contains('f=16000:t=q:w=1:g=-12.0'));
+      expect(af, contains('f=31:t=q:w=1:g=15.0'));
+      expect(af, contains('f=16000:t=q:w=1:g=-15.0'));
     });
 
     test('不使用科学计数法（mpv 滤镜解析器不认）', () {

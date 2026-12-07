@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:pomelo/features/playback/application/equalizer_controller.dart';
 import 'package:pomelo/features/playback/data/equalizer_backend.dart';
+import 'package:pomelo/features/playback/domain/equalizer.dart';
 import 'package:pomelo/features/playback/presentation/equalizer_screen.dart';
 import 'package:pomelo/shared/settings/equalizer.dart';
 import 'package:pomelo/shared/settings/settings_store.dart';
@@ -68,7 +69,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('平板 800x1000 无溢出（横向均分）', (tester) async {
+  testWidgets('平板 800x1000 无溢出', (tester) async {
     await pumpAt(tester, const Size(800, 1000));
     expect(tester.takeException(), isNull);
   });
@@ -81,5 +82,55 @@ void main() {
   testWidgets('矮窗口 360x420（横屏手机）不溢出', (tester) async {
     await pumpAt(tester, const Size(360, 420));
     expect(tester.takeException(), isNull);
+  });
+
+  // 频段是横向滑杆、每段一行：10 条滑杆应当自上而下排列，
+  // 宽度足够拖动（不是被压成细条），且全部落在屏幕内。
+  testWidgets('320 屏下 10 段横向滑杆逐行排列且不溢出', (tester) async {
+    await pumpAt(tester, const Size(320, 640));
+    final sliders = find.byType(Slider);
+    expect(sliders, findsNWidgets(10));
+
+    final rects = [for (var i = 0; i < 10; i++) tester.getRect(sliders.at(i))];
+    for (var i = 0; i < 10; i++) {
+      final r = rects[i];
+      expect(r.left, greaterThanOrEqualTo(-0.5), reason: '第 $i 段超出左边界');
+      expect(r.right, lessThanOrEqualTo(320.5), reason: '第 $i 段超出右边界');
+      // 横向滑杆应当明显比高长，否则说明又被转成竖向/压窄了。
+      expect(
+        r.width,
+        greaterThan(r.height * 2),
+        reason: '第 $i 段不是横向滑杆（宽 ${r.width} 高 ${r.height}）',
+      );
+    }
+    // 相邻两段应上下排列（y 递增），而不是并排在同一行。
+    for (var i = 1; i < 10; i++) {
+      expect(
+        rects[i].top,
+        greaterThan(rects[i - 1].top),
+        reason: '第 $i 段没有排在上一段下方',
+      );
+    }
+  });
+
+  testWidgets('预设是网格布局，且不横向滚动', (tester) async {
+    await pumpAt(tester, const Size(360, 800));
+    expect(find.byType(GridView), findsOneWidget);
+    // 预设区在频段下方，需要滚动才会被构建。
+    await tester.scrollUntilVisible(
+      find.text(EqualizerPreset.values.first.label),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    for (final p in EqualizerPreset.values) {
+      expect(find.text(p.label), findsOneWidget, reason: p.name);
+    }
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is ListView && w.scrollDirection == Axis.horizontal,
+      ),
+      findsNothing,
+    );
   });
 }
