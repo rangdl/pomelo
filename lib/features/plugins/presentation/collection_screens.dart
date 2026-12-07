@@ -9,6 +9,7 @@ import '../../../shared/paging/paged_controller.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../../playback/application/player_actions.dart';
+import '../application/plugin_content_service.dart';
 import '../compat/media_adapter.dart';
 import '../domain/plugin_record.dart';
 import 'plugin_providers.dart';
@@ -34,7 +35,7 @@ class SheetScreen extends ConsumerWidget {
     if (item == null) return const _Unavailable(title: '');
     final plugin = _pluginOf(ref, item.pluginId);
     if (plugin == null) return _Unavailable(title: item.title);
-    final actions = ref.read(playerActionsProvider);
+    final actions = ref.read(pluginContentServiceProvider);
     return Scaffold(
       appBar: AppBar(title: Text(item.title.isEmpty ? '歌单' : item.title)),
       body: TrackListView(
@@ -62,7 +63,7 @@ class AlbumScreen extends ConsumerWidget {
     if (item == null) return const _Unavailable(title: '');
     final plugin = _pluginOf(ref, item.pluginId);
     if (plugin == null) return _Unavailable(title: item.title);
-    final actions = ref.read(playerActionsProvider);
+    final actions = ref.read(pluginContentServiceProvider);
     final album = item is AlbumItem ? item : null;
     final artistItem = album == null ? null : artistFromAlbum(album);
     return Scaffold(
@@ -108,7 +109,7 @@ class ArtistScreen extends ConsumerWidget {
     if (item == null) return const _Unavailable(title: '');
     final plugin = _pluginOf(ref, item.pluginId);
     if (plugin == null) return _Unavailable(title: item.title);
-    final actions = ref.read(playerActionsProvider);
+    final actions = ref.read(pluginContentServiceProvider);
     final name = item.title.isEmpty ? '歌手' : item.title;
     return DefaultTabController(
       length: 2,

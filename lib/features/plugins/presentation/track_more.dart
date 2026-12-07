@@ -10,7 +10,7 @@ import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/adaptive_dialog.dart';
 import '../../../shared/widgets/cover_image.dart';
 import '../../../shared/widgets/paged_view.dart';
-import '../../playback/application/player_actions.dart';
+import '../application/plugin_content_service.dart';
 import '../domain/comment_fields.dart';
 import 'plugin_providers.dart';
 
@@ -91,7 +91,7 @@ class _TrackInfoSheetState extends ConsumerState<_TrackInfoSheet> {
   Future<void> _load() async {
     try {
       final info = await ref
-          .read(playerActionsProvider)
+          .read(pluginContentServiceProvider)
           .fetchMusicInfo(widget.item);
       if (!mounted) return;
       setState(() {
@@ -291,7 +291,7 @@ class _CommentsSheetState extends ConsumerState<_CommentsSheet> {
 
   Future<({List<Comment> data, bool isEnd})> _loadPage(int page) {
     return ref
-        .read(playerActionsProvider)
+        .read(pluginContentServiceProvider)
         .fetchMusicComments(widget.item, page: page);
   }
 

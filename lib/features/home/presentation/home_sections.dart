@@ -11,6 +11,7 @@ import '../../../shared/settings/open_player_on_play.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../../playback/application/player_actions.dart';
+import '../../plugins/application/plugin_content_service.dart';
 import '../../playback/presentation/player_sheet.dart';
 import '../../plugins/domain/plugin_record.dart';
 import '../../plugins/presentation/discover_providers.dart';
@@ -462,7 +463,7 @@ class HomeRecommendSection extends ConsumerWidget {
     MediaItem sheet,
   ) async {
     final res = await ref
-        .read(playerActionsProvider)
+        .read(pluginContentServiceProvider)
         .fetchSheetSongs(plugin, sheet, page: 1);
     return res.data;
   }
@@ -509,7 +510,7 @@ class HomeSheetSection extends ConsumerWidget {
     MediaItem sheet,
   ) async {
     final res = await ref
-        .read(playerActionsProvider)
+        .read(pluginContentServiceProvider)
         .fetchSheetSongs(plugin, sheet, page: 1);
     return res.data;
   }
