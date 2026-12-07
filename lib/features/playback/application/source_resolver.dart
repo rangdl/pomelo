@@ -26,8 +26,10 @@ import 'player_actions.dart' show ResolvedSource;
 ///
 /// 拆开后可以脱离播放器单独测：给定仓库与插件桩，断言兜底顺序与熔断结果。
 class SourceResolver {
-  SourceResolver(this._ref);
+  SourceResolver(Ref ref) : _ref = ref;
 
+  /// 取链只读不监听，但需要 provider 的类型信息，
+  /// 因此保留 [Ref]：单测用 `ProviderContainer.read` 驱动即可。
   final Ref _ref;
 
   /// 解析播放地址。
