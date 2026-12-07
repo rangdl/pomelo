@@ -76,6 +76,25 @@ abstract final class AppSpacing {
   static const double floatingSideInset = md;
 }
 
+/// 均衡器页面专用尺寸。
+///
+/// 单独放一组而不是塞进 [AppSpacing]：这些是某个具体控件的结构尺寸
+/// （滑杆长度、频段列宽），不是通用间距，混在一起会让 AppSpacing 失去
+/// "间距阶梯"的含义。
+abstract final class AppEqualizer {
+  /// 单条频段滑杆占的列宽（含上下文字）。
+  static const double bandWidth = 52;
+
+  /// 竖向滑杆的长度（旋转前是 Slider 的横向长度）。
+  static const double bandSliderLength = 180;
+
+  /// 预设快捷选择行的高度。
+  static const double presetRowHeight = 40;
+
+  /// 超过这个正增益（dB）就提示可能削波。
+  static const double clipWarnThreshold = 6;
+}
+
 abstract final class AppRadius {
   /// 图标块。
   static const double badge = 8;

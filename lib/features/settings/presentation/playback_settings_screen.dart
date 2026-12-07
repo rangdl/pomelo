@@ -2,6 +2,7 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../shared/layout/window_class.dart';
 import '../../../shared/settings/audio_quality.dart';
@@ -13,6 +14,7 @@ import '../../../shared/settings/tls_policy.dart';
 import '../../../shared/settings/settings_store.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/widgets.dart';
+import '../../playback/application/equalizer_controller.dart';
 import '../../playback/presentation/playback_providers.dart';
 
 /// 播放设置：音质、音量、速度、睡眠定时器、播放行为。
@@ -46,6 +48,7 @@ class _PlaybackSettingsScreenState
     final lockLyricMode = ref.watch(lockScreenLyricModeProvider);
     final failureLimit = ref.watch(consecutiveFailureLimitProvider);
     final tlsPolicy = ref.watch(tlsPolicyProvider);
+    final equalizer = ref.watch(equalizerControllerProvider);
 
     return Scaffold(
       appBar: AppBar(title: const Text('播放设置')),
@@ -84,6 +87,12 @@ class _PlaybackSettingsScreenState
                   title: '播放速度',
                   subtitle: '${_speed.toStringAsFixed(2)}x',
                   onTap: _pickSpeed,
+                ),
+                SettingsItem(
+                  icon: Icons.graphic_eq_rounded,
+                  title: '均衡器',
+                  subtitle: _equalizerLabel(equalizer),
+                  onTap: () => context.push('/settings/playback/equalizer'),
                 ),
                 SettingsItem(
                   icon: Icons.bedtime_rounded,
@@ -155,6 +164,14 @@ class _PlaybackSettingsScreenState
         ),
       ),
     );
+  }
+
+  /// 均衡器副标题：未开启 / 预设名 / 自定义 / 不支持。
+  String _equalizerLabel(EqualizerUiState state) {
+    if (state.probed && !state.supported) return '当前设备不支持';
+    if (!state.enabled) return '关闭';
+    if (state.preset != null) return state.preset!.label;
+    return '自定义';
   }
 
   /// 睡眠定时器副标题：显示剩余时间。

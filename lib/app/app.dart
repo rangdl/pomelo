@@ -20,6 +20,8 @@ class PomeloApp extends ConsumerWidget {
     ref.watch(playbackPersistenceProvider);
     // iOS 控制中心 / 锁屏歌词联动。
     ref.watch(lockScreenLyricSyncProvider);
+    // 冷启动后把已保存的均衡器设置重新下发到新的播放器实例。
+    ref.watch(equalizerBootstrapProvider);
     // 主题色变化时整体重建 ThemeData,全应用即时生效。
     final seedColor = ref.watch(themeColorProvider).color;
     // 字体切换同样重建 ThemeData,所有文字立即换用新字体。

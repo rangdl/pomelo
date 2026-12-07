@@ -19,6 +19,7 @@ import '../features/search/presentation/search_screen.dart';
 import '../features/settings/presentation/appearance_settings_screen.dart';
 import '../features/settings/presentation/logs_screen.dart';
 import '../features/settings/presentation/nav_bar_settings_screen.dart';
+import '../features/playback/presentation/equalizer_screen.dart';
 import '../features/settings/presentation/playback_settings_screen.dart';
 import '../features/settings/presentation/settings_screen.dart';
 import '../features/settings/presentation/storage_settings_screen.dart';
@@ -84,6 +85,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/settings/playback',
         builder: (context, state) =>
             const ShellDetailScaffold(child: PlaybackSettingsScreen()),
+      ),
+      GoRoute(
+        path: '/settings/playback/equalizer',
+        builder: (context, state) =>
+            const ShellDetailScaffold(child: EqualizerScreen()),
       ),
       GoRoute(
         path: '/settings/storage',

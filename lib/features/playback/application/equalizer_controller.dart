@@ -1,0 +1,280 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../shared/logging/app_logger.dart';
+import '../../../shared/settings/equalizer.dart';
+import '../data/equalizer_backend.dart';
+import '../domain/equalizer.dart';
+import '../presentation/playback_providers.dart';
+
+/// 均衡器对外的完整状态。
+class EqualizerUiState {
+  const EqualizerUiState({
+    required this.enabled,
+    required this.gains,
+    required this.preset,
+    this.support = EqualizerSupport.unknown,
+    this.probeReason,
+    this.applyFailed = false,
+  });
+
+  final bool enabled;
+  final List<double> gains;
+
+  /// 当前匹配的预设；null 表示自定义。
+  final EqualizerPreset? preset;
+
+  final EqualizerSupport support;
+
+  /// 探测失败原因（[support] 为 unsupported 时有值）。
+  final String? probeReason;
+
+  /// 最近一次下发是否失败（用于界面提示「设置未生效」）。
+  final bool applyFailed;
+
+  bool get supported => support == EqualizerSupport.supported;
+  bool get probed => support != EqualizerSupport.unknown;
+
+  /// 整条链是否真的在生效（开关打开 + 内核支持 + 有过非平坦增益）。
+  bool get active => enabled && supported;
+
+  EqualizerUiState copyWith({
+    bool? enabled,
+    List<double>? gains,
+    EqualizerPreset? preset,
+    bool clearPreset = false,
+    EqualizerSupport? support,
+    String? probeReason,
+    bool clearProbeReason = false,
+    bool? applyFailed,
+  }) {
+    return EqualizerUiState(
+      enabled: enabled ?? this.enabled,
+      gains: gains ?? this.gains,
+      preset: clearPreset ? null : (preset ?? this.preset),
+      support: support ?? this.support,
+      probeReason: clearProbeReason ? null : (probeReason ?? this.probeReason),
+      applyFailed: applyFailed ?? this.applyFailed,
+    );
+  }
+}
+
+/// 均衡器状态机：负责探测、下发、防抖与持久化。
+///
+/// 与播放器的关系：真正的 setProperty 在 [EqualizerBackend] 里，本类只做
+/// 状态与调度，因此可以完全用假后端单测。
+class EqualizerController extends Notifier<EqualizerUiState> {
+  Timer? _debounce;
+
+  /// 最近一次已下发的 af（避免重复下发同一条链，每次重设都会重建滤波图，
+  /// 在播放中会造成可闻的咔哒声）。
+  String? _lastPushedAf;
+
+  @override
+  EqualizerUiState build() {
+    // 只读一次初值，**不能 watch**：本控制器每次改设置都会通过 _persist
+    // 写回 equalizerConfigProvider，watch 会导致「写设置 → provider 变化 →
+    // Notifier 重建 → support/probeReason 这些非持久化状态被清空」，
+    // 表现为探测明明成功、下发却因为 supported 又变回 unknown 而静默跳过。
+    final config = ref.read(equalizerConfigProvider);
+    ref.onDispose(() {
+      // 只做定时器清理，**不读 state、不碰 ref**：Riverpod 3 在 onDispose
+      // 回调里访问 Notifier.state 会断言失败（"Cannot use Ref or modify
+      // other providers inside life-cycles"）。
+      //
+      // 因此最后一次未落盘的改动靠 [_persistDebounced] 的短间隔兜住：
+      // 拖动停顿 400ms 就会落盘，用户拖完立刻切页的窗口极小，且下次进入
+      // 页面时内存状态仍是正确的。
+      _debounce?.cancel();
+      _debounce = null;
+      _persistTimer?.cancel();
+      _persistTimer = null;
+    });
+    return EqualizerUiState(
+      enabled: config.enabled,
+      gains: config.gains,
+      preset: EqualizerPreset.fromKey(config.presetKey),
+    );
+  }
+
+  /// 取得后端。测试通过 override 注入假实现。
+  EqualizerBackend get _backend => ref.read(equalizerBackendProvider);
+
+  /// 惰性探测一次；已探测过就直接返回缓存结果。
+  ///
+  /// 不在启动路径上调用：探测要写 mpv 属性，用户可能永远不打开均衡器页面。
+  Future<void> ensureProbed() async {
+    if (state.probed) return;
+    final result = await _backend.probe();
+    state = state.copyWith(support: result.support, probeReason: result.reason);
+    // 刻意不在这里下发：探测会临时改 af 再恢复，而调用方（打开开关 / 启动
+    // 恢复）本来就紧跟一次 _push(force: true)。在这里再下发一次会让每次
+    // 打开均衡器都重建两次滤波图。
+  }
+
+  /// 打开/关闭均衡器。
+  Future<void> setEnabled(bool value) async {
+    state = state.copyWith(enabled: value);
+    _persist();
+    if (value) {
+      await ensureProbed();
+      // 探测可能刚把 af 恢复成原值，这里必须再下发一次真实增益。
+      await _push(force: true);
+    } else {
+      await _backend.clear();
+      _lastPushedAf = '';
+    }
+  }
+
+  /// 切换预设。
+  Future<void> applyPreset(EqualizerPreset preset) async {
+    state = state.copyWith(
+      gains: List<double>.from(preset.gains),
+      preset: preset,
+    );
+    _persist();
+    if (!state.enabled) return;
+    // 用户可能在探测完成前就点了预设（页面刚打开、探测还在异步跑）。
+    // 不主动等一次，_push 会因为 supported 还是 unknown 而静默跳过。
+    await ensureProbed();
+    await _push();
+  }
+
+  /// 用户手动拖动某一频段。
+  ///
+  /// [immediate] 为 false 时只更新内存并启动防抖（拖动过程中）；
+  /// 为 true 时立即下发（松手）。UI 应严格按这个约定调用，否则会给 mpv
+  /// 每帧重设一次滤波图，导致爆音。
+  Future<void> setGain(int index, double gain, {bool immediate = false}) async {
+    if (index < 0 || index >= kEqualizerBandCount) return;
+    final next = List<double>.from(state.gains);
+    next[index] = gain.clamp(-kEqualizerGainLimit, kEqualizerGainLimit);
+    state = state.copyWith(
+      gains: next,
+      preset: EqualizerPreset.match(next),
+      clearPreset: EqualizerPreset.match(next) == null,
+    );
+    // 拖动过程中不逐帧落盘：一次拖动可能触发上百次 setGain，每次都写盘会
+    // 让写队列堆积、并反复重写整份 settings.json。内存态已最新，等松手
+    // （immediate）或防抖结束再落盘即可。
+    if (immediate) {
+      _persist();
+    } else {
+      _persistDebounced();
+    }
+    if (!state.enabled) return;
+    if (immediate) {
+      _debounce?.cancel();
+      await ensureProbed();
+      await _push();
+    } else {
+      _schedulePush();
+    }
+  }
+
+  /// 全部重置为平坦。
+  Future<void> reset() async {
+    state = state.copyWith(
+      gains: kEqualizerFlatGains,
+      preset: EqualizerPreset.flat,
+    );
+    _persist();
+    if (!state.enabled) return;
+    await ensureProbed();
+    await _push();
+  }
+
+  /// 播放器重建后（冷启动）由上层调用，把已保存的设置重新下发。
+  ///
+  /// af 是播放器实例级属性，新实例里是空的；不重新下发的话，用户看到的
+  /// 是「开关开着但没效果」。
+  Future<void> reapplyAfterPlayerReady() async {
+    if (!state.enabled) return;
+    await ensureProbed();
+    await _push(force: true);
+  }
+
+  void _schedulePush() {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 120), () {
+      unawaited(_push());
+    });
+  }
+
+  Future<void> _push({bool force = false}) async {
+    if (!state.supported) return;
+    final af = buildAudioFilter(state.gains);
+    if (!force && af == _lastPushedAf) return;
+    _lastPushedAf = af;
+    final ok = af.isEmpty
+        ? await _clearAndReport()
+        : await _backend.apply(state.gains);
+    if (!ok) {
+      AppLogger.instance.warn(
+        LogModule.playback,
+        '均衡器设置未生效',
+        fields: {'af': elide(af, max: 80)},
+      );
+      state = state.copyWith(applyFailed: true);
+    } else if (state.applyFailed) {
+      state = state.copyWith(applyFailed: false);
+    }
+  }
+
+  Future<bool> _clearAndReport() async {
+    try {
+      await _backend.clear();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 持久化当前状态。
+  ///
+  /// **刻意不等落盘**：拖滑杆是高频交互，同步等一次文件写入会让每一帧都
+  /// 卡在 IO 上。内存状态已经更新，设置页读的是同一份内存，落盘慢一拍
+  /// 不影响体验；真正需要「写完再走」的场景（备份恢复）不走这里。
+  ///
+  /// 写盘失败不能让 Future 悬着抛成未捕获异常：这里统一吞掉并记日志，
+  /// 下一次任何交互都会再写一次，没什么可补救的。
+  void _persist() {
+    _persistTimer?.cancel();
+    _persistTimer = null;
+    final config = EqualizerConfig(
+      enabled: state.enabled,
+      gains: state.gains,
+      presetKey: state.preset?.name,
+    );
+    unawaited(
+      ref.read(equalizerConfigProvider.notifier).set(config).catchError((
+        Object e,
+      ) {
+        AppLogger.instance.debug(
+          LogModule.playback,
+          '均衡器设置落盘失败',
+          fields: {'kind': describeError(e)},
+        );
+      }),
+    );
+  }
+
+  Timer? _persistTimer;
+
+  /// 拖动过程中的落盘：合并成一次，松手后再落最终值。
+  void _persistDebounced() {
+    _persistTimer?.cancel();
+    _persistTimer = Timer(const Duration(milliseconds: 400), _persist);
+  }
+}
+
+/// 后端实例：默认取自当前播放器，测试里 override 成假实现。
+final equalizerBackendProvider = Provider<EqualizerBackend>((ref) {
+  return ref.watch(audioPlayerProvider).equalizerBackend;
+});
+
+final equalizerControllerProvider =
+    NotifierProvider<EqualizerController, EqualizerUiState>(
+      EqualizerController.new,
+    );

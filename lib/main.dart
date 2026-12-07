@@ -25,6 +25,7 @@ import 'features/plugins/runtime/pomelo_plugin_runtime.dart';
 import 'shared/logging/app_logger.dart';
 import 'shared/settings/app_font.dart';
 import 'shared/settings/cache_limit.dart';
+import 'shared/settings/equalizer.dart';
 import 'shared/settings/nav_animation.dart';
 import 'shared/settings/nav_bar_style.dart';
 import 'shared/settings/playback_resilience.dart';
@@ -106,6 +107,7 @@ Future<void> main() async {
         settingsStore,
       );
       final initialChains = FallbackChains.fromStore(settingsStore);
+      final initialEqualizer = EqualizerConfig.fromStore(settingsStore);
       // 自定义字体在这里完成注册，首帧就用用户选中的字体。
       final initialFont = await loadAppFontSelection(settingsStore);
       final playbackSnapshot = await loadPlaybackSnapshot();
@@ -173,6 +175,9 @@ Future<void> main() async {
               initialFailureLimit,
             ),
             fallbackChainsInitializerProvider.overrideWithValue(initialChains),
+            equalizerConfigInitializerProvider.overrideWithValue(
+              initialEqualizer,
+            ),
             appFontInitializerProvider.overrideWithValue(initialFont),
             selectedSearchPluginInitializerProvider.overrideWithValue(
               settingsStore.read<String>('selectedSearchPluginId'),

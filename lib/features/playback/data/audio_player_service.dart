@@ -8,6 +8,7 @@ import 'package:media_kit/media_kit.dart';
 import '../../../shared/logging/app_logger.dart';
 import '../../../shared/settings/lock_screen_lyric.dart';
 import 'duck_volume_controller.dart';
+import 'equalizer_backend.dart';
 
 /// 基于 media_kit + audio_service 的播放器封装。
 ///
@@ -19,10 +20,47 @@ import 'duck_volume_controller.dart';
 /// 解码引擎仍是 media_kit 的 libmpv；audio_service 只负责把控制下沉到前台
 /// Service 与 MediaSession，让切后台 / 锁屏后音乐继续播放并可被系统控制。
 class AudioPlayerService extends BaseAudioHandler with SeekHandler {
-  AudioPlayerService() : _player = Player() {
+  AudioPlayerService()
+    : _player = Player(
+        // 均衡器探测与下发要靠读回 `af` 校验，而 mpv 的滤镜初始化失败只会
+        // 打一条 warn 日志、不会抛异常。只订阅 error 级别时看不到这条线索，
+        // 出问题只能靠猜。提到 warn 的代价是日志量略增，换来可诊断性。
+        configuration: const PlayerConfiguration(logLevel: MPVLogLevel.warn),
+      ) {
     _tuneNetwork();
     _wireStreams();
     _setupAudioSession();
+    _wireMpvDiagnostics();
+  }
+
+  /// 均衡器后端（懒创建，首次使用时才探测）。
+  EqualizerBackend? _equalizerBackend;
+
+  /// 取得均衡器后端。同一个播放器实例只创建一个。
+  EqualizerBackend get equalizerBackend =>
+      _equalizerBackend ??= MpvEqualizerBackend(_player);
+
+  /// 把 mpv 的 warn/error 日志转进应用日志，方便诊断滤镜类问题。
+  ///
+  /// 只转发与音频滤镜相关的行（均衡器、af、lavfi、filter），避免把 mpv
+  /// 的其它噪声全部灌进日志文件。
+  void _wireMpvDiagnostics() {
+    _subs.add(
+      _player.stream.log.listen((entry) {
+        final text = entry.text.toLowerCase();
+        if (!(text.contains('filter') ||
+            text.contains('lavfi') ||
+            text.contains('equalizer') ||
+            text.contains('audio'))) {
+          return;
+        }
+        AppLogger.instance.debug(
+          LogModule.playback,
+          'mpv ${entry.level}',
+          fields: {'prefix': entry.prefix, 'text': elide(entry.text, max: 160)},
+        );
+      }),
+    );
   }
 
   /// 放宽 mpv 的网络容忍度。

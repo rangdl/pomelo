@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/models/track.dart';
+import '../../../shared/settings/equalizer.dart';
 import '../../../shared/settings/lock_screen_lyric.dart';
+import '../application/equalizer_controller.dart';
 import '../application/player_actions.dart';
 import '../data/audio_player_service.dart';
 import '../data/lrc_parser.dart';
@@ -466,4 +468,20 @@ final lyricLinesProvider = FutureProvider<List<LyricLine>>((ref) async {
   final result = await ref.read(playerActionsProvider).fetchLyric(item);
   if (result == null || result.content.trim().isEmpty) return const [];
   return LrcParser.parse(result.content, translation: result.translation);
+});
+
+/// 启动时把已保存的均衡器设置重新下发一次。
+///
+/// `af` 是播放器实例级属性，冷启动后新实例里是空的。没有这一步，用户会看到
+/// 「开关是开着的，但明显没效果」——设置页显示开启，声音却是原声。
+///
+/// 放在首帧之后：探测要读写 mpv 属性，不能让均衡器拖慢白屏。
+final equalizerBootstrapProvider = Provider<void>((ref) {
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    final config = ref.read(equalizerConfigProvider);
+    if (!config.enabled) return;
+    unawaited(
+      ref.read(equalizerControllerProvider.notifier).reapplyAfterPlayerReady(),
+    );
+  });
 });
