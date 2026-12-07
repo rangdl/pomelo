@@ -6,26 +6,21 @@ import '../../../shared/logging/app_logger.dart';
 import '../../../shared/models/comment.dart';
 import '../../../shared/models/lyric_doc.dart';
 import '../../../shared/models/media_item.dart';
-import '../../../shared/models/media_source.dart';
 import '../../../shared/media/media_contract.dart';
 import '../../../shared/models/track.dart';
-import '../../../shared/settings/audio_quality.dart';
 import '../../../shared/settings/playback_resilience.dart';
 import '../../../shared/settings/theme_mode.dart';
-import '../../plugins/compat/source_adapter.dart';
 import '../../plugins/data/plugin_repository.dart';
-import '../../plugins/domain/fallback_chain.dart';
 import '../../plugins/domain/plugin_record.dart';
-import '../../plugins/domain/source_keys.dart';
 import '../../plugins/application/plugin_content_service.dart';
 import '../../plugins/presentation/library_providers.dart';
 import '../../plugins/presentation/plugin_providers.dart';
-import '../../plugins/runtime/plugin_worker.dart' show PluginCallException;
 import '../../search/presentation/search_providers.dart';
 import '../data/audio_player_service.dart';
 import '../data/media_proxy_server.dart';
 import '../domain/play_mode.dart';
 import 'playback_generation.dart';
+import 'source_resolver.dart';
 import '../presentation/playback_providers.dart';
 import '../../../shared/widgets/top_toast.dart';
 
@@ -117,6 +112,9 @@ class PlayerActions {
   /// 每次 await 之后比对代次，过期请求直接丢弃。
   final _gen = PlaybackGeneration();
 
+  /// 取链与兜底（链接缓存、来源插件、条目直链、跨插件熔断）。
+  late final SourceResolver _resolver = SourceResolver(_ref);
+
   /// 解析并播放一首歌（不改变队列）。
   ///
   /// [auto] 为 true 表示这是「顺序播放自动切下一首」触发的：只有这种场景
@@ -133,7 +131,7 @@ class PlayerActions {
         LogModule.playback,
         auto ? '自动切歌' : '开始播放',
         fields: {
-          ..._trackFields(item),
+          ..._resolver.trackFields(item),
           'plugin': item.pluginId ?? '未知',
           'quality': _ref.read(audioQualityProvider).musicFreeValue,
         },
@@ -167,7 +165,7 @@ class PlayerActions {
       AppLogger.instance.error(
         LogModule.playback,
         '插件仓库初始化失败，放弃本次播放',
-        fields: {..._trackFields(item), 'kind': describeError(e)},
+        fields: {..._resolver.trackFields(item), 'kind': describeError(e)},
         exception: e,
       );
       return;
@@ -182,7 +180,7 @@ class PlayerActions {
     // 同步通知栏的队列位置（高亮当前曲）。
     player.updateQueueIndex(_ref.read(playQueueProvider.notifier).index);
 
-    final cacheKey = _mediaKey(item);
+    final cacheKey = _resolver.mediaKey(item);
     final proxy = MediaProxyServer.instance;
 
     // 代理可用时：只登记曲目、把虚拟地址交给播放器。
@@ -220,7 +218,7 @@ class PlayerActions {
         AppLogger.instance.info(
           LogModule.playback,
           '已开始播放',
-          fields: {..._trackFields(item)},
+          fields: {..._resolver.trackFields(item)},
           trace: trace,
         );
         unawaited(prefetchNext());
@@ -265,12 +263,12 @@ class PlayerActions {
 
     ResolvedSource source;
     try {
-      source = await _resolveUrl(repo, item, onStage: reportStage);
+      source = await _resolver.resolve(repo, item, onStage: reportStage);
     } catch (e) {
       if (_gen.isStale(generation)) return;
       MediaLinkCache.instance?.remove(cacheKey);
       try {
-        source = await _resolveUrl(
+        source = await _resolver.resolve(
           repo,
           item,
           forceRefresh: true,
@@ -283,7 +281,7 @@ class PlayerActions {
           LogModule.resolve,
           '强制刷新后仍取链失败，放弃本次播放',
           fields: {
-            ..._trackFields(item),
+            ..._resolver.trackFields(item),
             'plugin': item.pluginId ?? '未知',
             'kind': describeError(e2),
           },
@@ -301,8 +299,12 @@ class PlayerActions {
       await _openAndVerify(
         item,
         source,
-        refetch: () =>
-            _resolveUrl(repo, item, forceRefresh: true, onStage: reportStage),
+        refetch: () => _resolver.resolve(
+          repo,
+          item,
+          forceRefresh: true,
+          onStage: reportStage,
+        ),
         isStale: () => _gen.isStale(generation),
       );
       if (_gen.isStale(generation)) return;
@@ -318,7 +320,7 @@ class PlayerActions {
       if (wasLocal) await MediaProxyServer.instance?.evictAudio(cacheKey);
       if (_gen.isStale(generation)) return;
       try {
-        final retry = await _resolveUrl(
+        final retry = await _resolver.resolve(
           repo,
           item,
           forceRefresh: true,
@@ -340,20 +342,6 @@ class PlayerActions {
   /// 日志用的曲目字段：音源、歌名、歌手、曲目 id。
   ///
   /// 字段顺序固定为 source → track → artist → id，便于扫读和检索。
-  Map<String, String> _trackFields(Track? item) {
-    if (item == null) return const {};
-    final title = item.title.trim();
-    final artist = item.artist;
-    final id = item.id.trim();
-    final source = (item.sourceKey ?? '').trim();
-    return {
-      if (source.isNotEmpty) 'source': source,
-      'track': title.isEmpty ? '未知曲目' : title,
-      if (artist.isNotEmpty) 'artist': artist,
-      if (id.isNotEmpty) 'id': id,
-    };
-  }
-
   /// 该曲目是否走本地代理（有来源插件 id 才能兜底解析）。
   bool _canProxyTrack(Track item) {
     final owner = item.pluginId ?? '';
@@ -418,7 +406,7 @@ class PlayerActions {
     // 有本地服务就让播放器只连 127.0.0.1：取链、防盗链头、边播边存都在服务端。
     final streamUrl = proxy == null
         ? source.url
-        : proxy.streamUrl(_mediaKey(item), source.url, source.headers);
+        : proxy.streamUrl(_resolver.mediaKey(item), source.url, source.headers);
     // 封面只接受 http(s)：data: 内联图与本地路径交给系统媒体控件会取不到。
     final coverUri = isRemoteHttpUrl(item.artwork)
         ? Uri.tryParse(cachedArtworkUrl(item.artwork))
@@ -532,13 +520,6 @@ class PlayerActions {
   /// 一首歌的稳定缓存键：来源插件 + 曲目 id + 音质。
   ///
   /// 播放地址会变（带签名），但同一首歌应复用同一份链接缓存与音频缓存。
-  String _mediaKey(Track item, [AudioQuality? quality]) {
-    final AudioQuality q = quality ?? _ref.read(audioQualityProvider);
-    final owner = item.pluginId ?? '';
-    final id = item.id.isNotEmpty ? item.id : item.title;
-    return '$owner:$id:${item.artist}:${q.musicFreeValue}';
-  }
-
   /// 预取队列里下一首的播放源（静默，不改队列、不发声）。
   Future<void> prefetchNext() async {
     final items = _ref.read(playQueueProvider);
@@ -558,7 +539,7 @@ class PlayerActions {
       // 链接缓存还是现取链——预取与正式播放走同一条路径。
       if (_canProxyTrack(item)) {
         proxy.registerTrack(
-          _mediaKey(item),
+          _resolver.mediaKey(item),
           item: item,
           quality: _ref.read(audioQualityProvider).musicFreeValue,
         );
@@ -776,7 +757,7 @@ class PlayerActions {
         LogModule.playback,
         '播放失败，稍后自动跳下一首',
         fields: {
-          ..._trackFields(nowPlaying),
+          ..._resolver.trackFields(nowPlaying),
           'plugin': nowPlaying?.pluginId ?? '未知',
           'kind': describeError(message),
           'reason': elide(message, max: 160),
@@ -844,7 +825,7 @@ class PlayerActions {
 
     final player = _ref.read(audioPlayerProvider);
     final position = player.position;
-    final cacheKey = _mediaKey(item);
+    final cacheKey = _resolver.mediaKey(item);
     // 先淘汰可能已失效的缓存链接，确保真正重新请求音源。
     MediaLinkCache.instance?.remove(cacheKey);
 
@@ -883,13 +864,13 @@ class PlayerActions {
         AppLogger.instance.error(
           LogModule.playback,
           '刷新时插件仓库初始化失败',
-          fields: {..._trackFields(item), 'kind': describeError(e)},
+          fields: {..._resolver.trackFields(item), 'kind': describeError(e)},
           exception: e,
         );
         return false;
       }
       try {
-        source = await _resolveUrl(
+        source = await _resolver.resolve(
           repo,
           item,
           forceRefresh: true,
@@ -944,7 +925,7 @@ class PlayerActions {
     try {
       final ownerId = item.pluginId;
       final owner = repo.plugins.where((p) => p.id == ownerId).firstOrNull;
-      final source = await _resolveUrl(
+      final source = await _resolver.resolve(
         repo,
         item,
         onPlugin: (name, index, total) => onProgress(
@@ -960,7 +941,7 @@ class PlayerActions {
       AppLogger.instance.error(
         LogModule.resolve,
         '代理取链最终失败',
-        fields: {..._trackFields(item), 'kind': describeError(e)},
+        fields: {..._resolver.trackFields(item), 'kind': describeError(e)},
         exception: e,
       );
       onProgress(const ResolvingProgress());
@@ -976,7 +957,7 @@ class PlayerActions {
   void _reportResolveProgress(String cacheKey, MediaResolveProgress progress) {
     final item = _ref.read(nowPlayingProvider);
     if (item == null) return;
-    if (_mediaKey(item) != cacheKey) return;
+    if (_resolver.mediaKey(item) != cacheKey) return;
     final stages = _ref.read(playbackStageProvider.notifier);
     if (!stages.acceptProgress()) return;
     switch (progress) {
@@ -1010,7 +991,7 @@ class PlayerActions {
   void _handleLinkExpired(String? cacheKey, String cacheId) {
     final item = _ref.read(nowPlayingProvider);
     if (item == null) return;
-    final currentKey = _mediaKey(item);
+    final currentKey = _resolver.mediaKey(item);
     // streamUrl 路径没有 cacheKey，只能退回到「仅当确实是当前曲目时才处理」。
     final key = cacheKey ?? currentKey;
     if (key != currentKey) return;
@@ -1019,7 +1000,7 @@ class PlayerActions {
     AppLogger.instance.warn(
       LogModule.proxy,
       '播放链接已过期，淘汰缓存后重新取链',
-      fields: {'cacheId': cacheId, ..._trackFields(item)},
+      fields: {'cacheId': cacheId, ..._resolver.trackFields(item)},
     );
   }
 
@@ -1027,282 +1008,6 @@ class PlayerActions {
   ///
   /// 兜底只在目标插件开启了「允许被兜底调用」时参与；全部失败统一报
   /// 「无法获取有效的播放链接」。
-  Future<ResolvedSource> _resolveUrl(
-    PluginRepository repo,
-    Track item, {
-    bool forceRefresh = false,
-    void Function(PlaybackStage stage)? onStage,
-    void Function(String pluginName, int index, int total)? onPlugin,
-  }) async {
-    final ownerId = item.pluginId;
-    final quality = _ref.read(audioQualityProvider);
-    final owner = repo.plugins.where((p) => p.id == ownerId).firstOrNull;
-
-    // 命中链接缓存（10 分钟内）直接复用，避免每次切歌都请求音源。
-    // 播放失败后的重试传 forceRefresh，跳过缓存重新向音源要地址。
-    // 插件声明 cacheControl: "no-store" 时链接可复用性差，整条缓存链路都跳过。
-    final cacheKey = _mediaKey(item, quality);
-    final cacheable = owner?.disableLinkCache != true;
-    final cached = (forceRefresh || !cacheable)
-        ? null
-        : MediaLinkCache.instance?.get(cacheKey);
-    if (cached != null) {
-      AppLogger.instance.info(
-        LogModule.resolve,
-        '命中播放链接缓存',
-        fields: {
-          ..._trackFields(item),
-          'plugin': owner?.id ?? '未知',
-          'quality': quality.musicFreeValue,
-        },
-      );
-      return ResolvedSource(cached.url, cached.headers);
-    }
-
-    onStage?.call(PlaybackStage.resolving);
-    Object? primaryError;
-    // 认证/设置类错误不参与跨插件兜底：换插件也不会替用户填 Token。
-    var allowFallback = true;
-    // 音源 key 提前算好：主插件失败时也要按 (插件, key) 记熔断。
-    final sourceKeyForBreaker =
-        item.sourceKey ?? (owner == null ? null : primarySourceKey(owner));
-
-    // 1) 来源插件自带取链（用户可对该插件勾选「禁用取链」直接走兜底）。
-    if (owner != null && owner.enabled && owner.canProvideMediaSource) {
-      if (owner.disableResolve) {
-        AppLogger.instance.info(
-          LogModule.resolve,
-          '来源插件已禁用取链，直接走兜底',
-          fields: {..._trackFields(item), 'plugin': owner.id},
-        );
-      } else {
-        onStage?.call(PlaybackStage.resolving);
-        try {
-          final source = await _resolveWith(owner, item, quality);
-          if (sourceKeyForBreaker != null) {
-            _ref
-                .read(circuitBreakerProvider)
-                .recordSuccess(BreakerKey(owner.id, sourceKeyForBreaker));
-          }
-          AppLogger.instance.info(
-            LogModule.resolve,
-            '来源插件取链成功',
-            fields: {
-              ..._trackFields(item),
-              'plugin': owner.id,
-              'quality': quality.musicFreeValue,
-              'host': hostOf(source.url),
-            },
-          );
-          _remember(cacheKey, source, cacheable: cacheable);
-          return source;
-        } catch (e) {
-          primaryError = e;
-          if (_skipFallback(e)) allowFallback = false;
-          if (sourceKeyForBreaker != null) {
-            _ref
-                .read(circuitBreakerProvider)
-                .recordFailure(BreakerKey(owner.id, sourceKeyForBreaker));
-          }
-          AppLogger.instance.warn(
-            LogModule.resolve,
-            '来源插件取链失败，转入兜底',
-            fields: {
-              ..._trackFields(item),
-              'plugin': owner.id,
-              'kind': describeError(e),
-            },
-            exception: e,
-          );
-          // 与 MusicFree 一致：插件取链失败时，条目自带的直链仍然可用。
-          final direct = _directSource(item, quality);
-          if (direct != null) {
-            AppLogger.instance.info(
-              LogModule.resolve,
-              '插件取链失败，回退条目自带直链',
-              fields: {..._trackFields(item), 'plugin': owner.id},
-            );
-            _remember(cacheKey, direct, cacheable: cacheable);
-            return direct;
-          }
-        }
-      }
-    } else {
-      // 插件没有实现 getMediaSource（如纯榜单/直链型插件）：与 MusicFree 一致，
-      // 直接使用曲目自带的 url / qualities[quality].url。
-      final direct = _directSource(item, quality);
-      if (direct != null) {
-        AppLogger.instance.info(
-          LogModule.resolve,
-          '使用条目自带直链',
-          fields: {..._trackFields(item)},
-        );
-        _remember(cacheKey, direct, cacheable: cacheable);
-        return direct;
-      }
-      if (owner != null && !owner.canProvideMediaSource) {
-        primaryError = StateError('该插件不提供播放链接');
-      }
-    }
-
-    // 2) 跨插件兜底：同音源 key 的其它插件，按用户配置的兜底链排序。
-    final key = sourceKeyForBreaker;
-    if (key != null && allowFallback) {
-      final breaker = _ref.read(circuitBreakerProvider);
-      final chains = _ref.read(fallbackChainsProvider);
-      final candidates = repo
-          .fallbackCandidates(
-            key,
-            excludeId: ownerId,
-            orderedIds: chains.chainFor(key),
-          )
-          // 熔断中的插件直接跳过，不浪费一次网络请求。
-          .where((p) => !breaker.shouldSkip(BreakerKey(p.id, key)))
-          .toList(growable: false);
-      if (candidates.isNotEmpty) {
-        // 主插件已失败（或被禁用），接下来换插件兜底：同步进度文案。
-        onStage?.call(const FallbackStage(pluginName: ''));
-        for (final (i, candidate) in candidates.indexed) {
-          onPlugin?.call(candidate.displayName, i + 1, candidates.length);
-          try {
-            final source = await _resolveWith(
-              candidate,
-              item,
-              quality,
-              sourceKey: key,
-            );
-            breaker.recordSuccess(BreakerKey(candidate.id, key));
-            AppLogger.instance.info(
-              LogModule.resolve,
-              '兜底取链成功',
-              fields: {
-                ..._trackFields(item),
-                'plugin': candidate.id,
-                'sourceKey': key,
-                'host': hostOf(source.url),
-              },
-            );
-            _remember(cacheKey, source, cacheable: cacheable);
-            return source;
-          } catch (e) {
-            breaker.recordFailure(BreakerKey(candidate.id, key));
-            primaryError ??= e;
-            AppLogger.instance.warn(
-              LogModule.resolve,
-              '兜底插件取链失败',
-              fields: {
-                ..._trackFields(item),
-                'plugin': candidate.id,
-                'try': '${i + 1}/${candidates.length}',
-                'kind': describeError(e),
-              },
-              exception: e,
-            );
-          }
-        }
-      }
-    }
-
-    AppLogger.instance.error(
-      LogModule.resolve,
-      '全部取链方式失败',
-      fields: {
-        ..._trackFields(item),
-        'plugin': owner?.id ?? '未知',
-        'sourceKey': sourceKeyForBreaker ?? '无',
-        'kind': describeError(primaryError),
-      },
-      exception: primaryError,
-    );
-    final ownerDisabled = owner != null && owner.disableResolve;
-    throw StateError(ownerDisabled ? '来源插件已禁用取链，且没有可用的兜底插件' : '无法获取有效的播放链接');
-  }
-
-  /// 把解析结果写入链接缓存（失败静默）。
-  ///
-  /// [cacheable] 为 false（插件声明 `no-store`）时不写，避免复用很快就会失效的地址。
-  void _remember(
-    String cacheKey,
-    ResolvedSource source, {
-    bool cacheable = true,
-  }) {
-    if (!cacheable) return;
-    MediaLinkCache.instance?.put(cacheKey, source.url, source.headers);
-  }
-
-  /// 从条目自带的直链取播放地址（MusicFree 的兜底顺序）。
-  ResolvedSource? _directSource(Track item, AudioQuality quality) {
-    final source = directSourceOf(item, quality);
-    return source == null
-        ? null
-        : ResolvedSource(source.url, source.headers, null, source.quality);
-  }
-
-  /// 这些错误码换插件也无解，跳过跨插件兜底。
-  static bool _skipFallback(Object error) {
-    if (error is! PluginCallException) return false;
-    return error.code == 'AUTH_REQUIRED' ||
-        error.code == 'INVALID_SETTINGS' ||
-        error.code == 'UNSUPPORTED';
-  }
-
-  Future<ResolvedSource> _resolveWith(
-    PluginRecord plugin,
-    Track track,
-    AudioQuality quality, {
-    String? sourceKey,
-  }) async {
-    final rt = await _ref.read(pluginRuntimeProvider(plugin.id).future);
-    // 与官方一致：失败后隔 150ms 再试一次。不少平台的取链接口有瞬时抖动，
-    // 单次失败就切兜底会白白换掉一个本来可用的插件。
-    final source = await _getMediaSourceWithRetry(
-      () => rt.getMediaSource(
-        track,
-        // PM 插件用规范档位名，MusicFree/LX 走各自的历史取值。
-        plugin.isPm ? quality.pmValue : quality.musicFreeValue,
-        sourceKey: sourceKey,
-      ),
-    );
-    if (source == null || source.url.trim().isEmpty) {
-      throw StateError('插件未返回可播放地址');
-    }
-    return ResolvedSource(
-      source.url.trim(),
-      source.headers.isEmpty ? null : source.headers,
-      _headerValue(source.headers, 'user-agent'),
-      source.quality,
-    );
-  }
-
-  /// 取链失败后重试一次（官方 `getMediaSource` 的 `retryCount = 1`）。
-  ///
-  /// 只重试"插件返回空/抛错"的情况；宿主调用超时会终止整个运行时，
-  /// 那种情况下 [retry] 会直接抛出，不会重复等待一个已死掉的引擎。
-  Future<MediaSource?> _getMediaSourceWithRetry(
-    Future<MediaSource?> Function() retry,
-  ) async {
-    try {
-      return await retry();
-    } catch (e) {
-      AppLogger.instance.debug(
-        LogModule.resolve,
-        '取链失败，150ms 后重试一次',
-        fields: {'kind': describeError(e)},
-      );
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 150));
-    return retry();
-  }
-
-  /// 大小写不敏感地取请求头值。
-  String? _headerValue(Map<String, String> headers, String name) {
-    for (final entry in headers.entries) {
-      if (entry.key.toLowerCase() == name) {
-        return entry.value.trim().isEmpty ? null : entry.value.trim();
-      }
-    }
-    return null;
-  }
 }
 
 final playerActionsProvider = Provider<PlayerActions>((ref) {
