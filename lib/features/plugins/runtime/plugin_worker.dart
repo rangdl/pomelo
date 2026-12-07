@@ -11,20 +11,11 @@ import 'package:quickjs_engine/quickjs_engine.dart';
 
 import 'lx_compat.dart';
 import 'musicfree_compat.dart';
+import 'plugin_call_exception.dart';
 import 'plugin_storage.dart';
+
+export 'plugin_call_exception.dart';
 import 'pm_compat.dart';
-
-/// 插件方法调用失败（带标准错误码），用于宿主按 code 决定是否兜底。
-class PluginCallException implements Exception {
-  PluginCallException(this.message, {this.code, this.retryable = false});
-
-  final String message;
-  final String? code;
-  final bool retryable;
-
-  @override
-  String toString() => message;
-}
 
 /// 插件 worker 进程内运行的 JS 引擎句柄（主 isolate 侧）。
 ///
