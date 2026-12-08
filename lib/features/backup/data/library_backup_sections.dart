@@ -41,10 +41,12 @@ class LibraryBackupSections {
   }
 
   /// 插件记录导出：整条 `PluginRecord.toJson()` 数组。
+  ///
+  /// 顺序与原地一致（按 `position` 升序），恢复回去时插件的排列不会变。
   Future<List<Map<String, dynamic>>> exportPlugins() async {
     final rows = await (_db.select(
       _db.plugins,
-    )..orderBy([(p) => OrderingTerm.asc(p.id)])).get();
+    )..orderBy([(p) => OrderingTerm.asc(p.position)])).get();
     return [for (final row in rows) ?_decodeMap(row.payload)];
   }
 
@@ -96,8 +98,11 @@ class LibraryBackupSections {
   }
 
   /// 覆盖插件记录。
+  ///
+  /// 按数组顺序写 `position`：备份里的排列就是用户当时看到的顺序。
   Future<void> importPlugins(List<dynamic> entries) async {
     await _db.delete(_db.plugins).go();
+    var position = 0;
     for (final item in entries) {
       if (item is! Map) continue;
       final id = '${item['id'] ?? ''}';
@@ -111,8 +116,10 @@ class LibraryBackupSections {
                 for (final e in item.entries) '${e.key}': e.value,
               }),
               enabled: Value(item['enabled'] != false),
+              position: Value(position),
             ),
           );
+      position++;
     }
   }
 

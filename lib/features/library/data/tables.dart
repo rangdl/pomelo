@@ -147,6 +147,9 @@ class Plugins extends Table {
 
   BoolColumn get enabled => boolean().withDefault(const Constant(true))();
 
+  /// 列表顺序。用户可拖动排序，迁移与备份恢复都要原样保留。
+  IntColumn get position => integer().withDefault(const Constant(0))();
+
   @override
   Set<Column> get primaryKey => {id};
 }

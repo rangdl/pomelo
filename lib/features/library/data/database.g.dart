@@ -2711,8 +2711,20 @@ class $PluginsTable extends Plugins with TableInfo<$PluginsTable, PluginRow> {
     ),
     defaultValue: const Constant(true),
   );
+  static const VerificationMeta _positionMeta = const VerificationMeta(
+    'position',
+  );
   @override
-  List<GeneratedColumn> get $columns => [id, payload, enabled];
+  late final GeneratedColumn<int> position = GeneratedColumn<int>(
+    'position',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [id, payload, enabled, position];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -2744,6 +2756,12 @@ class $PluginsTable extends Plugins with TableInfo<$PluginsTable, PluginRow> {
         enabled.isAcceptableOrUnknown(data['enabled']!, _enabledMeta),
       );
     }
+    if (data.containsKey('position')) {
+      context.handle(
+        _positionMeta,
+        position.isAcceptableOrUnknown(data['position']!, _positionMeta),
+      );
+    }
     return context;
   }
 
@@ -2765,6 +2783,10 @@ class $PluginsTable extends Plugins with TableInfo<$PluginsTable, PluginRow> {
         DriftSqlType.bool,
         data['${effectivePrefix}enabled'],
       )!,
+      position: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}position'],
+      )!,
     );
   }
 
@@ -2780,10 +2802,14 @@ class PluginRow extends DataClass implements Insertable<PluginRow> {
   /// `PluginRecord.toJson()` 的 JSON。
   final String payload;
   final bool enabled;
+
+  /// 列表顺序。用户可拖动排序，迁移与备份恢复都要原样保留。
+  final int position;
   const PluginRow({
     required this.id,
     required this.payload,
     required this.enabled,
+    required this.position,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -2791,6 +2817,7 @@ class PluginRow extends DataClass implements Insertable<PluginRow> {
     map['id'] = Variable<String>(id);
     map['payload'] = Variable<String>(payload);
     map['enabled'] = Variable<bool>(enabled);
+    map['position'] = Variable<int>(position);
     return map;
   }
 
@@ -2799,6 +2826,7 @@ class PluginRow extends DataClass implements Insertable<PluginRow> {
       id: Value(id),
       payload: Value(payload),
       enabled: Value(enabled),
+      position: Value(position),
     );
   }
 
@@ -2811,6 +2839,7 @@ class PluginRow extends DataClass implements Insertable<PluginRow> {
       id: serializer.fromJson<String>(json['id']),
       payload: serializer.fromJson<String>(json['payload']),
       enabled: serializer.fromJson<bool>(json['enabled']),
+      position: serializer.fromJson<int>(json['position']),
     );
   }
   @override
@@ -2820,19 +2849,27 @@ class PluginRow extends DataClass implements Insertable<PluginRow> {
       'id': serializer.toJson<String>(id),
       'payload': serializer.toJson<String>(payload),
       'enabled': serializer.toJson<bool>(enabled),
+      'position': serializer.toJson<int>(position),
     };
   }
 
-  PluginRow copyWith({String? id, String? payload, bool? enabled}) => PluginRow(
+  PluginRow copyWith({
+    String? id,
+    String? payload,
+    bool? enabled,
+    int? position,
+  }) => PluginRow(
     id: id ?? this.id,
     payload: payload ?? this.payload,
     enabled: enabled ?? this.enabled,
+    position: position ?? this.position,
   );
   PluginRow copyWithCompanion(PluginsCompanion data) {
     return PluginRow(
       id: data.id.present ? data.id.value : this.id,
       payload: data.payload.present ? data.payload.value : this.payload,
       enabled: data.enabled.present ? data.enabled.value : this.enabled,
+      position: data.position.present ? data.position.value : this.position,
     );
   }
 
@@ -2841,37 +2878,42 @@ class PluginRow extends DataClass implements Insertable<PluginRow> {
     return (StringBuffer('PluginRow(')
           ..write('id: $id, ')
           ..write('payload: $payload, ')
-          ..write('enabled: $enabled')
+          ..write('enabled: $enabled, ')
+          ..write('position: $position')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(id, payload, enabled);
+  int get hashCode => Object.hash(id, payload, enabled, position);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is PluginRow &&
           other.id == this.id &&
           other.payload == this.payload &&
-          other.enabled == this.enabled);
+          other.enabled == this.enabled &&
+          other.position == this.position);
 }
 
 class PluginsCompanion extends UpdateCompanion<PluginRow> {
   final Value<String> id;
   final Value<String> payload;
   final Value<bool> enabled;
+  final Value<int> position;
   final Value<int> rowid;
   const PluginsCompanion({
     this.id = const Value.absent(),
     this.payload = const Value.absent(),
     this.enabled = const Value.absent(),
+    this.position = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   PluginsCompanion.insert({
     required String id,
     required String payload,
     this.enabled = const Value.absent(),
+    this.position = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : id = Value(id),
        payload = Value(payload);
@@ -2879,12 +2921,14 @@ class PluginsCompanion extends UpdateCompanion<PluginRow> {
     Expression<String>? id,
     Expression<String>? payload,
     Expression<bool>? enabled,
+    Expression<int>? position,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
       if (payload != null) 'payload': payload,
       if (enabled != null) 'enabled': enabled,
+      if (position != null) 'position': position,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -2893,12 +2937,14 @@ class PluginsCompanion extends UpdateCompanion<PluginRow> {
     Value<String>? id,
     Value<String>? payload,
     Value<bool>? enabled,
+    Value<int>? position,
     Value<int>? rowid,
   }) {
     return PluginsCompanion(
       id: id ?? this.id,
       payload: payload ?? this.payload,
       enabled: enabled ?? this.enabled,
+      position: position ?? this.position,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -2915,6 +2961,9 @@ class PluginsCompanion extends UpdateCompanion<PluginRow> {
     if (enabled.present) {
       map['enabled'] = Variable<bool>(enabled.value);
     }
+    if (position.present) {
+      map['position'] = Variable<int>(position.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -2927,6 +2976,7 @@ class PluginsCompanion extends UpdateCompanion<PluginRow> {
           ..write('id: $id, ')
           ..write('payload: $payload, ')
           ..write('enabled: $enabled, ')
+          ..write('position: $position, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -5473,12 +5523,14 @@ typedef $$PluginsTableCreateCompanionBuilder = PluginsCompanion Function({
   required String id,
   required String payload,
   Value<bool> enabled,
+  Value<int> position,
   Value<int> rowid,
 });
 typedef $$PluginsTableUpdateCompanionBuilder = PluginsCompanion Function({
   Value<String> id,
   Value<String> payload,
   Value<bool> enabled,
+  Value<int> position,
   Value<int> rowid,
 });
 
@@ -5503,6 +5555,11 @@ class $$PluginsTableFilterComposer
 
   ColumnFilters<bool> get enabled => $composableBuilder(
     column: $table.enabled,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get position => $composableBuilder(
+    column: $table.position,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -5530,6 +5587,11 @@ class $$PluginsTableOrderingComposer
     column: $table.enabled,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get position => $composableBuilder(
+    column: $table.position,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$PluginsTableAnnotationComposer
@@ -5549,6 +5611,9 @@ class $$PluginsTableAnnotationComposer
 
   GeneratedColumn<bool> get enabled =>
       $composableBuilder(column: $table.enabled, builder: (column) => column);
+
+  GeneratedColumn<int> get position =>
+      $composableBuilder(column: $table.position, builder: (column) => column);
 }
 
 class $$PluginsTableTableManager
@@ -5585,11 +5650,13 @@ class $$PluginsTableTableManager
                 Value<String> id = const Value.absent(),
                 Value<String> payload = const Value.absent(),
                 Value<bool> enabled = const Value.absent(),
+                Value<int> position = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => PluginsCompanion(
                 id: id,
                 payload: payload,
                 enabled: enabled,
+                position: position,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -5597,11 +5664,13 @@ class $$PluginsTableTableManager
                 required String id,
                 required String payload,
                 Value<bool> enabled = const Value.absent(),
+                Value<int> position = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => PluginsCompanion.insert(
                 id: id,
                 payload: payload,
                 enabled: enabled,
+                position: position,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

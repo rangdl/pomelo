@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/settings/equalizer.dart';
 import '../../../shared/settings/lock_screen_lyric.dart';
+import '../../plugins/presentation/library_providers.dart';
 import '../application/equalizer_controller.dart';
 import '../application/player_actions.dart';
 import '../data/audio_player_service.dart';
@@ -330,7 +331,15 @@ final playbackPersistenceProvider = Provider<void>((ref) {
     timer?.cancel();
     timer = null;
     final snapshot = buildSnapshot(lastPosition);
-    if (snapshot != null) unawaited(savePlaybackSnapshot(snapshot));
+    if (snapshot != null) {
+      // 用启动时注入的库实例：另开一条连接会和插件仓库抢写锁。
+      unawaited(
+        savePlaybackSnapshot(
+          snapshot,
+          database: ref.read(libraryDatabaseProvider),
+        ),
+      );
+    }
     // 链接缓存的 2s 写盘防抖窗口内的最后一次变更也别丢。
     unawaited(MediaLinkCache.instance?.flushNow() ?? Future<void>.value());
   }

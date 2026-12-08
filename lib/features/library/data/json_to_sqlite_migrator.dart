@@ -104,12 +104,12 @@ class JsonToSqliteMigrator {
     });
 
     // 迁移完成后再改名留档；失败不影响已写入的数据（标记已落库）。
-    await _archive([
-      'favorites.json',
-      'history.json',
-      'plugins/plugins.json',
-      'playback_state.json',
-    ]);
+    //
+    // 只归档「已彻底搬进库、运行时不再读」的收藏与历史。
+    // plugins.json / playback_state.json **不归档**：这两份数据虽然也会写进
+    // 库，但保留文件名可以让回退旧版本的用户还能读到自己的插件与播放上下文
+    // （见 docs/pitfalls.md §13，曾因归档导致升级后插件列表整批消失）。
+    await _archive(['favorites.json', 'history.json']);
 
     final result = MigrationResult(
       ran: true,

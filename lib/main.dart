@@ -116,8 +116,7 @@ Future<void> main() async {
       final initialEqualizer = EqualizerConfig.fromStore(settingsStore);
       // 自定义字体在这里完成注册，首帧就用用户选中的字体。
       final initialFont = await loadAppFontSelection(settingsStore);
-      final playbackSnapshot = await loadPlaybackSnapshot();
-      mark('读取设置与快照');
+      mark('读取设置');
 
       // 本地媒体库：打开 SQLite 并把旧 JSON 一次性迁进来。
       //
@@ -126,6 +125,9 @@ Future<void> main() async {
       // 不依赖它。
       final libraryDb = await LibraryDatabase.open();
       final libraryRepo = TrackLibraryRepository(libraryDb);
+      // 插件仓库也走同一个库实例：若各自 open 会开第二条连接，SQLite 下
+      // 两个连接写同一文件会互相等锁。
+      PluginRepository.attachDatabase(libraryDb);
       try {
         final supportDir = await getApplicationSupportDirectory();
         await JsonToSqliteMigrator(libraryDb, appSupportDir: supportDir).run();
@@ -140,7 +142,10 @@ Future<void> main() async {
       }
       mark('本地媒体库就绪');
 
-      // 插件初始化搬到首帧之后：plugins.json 含全部插件源码，可能数 MB，
+      // 播放快照现在也在库里，必须等库打开、迁移跑完再读。
+      final playbackSnapshot = await loadPlaybackSnapshot(database: libraryDb);
+
+      // 插件初始化搬到首帧之后：插件源码可能数 MB（含全部脚本），
       // 串行 await 会拉长白屏。pluginRepositoryProvider 已是 FutureProvider，
       // 谁先 await 谁触发（单例保证只加载一次），这里先预热即可。
       unawaited(_bootstrapPlugins());

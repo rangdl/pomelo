@@ -1,9 +1,7 @@
-import 'dart:io';
-
-import 'package:path_provider/path_provider.dart';
+import 'dart:convert';
 
 import '../../../shared/models/track.dart';
-import '../../../shared/storage/json_file_store.dart';
+import '../../library/data/database.dart';
 import '../../plugins/compat/track_adapter.dart';
 import '../domain/play_mode.dart';
 
@@ -82,23 +80,35 @@ class PlaybackSnapshot {
   }
 }
 
-const _playbackStateFileName = 'playback_state.json';
-
-Future<JsonFileStore> _stateStore() async {
-  final directory = await getApplicationSupportDirectory();
-  return JsonFileStore(
-    File('${directory.path}${Platform.pathSeparator}$_playbackStateFileName'),
-  );
-}
-
 /// 读取上次的播放快照；不存在或损坏时返回 null。
-Future<PlaybackSnapshot?> loadPlaybackSnapshot() async {
-  final raw = await (await _stateStore()).read();
-  if (raw is! Map) return null;
-  return PlaybackSnapshot.fromJson(Map<String, dynamic>.from(raw));
+///
+/// 数据在 `library.sqlite` 的 `snapshots` 表里（`kind='playback'`）。
+/// 曾经是 `playback_state.json` 文件，与备份各读各的，恢复后看不见。
+Future<PlaybackSnapshot?> loadPlaybackSnapshot({
+  LibraryDatabase? database,
+}) async {
+  final db = database ?? await LibraryDatabase.open();
+  final row = await (db.select(
+    db.snapshots,
+  )..where((s) => s.kind.equals('playback'))).getSingleOrNull();
+  if (row == null) return null;
+  final decoded = jsonDecode(row.payload);
+  if (decoded is! Map) return null;
+  return PlaybackSnapshot.fromJson(Map<String, dynamic>.from(decoded));
 }
 
 /// 保存播放快照（失败静默，不影响本次会话）。
-Future<void> savePlaybackSnapshot(PlaybackSnapshot snapshot) async {
-  await (await _stateStore()).write(snapshot.toJson());
+Future<void> savePlaybackSnapshot(
+  PlaybackSnapshot snapshot, {
+  LibraryDatabase? database,
+}) async {
+  final db = database ?? await LibraryDatabase.open();
+  await db
+      .into(db.snapshots)
+      .insertOnConflictUpdate(
+        SnapshotsCompanion.insert(
+          kind: 'playback',
+          payload: jsonEncode(snapshot.toJson()),
+        ),
+      );
 }

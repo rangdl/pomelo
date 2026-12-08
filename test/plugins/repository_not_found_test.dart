@@ -1,33 +1,24 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+import 'package:pomelo/features/library/data/database.dart';
 import 'package:pomelo/features/plugins/data/plugin_repository.dart';
-
-class _FakePathProvider extends PathProviderPlatform {
-  _FakePathProvider(this.path);
-  final String path;
-
-  @override
-  Future<String?> getApplicationSupportPath() async => path;
-}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  late Directory tmp;
+  late LibraryDatabase db;
   late PluginRepository repo;
 
   setUp(() async {
-    tmp = await Directory.systemTemp.createTemp('pomelo_plugin_repo_test');
-    PathProviderPlatform.instance = _FakePathProvider(tmp.path);
+    // 用内存库：真实文件库会让并行跑的测试互相看到对方的插件表。
+    db = LibraryDatabase.memory();
     PluginRepository.resetInstance();
+    PluginRepository.attachDatabase(db);
     repo = await PluginRepository.open();
   });
 
   tearDown(() async {
     PluginRepository.resetInstance();
-    if (await tmp.exists()) await tmp.delete(recursive: true);
+    await db.close();
   });
 
   test('对不存在的插件 id 调用变更方法不抛异常（并发删除防崩）', () async {

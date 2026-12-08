@@ -48,7 +48,7 @@ class LibraryDatabase extends _$LibraryDatabase {
   }
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   /// 建表 + 索引。drift 的 `MigrationStrategy.onCreate` 默认按表定义建表，
   /// 这里额外补上手工索引（只在查询性能关键处建）。
@@ -56,26 +56,41 @@ class LibraryDatabase extends _$LibraryDatabase {
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (m) async {
       await m.createAll();
-      // 精确匹配用的两条部分索引；sourceKey 是否为空决定查哪条。
-      await customStatement(
-        'CREATE INDEX IF NOT EXISTS idx_source_shared '
-        'ON track_sources(source_key, source_id) WHERE source_key IS NOT NULL',
-      );
-      await customStatement(
-        'CREATE INDEX IF NOT EXISTS idx_source_private '
-        'ON track_sources(plugin_id, source_id) WHERE source_key IS NULL',
-      );
-      await customStatement(
-        'CREATE INDEX IF NOT EXISTS idx_title_key ON track_search_keys(title_key)',
-      );
-      await customStatement(
-        'CREATE INDEX IF NOT EXISTS idx_first_char '
-        'ON track_search_keys(title_first_char, duration_ms)',
-      );
-      await customStatement(
-        'CREATE INDEX IF NOT EXISTS idx_library_order '
-        'ON library_entries(kind, position)',
-      );
+      await _createIndexes();
+    },
+    onUpgrade: (m, from, to) async {
+      // v1 → v2：插件表加 position（列表顺序）。老记录按 id 排序当顺序，
+      // 与其原来的落盘顺序一致（plugins.json 是按插入顺序写的）。
+      if (from < 2) {
+        await m.addColumn(plugins, plugins.position);
+        await customStatement(
+          'UPDATE plugins SET position = '
+          '(SELECT COUNT(*) FROM plugins AS p2 WHERE p2.id < plugins.id)',
+        );
+      }
     },
   );
+
+  Future<void> _createIndexes() async {
+    // 精确匹配用的两条部分索引；sourceKey 是否为空决定查哪条。
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_source_shared '
+      'ON track_sources(source_key, source_id) WHERE source_key IS NOT NULL',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_source_private '
+      'ON track_sources(plugin_id, source_id) WHERE source_key IS NULL',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_title_key ON track_search_keys(title_key)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_first_char '
+      'ON track_search_keys(title_first_char, duration_ms)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_library_order '
+      'ON library_entries(kind, position)',
+    );
+  }
 }

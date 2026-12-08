@@ -3,10 +3,12 @@ import '../../../shared/logging/app_logger.dart';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/drift.dart' show OrderingTerm, Value;
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
-import '../../../shared/storage/json_file_store.dart';
+import '../../library/data/database.dart';
+import '../../library/data/legacy_json_rescue.dart';
 import '../domain/plugin_definition.dart';
 import '../domain/plugin_record.dart';
 import '../domain/source_keys.dart';
@@ -29,11 +31,15 @@ class PluginUpdateResult {
   final String? log;
 }
 
-/// 基于文件系统的插件仓库（持久化 plugins.json）：`<appSupport>/plugins/plugins.json`。
+/// 基于 SQLite 的插件仓库（`library.sqlite` 的 `plugins` 表）。
+///
+/// 历史上这里是 `plugins.json` 文件。改成库表是为了让「备份」与「运行时」
+/// 读同一份数据：曾经备份从库表导出、运行时却读写文件，两边各说各话，
+/// 结果备份里的插件段永远是空的（见 docs/pitfalls.md §13）。
 class PluginRepository {
-  PluginRepository._(this._store);
+  PluginRepository._(this._db);
 
-  final JsonFileStore _store;
+  final LibraryDatabase _db;
   final List<PluginRecord> _plugins = [];
 
   /// 本次启动是否因插件体系升级清空过旧记录（用于提示用户重新导入）。
@@ -54,36 +60,70 @@ class PluginRepository {
   /// 进程级单例（多次 open 共享同一份内存副本）。
   ///
   /// 之前 main()、_recordLogEnvironment、provider 各 open 一份，任一实例 save
-  /// 都整文件覆盖：旧实例 save 可能把新状态写回覆盖掉。这里统一成单例，
-  /// 写永远只有一份来源。备份恢复后配合 `resetInstance` 让下次 open 重读磁盘。
+  /// 都整表覆盖：旧实例 save 可能把新状态写回覆盖掉。这里统一成单例，
+  /// 写永远只有一份来源。备份恢复后配合 `resetInstance` 让下次 open 重读库。
   static Future<PluginRepository>? _instance;
 
   static Future<PluginRepository> open() => _instance ??= _open();
 
-  /// 丢弃当前单例（备份恢复改写 plugins.json 后调用，下次 open 会重读磁盘）。
+  /// 丢弃当前单例（备份恢复改写插件表后调用，下次 open 会重读库）。
   static void resetInstance() => _instance = null;
 
+  /// 库实例由启动流程注入，避免与 `LibraryDatabase.open()` 各开一条连接
+  /// （同一文件双连接在 SQLite 下会因为写锁互相等待）。
+  static void attachDatabase(LibraryDatabase db) => _attached = db;
+
+  static LibraryDatabase? _attached;
+
   static Future<PluginRepository> _open() async {
-    final dir = await getApplicationSupportDirectory();
-    final pluginDir = Directory('${dir.path}/plugins');
-    if (!await pluginDir.exists()) await pluginDir.create(recursive: true);
-    final file = File('${pluginDir.path}/plugins.json');
-    final store = PluginRepository._(JsonFileStore(file));
+    final db = _attached ?? await LibraryDatabase.open();
+    final store = PluginRepository._(db);
     await store._load();
     return store;
   }
 
-  Future<void> _load() async {
-    final raw = await _store.read();
-    if (raw == null) return;
-    if (raw is! List) {
-      _markBroken('插件列表不是数组: ${raw.runtimeType}');
-      return;
-    }
+  static Map<String, dynamic>? _decodeMap(String text) {
+    if (text.trim().isEmpty) return null;
     try {
-      final entries = raw.cast<Map<String, dynamic>>();
+      final decoded = jsonDecode(text);
+      if (decoded is Map) {
+        return <String, dynamic>{
+          for (final e in decoded.entries) '${e.key}': e.value,
+        };
+      }
+    } catch (_) {
+      // 损坏的 JSON 视为无内容。
+    }
+    return null;
+  }
+
+  Future<void> _load() async {
+    try {
+      final rows = await (_db.select(
+        _db.plugins,
+      )..orderBy([(p) => OrderingTerm.asc(p.position)])).get();
+      // 库里没有插件，但磁盘上还留着旧的 plugins.json（或它的 .migrated-v1
+      // 留档）：说明这份数据从没进过库，先救回来再继续。
+      //
+      // 这一步同时修好了一个旧 bug：v0.6.0 的迁移把 plugins.json 改名成
+      // .migrated-v1，而当时的插件仓库只认正式文件名，用户升级后插件列表
+      // 会整批消失（见 docs/pitfalls.md §13）。
+      //
+      // 只抢救一次：库表建起来之后打上标记。否则用户主动删光插件、而旧文件
+      // 还在时，下次启动会把删掉的插件又变出来。
+      if (rows.isEmpty && !await _legacyRescueDone()) {
+        await _markLegacyRescueDone();
+        final rescued = await _rescueFromLegacyFile();
+        if (rescued != null) {
+          _plugins
+            ..clear()
+            ..addAll(rescued);
+          await _save();
+          return;
+        }
+      }
       // 插件体系已升级：旧记录（带 kind 字段）不再兼容，清空后要求重新导入。
-      if (entries.any((e) => e.containsKey('kind'))) {
+      if (rows.any((r) => _decodeMap(r.payload)?.containsKey('kind') == true)) {
         _plugins.clear();
         clearedLegacy = true;
         await _save();
@@ -91,12 +131,17 @@ class PluginRepository {
       }
       // 逐条解析：单条记录损坏（例如 id 不是字符串）只跳过这一条，
       // 不能牵连整批——整批失败会让 _plugins 留空，下一次任何写操作
-      // 都会把空列表覆盖回磁盘，用户的插件列表就此丢失。
+      // 都会把空列表覆盖回库，用户的插件列表就此丢失。
       final parsed = <PluginRecord>[];
       var failed = 0;
-      for (final entry in entries) {
+      for (final row in rows) {
+        final map = _decodeMap(row.payload);
+        if (map == null) {
+          failed++;
+          continue;
+        }
         try {
-          parsed.add(PluginRecord.fromJson(entry));
+          parsed.add(PluginRecord.fromJson(map));
         } catch (e) {
           failed++;
           AppLogger.instance.warn(
@@ -110,10 +155,10 @@ class PluginRepository {
           );
         }
       }
-      // 有记录但一条都没解析出来：几乎一定是文件结构整体损坏，
+      // 有记录但一条都没解析出来：几乎一定是库里结构整体损坏，
       // 进入只读保护，避免后续写操作把用户数据清空。
-      if (entries.isNotEmpty && parsed.isEmpty) {
-        _markBroken('全部 ${entries.length} 条插件记录解析失败');
+      if (rows.isNotEmpty && parsed.isEmpty) {
+        _markBroken('全部 ${rows.length} 条插件记录解析失败');
         return;
       }
       // 老数据没有 origin（或旧的 official）：按 id 前缀就近归类，
@@ -130,6 +175,61 @@ class PluginRepository {
     } catch (e) {
       _markBroken(describeError(e));
     }
+  }
+
+  /// 是否已经做过「从旧 JSON 抢救插件」这一步。
+  static const String _rescuedMetaKey = 'plugins_legacy_rescued';
+
+  Future<bool> _legacyRescueDone() async {
+    final row = await (_db.select(
+      _db.meta,
+    )..where((m) => m.key.equals(_rescuedMetaKey))).getSingleOrNull();
+    return row != null;
+  }
+
+  Future<void> _markLegacyRescueDone() async {
+    await _db
+        .into(_db.meta)
+        .insertOnConflictUpdate(
+          MetaCompanion.insert(key: _rescuedMetaKey, value: '1'),
+        );
+  }
+
+  /// 从旧 `plugins.json`（或 `.migrated-v1` 留档）里读回插件记录。
+  ///
+  /// 只在库里一条插件都没有时调用：正常升级的用户数据已经在库里，
+  /// 这条路径只服务「数据从没进过库」的历史状态。
+  Future<List<PluginRecord>?> _rescueFromLegacyFile() async {
+    final dir = await getApplicationSupportDirectory();
+    final entries = await LegacyJsonRescue(dir).readPlugins();
+    if (entries == null || entries.isEmpty) return null;
+    // 带 kind 字段的是更早一代的格式，交给下面的兼容分支处理。
+    if (entries.any((e) => e.containsKey('kind'))) return null;
+    final parsed = <PluginRecord>[];
+    for (final entry in entries) {
+      try {
+        parsed.add(PluginRecord.fromJson(entry));
+      } catch (e) {
+        AppLogger.instance.warn(
+          LogModule.plugin,
+          '抢救旧插件记录时跳过损坏的一条',
+          fields: {'kind': describeError(e)},
+          exception: e,
+        );
+      }
+    }
+    if (parsed.isEmpty) return null;
+    for (final p in parsed) {
+      p.origin ??= p.id.startsWith('lx:')
+          ? PluginOrigin.lx
+          : PluginOrigin.musicfree;
+    }
+    AppLogger.instance.info(
+      LogModule.plugin,
+      '已从旧的 plugins.json 抢救插件记录',
+      fields: {'count': '${parsed.length}'},
+    );
+    return parsed;
   }
 
   /// 进入只读保护：加载失败后禁止任何写操作，防止用空列表覆盖磁盘。
@@ -151,12 +251,31 @@ class PluginRepository {
       );
       return;
     }
-    final ok = await _store.write(_plugins.map((e) => e.toJson()).toList());
-    if (!ok) {
+    try {
+      // 整表替换：插件数量是个位数到几十，删了重写比逐条 diff 更简单，
+      // 也不会因为漏删留下「已卸载但仍存在」的残行。position 取列表下标，
+      // 用户的拖动排序因此随写随存。
+      await _db.transaction(() async {
+        await _db.delete(_db.plugins).go();
+        for (final (index, p) in _plugins.indexed) {
+          await _db
+              .into(_db.plugins)
+              .insert(
+                PluginsCompanion.insert(
+                  id: p.id,
+                  payload: jsonEncode(p.toJson()),
+                  enabled: Value(p.enabled),
+                  position: Value(index),
+                ),
+              );
+        }
+      });
+    } catch (e) {
       AppLogger.instance.error(
         LogModule.plugin,
-        '插件列表写入失败（磁盘满或无权限），本次改动仅存在于内存',
-        fields: {'count': '${_plugins.length}'},
+        '插件列表写入失败（磁盘满或库损坏），本次改动仅存在于内存',
+        fields: {'count': '${_plugins.length}', 'kind': describeError(e)},
+        exception: e,
       );
     }
   }
