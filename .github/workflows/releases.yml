@@ -147,6 +147,12 @@ jobs:
     needs: [android, ios, windows]
     runs-on: ubuntu-latest
     steps:
+      # 需要完整历史与 tag：Release 正文要按「上一个 tag..本次 tag」汇总提交。
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
       - name: Download artifacts
         uses: actions/download-artifact@v4
         with:
@@ -162,21 +168,79 @@ jobs:
           cp artifacts/windows-release/windows-release.zip "dist/pomelo-windows.zip"
           ls -lh dist
 
+      - name: Build release notes
+        run: |
+          set -e
+          TAG="${GITHUB_REF_NAME}"
+          # 上一个 tag：优先取距离本次 tag 最近的版本 tag。
+          # 仓库现在是「发版提交 + 功能提交」一起推到 main、不走 PR，
+          # GitHub 的 --generate-notes 在这种模式下拿不到内容，所以自己汇总。
+          PREV="$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)"
+
+          {
+            echo "多平台构建产物："
+            echo ""
+            echo "- Android：debug 签名 APK（可直接安装）"
+            echo "- iOS：未签名 IPA（需自行签名后安装）"
+            echo "- Windows：release 目录压缩包"
+            echo ""
+            echo "## 本次改动"
+            echo ""
+          } > notes.md
+
+          if [ -n "$PREV" ]; then
+            # 按类型归类，方便一眼看出这版修了什么、加了什么。
+            git log "${PREV}..${TAG}" --no-merges --pretty=format:'%s' > raw.txt || true
+          else
+            # 首个 tag：没有可比对的上一个版本，列出全部提交。
+            git log "${TAG}" --no-merges --pretty=format:'%s' > raw.txt || true
+          fi
+
+          # 发版提交本身没有信息量（版本号），从列表里剔掉。
+          grep -vE '^chore\(release\)' raw.txt > commits.txt || true
+          if [ -s commits.txt ]; then
+            # 按 commit 的类型前缀分组输出（feat / fix / 其它）。
+            awk -F'[(:]' '
+              {
+                type = $1
+                if (type == "feat")       bucket = "新功能"
+                else if (type == "fix")   bucket = "修复"
+                else                      bucket = "其它"
+                line[bucket] = line[bucket] "- " $0 "\n"
+                seen[bucket] = 1
+              }
+              END {
+                order[1] = "新功能"; order[2] = "修复"; order[3] = "其它"
+                for (i = 1; i <= 3; i++) {
+                  b = order[i]
+                  if (seen[b]) { print "### " b; print ""; printf "%s", line[b]; print "" }
+                }
+              }
+            ' commits.txt >> notes.md
+          else
+            echo "（无功能提交）" >> notes.md
+            echo "" >> notes.md
+          fi
+
+          if [ -n "$PREV" ]; then
+            echo "**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${PREV}...${TAG}" >> notes.md
+          fi
+
+          echo "----- 生成的 Release 正文 -----"
+          cat notes.md
+
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -e
-          # 从 tag 名（v1.2.3）生成标题；正文列出三平台产物说明。
           TAG="${GITHUB_REF_NAME}"
+          # 正文用上一步生成的 notes.md（含按 tag 区间汇总的提交列表）。
+          # 不再用 --generate-notes：它按 PR 归集，本仓库直接推 main 时取不到内容。
           gh release create "$TAG" dist/* \
             --repo "$GITHUB_REPOSITORY" \
             --title "柚子音乐 $TAG" \
-            --generate-notes \
-            --notes "多平台构建产物：
-          - Android：debug 签名 APK（可直接安装）
-          - iOS：未签名 IPA（需自行签名后安装）
-          - Windows：release 目录压缩包"
+            --notes-file notes.md
 
       # 通知 TrollStore 源刷新（跨仓库，需要 PAT）。
       # 未配置 secret 时跳过，不影响发布本身。
