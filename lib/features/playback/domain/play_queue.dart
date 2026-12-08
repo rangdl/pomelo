@@ -112,7 +112,7 @@ class PlayQueue extends Notifier<List<Track>> {
 
   static String _key(Track track) {
     final identity = track.identity;
-    if (identity != null && identity.isNotEmpty) return identity;
+    if (identity.isNotEmpty) return identity;
     return '${track.pluginId ?? ''}:${track.id.isNotEmpty ? track.id : track.title}';
   }
 }

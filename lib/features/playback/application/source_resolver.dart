@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../shared/logging/app_logger.dart';
 import '../../../shared/models/media_source.dart';
 import '../../../shared/models/track.dart';
+import '../../../shared/models/track_source.dart';
 import '../../../shared/settings/audio_quality.dart';
 import '../../../shared/settings/theme_mode.dart';
 import '../../plugins/compat/source_adapter.dart';
@@ -71,89 +72,121 @@ class SourceResolver {
     Object? primaryError;
     // 认证/设置类错误不参与跨插件兜底：换插件也不会替用户填 Token。
     var allowFallback = true;
-    // 音源 key 提前算好：主插件失败时也要按 (插件, key) 记熔断。
-    final sourceKeyForBreaker =
-        item.sourceKey ?? (owner == null ? null : primarySourceKey(owner));
 
-    // 1) 来源插件自带取链（用户可对该插件勾选「禁用取链」直接走兜底）。
-    if (owner != null && owner.enabled && owner.canProvideMediaSource) {
-      if (owner.disableResolve) {
+    // 1) 按曲目已记录的来源逐个尝试。
+    //
+    // 这是「一歌多源」真正兑现的地方：同一首歌从酷狗和 QQ 各收藏过一次时，
+    // 这里会先试首选来源，失败后试下一条，而不是拿主插件的 raw 去赌别的
+    // 插件能解（旧兜底逻辑的问题）。
+    final sources = item.trackSources;
+    for (final candidateSource in sources) {
+      final pluginId = candidateSource.pluginId;
+      if (pluginId == null || pluginId.isEmpty) continue;
+      final sourcePlugin = repo.plugins
+          .where((p) => p.id == pluginId)
+          .firstOrNull;
+      if (sourcePlugin == null) continue;
+      if (!sourcePlugin.enabled) continue;
+      if (sourcePlugin.disableResolve) continue;
+      if (!sourcePlugin.canProvideMediaSource) continue;
+
+      final breakerKey = BreakerKey(
+        sourcePlugin.id,
+        candidateSource.sourceKey ?? primarySourceKey(sourcePlugin) ?? '',
+      );
+      // 熔断中的来源直接跳过，不浪费一次网络请求。
+      if (breakerKey.sourceKey.isNotEmpty &&
+          _ref.read(circuitBreakerProvider).shouldSkip(breakerKey)) {
+        AppLogger.instance.debug(
+          LogModule.resolve,
+          '来源处于熔断冷却期，跳过',
+          fields: {
+            'plugin': sourcePlugin.id,
+            'identity': candidateSource.identity,
+          },
+        );
+        continue;
+      }
+      onStage?.call(PlaybackStage.resolving);
+      try {
+        final source = await resolveWith(
+          sourcePlugin,
+          item,
+          quality,
+          sourceKey: candidateSource.sourceKey,
+          trackSource: candidateSource,
+        );
+        _ref.read(circuitBreakerProvider).recordSuccess(breakerKey);
         AppLogger.instance.info(
           LogModule.resolve,
-          '来源插件已禁用取链，直接走兜底',
-          fields: {...trackFields(item), 'plugin': owner.id},
+          '来源取链成功',
+          fields: {
+            ...trackFields(item),
+            'plugin': sourcePlugin.id,
+            'identity': candidateSource.identity,
+            'quality': quality.musicFreeValue,
+            'host': hostOf(source.url),
+          },
         );
-      } else {
-        onStage?.call(PlaybackStage.resolving);
-        try {
-          final source = await resolveWith(owner, item, quality);
-          if (sourceKeyForBreaker != null) {
-            _ref
-                .read(circuitBreakerProvider)
-                .recordSuccess(BreakerKey(owner.id, sourceKeyForBreaker));
-          }
+        remember(
+          mediaKey(item, quality, candidateSource),
+          source,
+          cacheable: cacheable,
+        );
+        return source;
+      } catch (e) {
+        primaryError = e;
+        if (skipFallback(e)) allowFallback = false;
+        if (breakerKey.sourceKey.isNotEmpty) {
+          _ref.read(circuitBreakerProvider).recordFailure(breakerKey);
+        }
+        AppLogger.instance.warn(
+          LogModule.resolve,
+          '来源取链失败，尝试下一个来源',
+          fields: {
+            ...trackFields(item),
+            'plugin': sourcePlugin.id,
+            'identity': candidateSource.identity,
+            'kind': describeError(e),
+          },
+          exception: e,
+        );
+        // 与 MusicFree 一致：插件取链失败时，条目自带的直链仍然可用。
+        final direct = directSource(item, quality, source: candidateSource);
+        if (direct != null) {
           AppLogger.instance.info(
             LogModule.resolve,
-            '来源插件取链成功',
-            fields: {
-              ...trackFields(item),
-              'plugin': owner.id,
-              'quality': quality.musicFreeValue,
-              'host': hostOf(source.url),
-            },
+            '插件取链失败，回退条目自带直链',
+            fields: {...trackFields(item), 'plugin': sourcePlugin.id},
           );
-          remember(cacheKey, source, cacheable: cacheable);
-          return source;
-        } catch (e) {
-          primaryError = e;
-          if (skipFallback(e)) allowFallback = false;
-          if (sourceKeyForBreaker != null) {
-            _ref
-                .read(circuitBreakerProvider)
-                .recordFailure(BreakerKey(owner.id, sourceKeyForBreaker));
-          }
-          AppLogger.instance.warn(
-            LogModule.resolve,
-            '来源插件取链失败，转入兜底',
-            fields: {
-              ...trackFields(item),
-              'plugin': owner.id,
-              'kind': describeError(e),
-            },
-            exception: e,
+          remember(
+            mediaKey(item, quality, candidateSource),
+            direct,
+            cacheable: cacheable,
           );
-          // 与 MusicFree 一致：插件取链失败时，条目自带的直链仍然可用。
-          final direct = directSource(item, quality);
-          if (direct != null) {
-            AppLogger.instance.info(
-              LogModule.resolve,
-              '插件取链失败，回退条目自带直链',
-              fields: {...trackFields(item), 'plugin': owner.id},
-            );
-            remember(cacheKey, direct, cacheable: cacheable);
-            return direct;
-          }
+          return direct;
         }
-      }
-    } else {
-      // 插件没有实现 getMediaSource（如纯榜单/直链型插件）：与 MusicFree 一致，
-      // 直接使用曲目自带的 url / qualities[quality].url。
-      final direct = directSource(item, quality);
-      if (direct != null) {
-        AppLogger.instance.info(
-          LogModule.resolve,
-          '使用条目自带直链',
-          fields: {...trackFields(item)},
-        );
-        remember(cacheKey, direct, cacheable: cacheable);
-        return direct;
-      }
-      if (owner != null && !owner.canProvideMediaSource) {
-        primaryError = StateError('该插件不提供播放链接');
       }
     }
 
+    // 没有任何可用来源（或全部失败）：退还条目自带直链。
+    final fallbackDirect = directSource(item, quality);
+    if (fallbackDirect != null && sources.isEmpty) {
+      AppLogger.instance.info(
+        LogModule.resolve,
+        '使用条目自带直链',
+        fields: {...trackFields(item)},
+      );
+      remember(cacheKey, fallbackDirect, cacheable: cacheable);
+      return fallbackDirect;
+    }
+    if (sources.isEmpty && owner != null && !owner.canProvideMediaSource) {
+      primaryError = StateError('该插件不提供播放链接');
+    }
+
     // 2) 跨插件兜底：同音源 key 的其它插件，按用户配置的兜底链排序。
+    final sourceKeyForBreaker =
+        item.sourceKey ?? (owner == null ? null : primarySourceKey(owner));
     final key = sourceKeyForBreaker;
     if (key != null && allowFallback) {
       final breaker = _ref.read(circuitBreakerProvider);
@@ -243,14 +276,25 @@ class SourceResolver {
     };
   }
 
-  /// 一首歌的稳定缓存键：来源插件 + 曲目 id + 音质。
+  /// 一首歌的稳定缓存键：**来源 identity** + 音质。
   ///
-  /// 播放地址会变（带签名），但同一首歌应复用同一份链接缓存与音频缓存。
-  String mediaKey(Track item, [AudioQuality? quality]) {
+  /// 必须带来源：同一首歌的不同音源音质、文件、失效时间都不同，共用缓存
+  /// 会放错版本（见 `docs/local-library-plan.md` §6.3）。
+  ///
+  /// [source] 为空时退回首选来源；Track 完全没有来源时（极少见）退回
+  /// 「插件 id + 曲目 id」，保持与旧行为一致。
+  String mediaKey(Track item, [AudioQuality? quality, TrackSource? source]) {
     final AudioQuality q = quality ?? _ref.read(audioQualityProvider);
-    final owner = item.pluginId ?? '';
-    final id = item.id.isNotEmpty ? item.id : item.title;
-    return '$owner:$id:${item.artist}:${q.musicFreeValue}';
+    final s = source ?? item.primarySource;
+    final identity = s?.identity ?? '';
+    final owner = s?.pluginId ?? item.pluginId ?? '';
+    final id = s?.id ?? item.id;
+    // 有来源 identity 就用它（shared 源会跨插件复用，私人源带插件前缀）；
+    // 没有时退回「插件 id + 曲目 id / 歌名」，保证不同曲目不会撞键。
+    final key = identity.isNotEmpty
+        ? identity
+        : '$owner:${id.isNotEmpty ? id : item.title}';
+    return '$key:${item.artist}:${q.musicFreeValue}';
   }
 
   /// 把解析结果写入链接缓存（失败静默）。
@@ -266,11 +310,17 @@ class SourceResolver {
   }
 
   /// 从条目自带的直链取播放地址（MusicFree 的兜底顺序）。
-  ResolvedSource? directSource(Track item, AudioQuality quality) {
-    final source = directSourceOf(item, quality);
-    return source == null
+  ///
+  /// [source] 指定具体来源时读该来源的 raw；缺省读首选来源。
+  ResolvedSource? directSource(
+    Track item,
+    AudioQuality quality, {
+    TrackSource? source,
+  }) {
+    final media = directSourceOf(item, quality, source: source);
+    return media == null
         ? null
-        : ResolvedSource(source.url, source.headers, null, source.quality);
+        : ResolvedSource(media.url, media.headers, null, media.quality);
   }
 
   /// 这些错误码换插件也无解，跳过跨插件兜底。
@@ -286,6 +336,7 @@ class SourceResolver {
     Track track,
     AudioQuality quality, {
     String? sourceKey,
+    TrackSource? trackSource,
   }) async {
     final rt = await _ref.read(pluginRuntimeProvider(plugin.id).future);
     // 与官方一致：失败后隔 150ms 再试一次。不少平台的取链接口有瞬时抖动，
@@ -296,6 +347,7 @@ class SourceResolver {
         // PM 插件用规范档位名，MusicFree/LX 走各自的历史取值。
         plugin.isPm ? quality.pmValue : quality.musicFreeValue,
         sourceKey: sourceKey,
+        trackSource: trackSource,
       ),
     );
     if (source == null || source.url.trim().isEmpty) {

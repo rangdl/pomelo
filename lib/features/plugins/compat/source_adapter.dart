@@ -1,5 +1,6 @@
 import '../../../shared/models/media_source.dart';
 import '../../../shared/models/track.dart';
+import '../../../shared/models/track_source.dart';
 import '../../../shared/settings/audio_quality.dart';
 import 'raw_utils.dart';
 
@@ -40,8 +41,14 @@ MediaSource? mediaSourceFromPlugin(dynamic raw) {
 ///
 /// 插件未实现 `getMediaSource`、或取链失败时，依次尝试
 /// `qualities[quality].url` 与 `url`。相对路径、空串都不算有效直链。
-MediaSource? directSourceOf(Track track, AudioQuality quality) {
-  final raw = track.raw;
+///
+/// [source] 指定具体来源时读该来源的 raw；缺省读首选来源。
+MediaSource? directSourceOf(
+  Track track,
+  AudioQuality quality, {
+  TrackSource? source,
+}) {
+  final raw = (source ?? track.primarySource)?.raw ?? const <String, Object?>{};
   final qualities = raw['qualities'];
   if (qualities is Map) {
     for (final key in _qualityOrder(quality)) {

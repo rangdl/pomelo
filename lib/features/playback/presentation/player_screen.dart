@@ -129,6 +129,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                             ref,
                             player: player,
                             stage: stage,
+                            nowPlaying: item,
                           ),
                           icon: const Icon(
                             Icons.more_horiz_rounded,

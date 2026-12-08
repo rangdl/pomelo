@@ -59,6 +59,8 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
       config: config,
       password: password,
       allowInvalidCertificate: tls.allowInvalidCertificate,
+      // 收藏 / 历史 / 插件 / 播放快照在 SQLite 里，备份需要它才能导出。
+      database: ref.read(libraryDatabaseProvider),
     );
   }
 

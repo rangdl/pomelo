@@ -8,6 +8,7 @@ import '../../../shared/models/lyric_doc.dart';
 import '../../../shared/models/media_item.dart';
 import '../../../shared/models/media_source.dart';
 import '../../../shared/models/track.dart';
+import '../../../shared/models/track_source.dart';
 
 import '../compat/comment_adapter.dart';
 import '../compat/lyric_adapter.dart';
@@ -461,16 +462,17 @@ class PomeloPluginRuntime {
     Track track,
     String quality, {
     String? sourceKey,
+    TrackSource? trackSource,
   }) async {
     if (isPm) {
-      final key = sourceKey ?? track.sourceKey;
+      final key = sourceKey ?? trackSource?.sourceKey ?? track.sourceKey;
       final result = await invoke('getMediaSource', [
-        {'track': trackPayload(track), 'quality': quality},
+        {'track': trackPayload(track, source: trackSource), 'quality': quality},
         key,
       ], timeout: const Duration(seconds: 45));
       return mediaSourceFromPlugin(result);
     }
-    final item = trackPayloadWithSource(track, sourceKey);
+    final item = trackPayloadWithSource(track, sourceKey, source: trackSource);
     final result = await invoke(
       'getMediaSource',
       [item, quality],

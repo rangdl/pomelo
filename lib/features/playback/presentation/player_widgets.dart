@@ -11,9 +11,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/media/media_contract.dart';
 import '../../../shared/models/track.dart';
+import '../../../shared/models/track_source.dart';
 import '../../../shared/ui/duration_fmt.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/adaptive_dialog.dart';
+import '../../../shared/widgets/selection_sheet.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../plugins/presentation/library_providers.dart';
 import '../../plugins/presentation/plugin_providers.dart';
@@ -331,6 +333,16 @@ bool canShowComments(WidgetRef ref, Track item) {
   return plugin?.supportedMethods.contains('getMusicComments') ?? false;
 }
 
+/// 来源在 UI 上的展示名：优先音源 key（插件不内置平台映射，显示 key 原文），
+/// 没有 key 时退回插件 id。
+String _sourceLabel(TrackSource? source) {
+  if (source == null) return '未知来源';
+  final key = source.sourceKey;
+  if (key != null && key.isNotEmpty) return key;
+  final plugin = source.pluginId;
+  return (plugin == null || plugin.isEmpty) ? '未知来源' : plugin;
+}
+
 /// 右上角「更多」：从底部弹出的操作面板。
 ///
 /// 低频操作（刷新链接、音量）集中在这里，歌名行与控制行只留高频入口。
@@ -339,7 +351,9 @@ void showMoreSheet(
   WidgetRef ref, {
   required AudioPlayerService player,
   required PlaybackStage stage,
+  Track? nowPlaying,
 }) {
+  final current = nowPlaying;
   showAppModal<void>(
     context: context,
     title: '更多',
@@ -374,6 +388,32 @@ void showMoreSheet(
             showVolumeSheet(context, player);
           },
         ),
+        // 同一首歌有多个来源时才出现。来源由本地媒体库记录，切换会重播。
+        if (current != null && current.trackSources.length > 1)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.swap_horiz_rounded),
+            title: const Text('切换播放来源'),
+            subtitle: Text('当前：${_sourceLabel(current.primarySource)}'),
+            onTap: () async {
+              final track = current;
+              Navigator.pop(ctx);
+              final picked = await showSelectionSheet<String>(
+                context: context,
+                title: '播放来源',
+                current: track.identity,
+                options: [
+                  for (final source in track.trackSources)
+                    SelectionOption(
+                      value: source.identity,
+                      label: _sourceLabel(source),
+                    ),
+                ],
+              );
+              if (picked == null) return;
+              await ref.read(playerActionsProvider).switchSource(track, picked);
+            },
+          ),
       ],
     ),
     actions: (ctx) => [

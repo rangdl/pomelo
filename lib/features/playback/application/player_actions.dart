@@ -94,7 +94,9 @@ class PlayerActions {
     for (final item in items) {
       final String key;
       if (item is Track) {
-        key = item.identity ?? '${item.pluginId ?? ''}:${item.id}';
+        key = item.identity.isNotEmpty
+            ? item.identity
+            : '${item.pluginId ?? ''}:${item.id}';
       } else if (item is MediaItem) {
         key = '${item.pluginId ?? ''}:${item.id}';
       } else {
@@ -812,6 +814,53 @@ class PlayerActions {
     } catch (_) {
       // 失败提示已在 playItem 内给出，这里只负责不让异常继续外抛。
     }
+  }
+
+  /// 切换当前曲目的播放来源并重新播放。
+  ///
+  /// 流程（对应 `docs/local-library-plan.md` §6.2）：
+  /// 1. 把目标来源排到最前（`track_sources.priority`）；
+  /// 2. 失效新旧来源的链接缓存与音频缓存；
+  /// 3. 用更新后的曲目重新取链并播放。
+  ///
+  /// 返回 true 表示切换成功（不代表播放成功——播放失败会走常规失败提示）。
+  Future<bool> switchSource(Track item, String identity) async {
+    if (item.trackSources.length < 2) return false;
+    if (item.identity == identity) return false;
+
+    final trackId = int.tryParse(item.id);
+    if (trackId == null) return false;
+
+    final repo = await _ref.read(trackLibraryRepositoryProvider.future);
+    final changed = await repo.selectSource(trackId, identity);
+    if (!changed) return false;
+
+    final updated = await repo.loadTrack(trackId);
+    if (updated == null) return false;
+
+    final previousSource = item.primarySource;
+    final nextSource = updated.primarySource;
+    // 新旧来源的缓存键必须分别失效：共用旧键会继续命中已经过期的地址。
+    for (final source in [previousSource, nextSource]) {
+      if (source == null) continue;
+      final key = _resolver.mediaKey(item, null, source);
+      MediaLinkCache.instance?.remove(key);
+      await MediaProxyServer.instance?.evictAudio(key);
+    }
+
+    // 用更新后的曲目对象重播；队列里的引用会在下一轮刷新时同步。
+    _ref.read(nowPlayingProvider.notifier).set(updated);
+    await safePlay(updated);
+    AppLogger.instance.info(
+      LogModule.playback,
+      '已切换播放来源',
+      fields: {
+        ..._resolver.trackFields(updated),
+        'from': previousSource?.identity ?? '',
+        'to': identity,
+      },
+    );
+    return true;
   }
 
   /// 手动刷新当前曲目的播放链接：丢弃缓存，强制重新向音源取链。

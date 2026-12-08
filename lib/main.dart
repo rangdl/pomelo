@@ -22,6 +22,10 @@ import 'features/plugins/data/plugin_repository.dart';
 import 'features/plugins/domain/fallback_chain.dart';
 import 'features/plugins/presentation/plugin_providers.dart';
 import 'features/plugins/runtime/pomelo_plugin_runtime.dart';
+import 'features/library/data/database.dart';
+import 'features/library/data/json_to_sqlite_migrator.dart';
+import 'features/library/data/track_library_repository.dart';
+import 'features/plugins/presentation/library_providers.dart';
 import 'shared/logging/app_logger.dart';
 import 'shared/media/media_contract.dart';
 import 'shared/settings/app_font.dart';
@@ -113,6 +117,27 @@ Future<void> main() async {
       final initialFont = await loadAppFontSelection(settingsStore);
       final playbackSnapshot = await loadPlaybackSnapshot();
       mark('读取设置与快照');
+
+      // 本地媒体库：打开 SQLite 并把旧 JSON 一次性迁进来。
+      //
+      // 迁移是幂等的（`meta.migrated_from_json`），旧文件改名 `.migrated-v1`
+      // 留档不删。失败不能让 App 起不来——收藏/历史退化为空列表，其余功能
+      // 不依赖它。
+      final libraryDb = await LibraryDatabase.open();
+      final libraryRepo = TrackLibraryRepository(libraryDb);
+      try {
+        final supportDir = await getApplicationSupportDirectory();
+        await JsonToSqliteMigrator(libraryDb, appSupportDir: supportDir).run();
+      } catch (e, s) {
+        AppLogger.instance.error(
+          LogModule.storage,
+          '旧数据迁移到 SQLite 失败，收藏/历史可能为空',
+          fields: {'kind': describeError(e)},
+          exception: e,
+          stack: s,
+        );
+      }
+      mark('本地媒体库就绪');
 
       // 插件初始化搬到首帧之后：plugins.json 含全部插件源码，可能数 MB，
       // 串行 await 会拉长白屏。pluginRepositoryProvider 已是 FutureProvider，
@@ -208,6 +233,8 @@ Future<void> main() async {
             playbackSnapshotInitializerProvider.overrideWithValue(
               playbackSnapshot,
             ),
+            trackLibraryRepositoryProvider.overrideWith((ref) => libraryRepo),
+            libraryDatabaseProvider.overrideWithValue(libraryDb),
             audioPlayerProvider.overrideWithValue(audioHandler),
           ],
           child: LiquidGlassWidgets.wrap(

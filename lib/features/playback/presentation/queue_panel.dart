@@ -51,7 +51,7 @@ class QueuePanel extends ConsumerWidget {
               final it = items[i];
               final current = i == index;
               return ListTile(
-                key: ValueKey('${it.identity ?? it.id}:$i'),
+                key: ValueKey('${it.identity}:$i'),
                 selected: current,
                 leading: current
                     ? const Icon(Icons.volume_up_rounded)

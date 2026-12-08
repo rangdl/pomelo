@@ -1,6 +1,7 @@
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../../shared/logging/app_logger.dart';
+import '../../library/data/database.dart';
 import '../domain/backup_manifest.dart';
 import 'backup_config.dart';
 import 'backup_repository.dart';
@@ -14,11 +15,15 @@ class BackupService {
     required this.config,
     required this.password,
     required this.allowInvalidCertificate,
+    this.database,
   });
 
   final BackupConfig config;
   final String password;
   final bool allowInvalidCertificate;
+
+  /// 本地媒体库库。收藏 / 历史 / 插件 / 播放快照都在这里。
+  final LibraryDatabase? database;
 
   WebDavClient _client() => WebDavClient(
     baseUrl: config.baseUrl,
@@ -29,7 +34,10 @@ class BackupService {
 
   Future<BackupRepository> _repository() async {
     final info = await PackageInfo.fromPlatform();
-    return BackupRepository(appVersion: '${info.version}+${info.buildNumber}');
+    return BackupRepository(
+      appVersion: '${info.version}+${info.buildNumber}',
+      database: database,
+    );
   }
 
   /// 执行备份：确保远端目录存在 → 按范围打包 → 原子替换最新一份。

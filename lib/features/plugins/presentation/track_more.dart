@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../shared/layout/window_class.dart';
 import '../../../shared/models/comment.dart';
 import '../../../shared/models/track.dart';
+import '../../../shared/models/track_source.dart';
 import '../../../shared/paging/paged_controller.dart';
 import '../../../shared/ui/duration_fmt.dart';
 import '../../../shared/ui/tokens.dart';
@@ -114,6 +115,9 @@ class _TrackInfoSheetState extends ConsumerState<_TrackInfoSheet> {
     final merged = _info ?? widget.item;
     final artwork = merged.artwork;
     final artistText = merged.artist;
+    // 码率/格式属于来源属性，且一个来源下有多档：优先展示当前可用档位，
+    // 没有档位信息时退回「可用音质」列表。
+    final variantText = _variantSummary(merged);
     final rows = <MapEntry<String, String>>[
       if (merged.album.isNotEmpty) MapEntry('专辑', merged.album),
       if (merged.duration != null)
@@ -121,8 +125,7 @@ class _TrackInfoSheetState extends ConsumerState<_TrackInfoSheet> {
       if (artistText.isNotEmpty) MapEntry('歌手', artistText),
       if (merged.genre.isNotEmpty) MapEntry('流派', merged.genre),
       if (merged.releaseDate.isNotEmpty) MapEntry('发行日期', merged.releaseDate),
-      if (merged.bitrate.isNotEmpty) MapEntry('码率', merged.bitrate),
-      if (merged.format.isNotEmpty) MapEntry('格式', merged.format),
+      if (variantText.isNotEmpty) MapEntry('音质', variantText),
       if ((merged.sourceKey ?? '').isNotEmpty)
         MapEntry('音源', merged.sourceKey!),
     ];
@@ -685,4 +688,23 @@ String _compactCount(int value) {
   if (value < 10000) return '$value';
   final wan = value / 10000;
   return wan >= 100 ? '${wan.round()}万' : '${wan.toStringAsFixed(1)}万';
+}
+
+/// 详情页的「音质」一行。
+///
+/// 同一来源可支持多档（128k / 320k / flac / flac24bit），所以这里展示
+/// 可用档位列表，而不是原来的单值「码率 + 格式」。插件不声明档位时返回空串，
+/// 该行不显示。
+String _variantSummary(Track track) {
+  final variants = track.primarySource?.variants ?? const <TrackVariant>[];
+  final available = variants.where((v) => v.available).toList();
+  if (available.isEmpty) return '';
+  final names = available.map((v) => v.qualityKey).toList();
+  final formats = available
+      .map((v) => v.format)
+      .whereType<String>()
+      .where((f) => f.isNotEmpty)
+      .toSet();
+  final suffix = formats.isEmpty ? '' : ' · ${formats.join('/')}';
+  return '${names.join(' / ')}$suffix';
 }
