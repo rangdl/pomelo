@@ -325,3 +325,33 @@ try {
 
 **回归测试**：`test/backup/plugin_credentials_roundtrip_test.dart`、
 `test/library/legacy_plugin_rescue_test.dart`。
+
+---
+
+## 14. Windows 热重启直接退出，是 media_kit 的唤醒回调悬空
+
+**现象**：调试时点热重启（或 IDE 的重启按钮），控制台先打印
+
+```
+media_kit: NativeReferenceHolder: Located ...
+media_kit: NativeReferenceHolder: Found 1 reference(s).
+media_kit: NativeReferenceHolder: Disposing:
+...
+Lost connection to device.
+```
+
+然后进程直接消失，没有任何 Dart 异常。Windows 事件日志里是 `0xc0000005`、
+Exception data `8`（执行访问冲突）、模块 `unknown`。
+
+**根因**：media_kit 在 debug 下把 mpv 句柄记到
+`%TEMP%\com.alexmercerind.media_kit.NativeReferenceHolder.<pid>`，热重启后
+`MediaKit.ensureInitialized()` 会对这些旧句柄发 `quit`。但句柄上的唤醒回调是
+`NativeCallable.listener`，绑定在旧 Isolate 上；热重启不执行 `dispose()`，
+回调内存已经回收，mpv 一回调就跳到已释放的地址，进程崩溃。
+
+**正确做法**：在 `MediaKit.ensureInitialized()` 之前先调
+`clearStaleMediaKitHandles()`
+（`lib/features/playback/data/media_kit_hot_restart_guard.dart`），
+对残留句柄先 `mpv_set_wakeup_callback(ctx, nullptr, nullptr)` 再 `quit`。
+这段实现依赖 media_kit 的内部约定（临时文件名、512 大小缓冲），
+**升级 media_kit 后要复核**；上游修掉后可直接删除。
