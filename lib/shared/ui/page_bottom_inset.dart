@@ -37,26 +37,32 @@ double pageBottomPadding(
       : 0.0;
   // watch 而不是 read：正在播放的曲目从有变无时，页面要重新计算留白。
   final bool miniPlayer = hasMiniPlayer ?? ref.watch(miniPlayerVisibleProvider);
+  // 安全区必须计入：留白是相对**屏幕底部**算的，而浮层（含它内部 SafeArea
+  // 抬起的 Home Indicator 区域）一起占掉了屏幕底部这一段。少算这 34pt，
+  // 内容滚到底时最后一段就会被导航胶囊盖住。
+  final safeBottom = MediaQuery.paddingOf(context).bottom;
   return bottomInsetFor(
     navHeight: navHeight,
     hasNavigation: hasNavigation,
     hasMiniPlayer: miniPlayer,
+    safeBottom: safeBottom,
   );
 }
 
 /// 纯函数版本，便于单测。
-///
-/// **不含安全区**：浮层自己已经用 `SafeArea` 把内容抬到了 Home Indicator
-/// 之上（导航胶囊与独立浮层都是），这里再加一次会多出约 34pt 的空白，
-/// 表现为「滚到底还能再往上拉一截」。
 double bottomInsetFor({
   required double navHeight,
   required bool hasNavigation,
   required bool hasMiniPlayer,
+  required double safeBottom,
 }) {
   // 没有胶囊时不留胶囊的空间，否则页面底部会凭空多一片空白。
+  //
+  // 安全区两种情况都要计入：一级页面的导航胶囊、二级页面的独立浮层
+  // （`aboveNavigation: false`）内部都用 SafeArea 把内容抬到 Home Indicator
+  // 之上，这一段同样占掉屏幕底部的高度。
   final playerPart = hasMiniPlayer
-      ? AppSpacing.miniPlayerHeight + AppSpacing.floatingStackGap
+      ? AppSpacing.miniPlayerHeight + AppSpacing.floatingStackGap + safeBottom
       : 0.0;
   final navPart = hasNavigation ? navHeight + AppSpacing.floatingStackGap : 0.0;
   return playerPart + navPart + AppSpacing.md;
