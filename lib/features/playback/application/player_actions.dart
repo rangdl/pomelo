@@ -690,6 +690,14 @@ class PlayerActions {
 
   Timer? _errorProbeTimer;
   String? _errorProbeItemId;
+
+  /// 探测挂起时的播放代次。
+  ///
+  /// 单曲循环重播的是**同一首**，只靠 `id` 去重挡不住：上一遍末尾挂的探测
+  /// 会在重播后照常触发，而此时位置已经回到开头，`nowPos < _errorProbePosition`
+  /// 必然成立，于是被判成「卡住」→ 停掉引擎。表现就是「单曲循环播到第二遍
+  /// 只播两秒就停」。用代次而不是 id 判断，重播（新代次）会让旧探测失效。
+  int? _errorProbeGeneration;
   Duration _errorProbePosition = Duration.zero;
 
   /// 顺序播放中连续几首取链失败就停止（用户手动点播不计入）。
@@ -732,16 +740,25 @@ class PlayerActions {
   /// 自行恢复。所以这里**不立即判死**：收到错误后延迟采样，若届时曲目已正常
   /// 推进/在播放，就忽略；只有确实卡住不动，才提示并自动跳下一首。
   void _handlePlayError(Track? item, String message, {bool auto = false}) {
-    // 去重：同一曲目只挂一个探测。
     final id = item?.id ?? '';
-    if (_errorProbeTimer?.isActive == true && _errorProbeItemId == id) return;
+    // 同一代次内同一曲目只挂一个探测（mpv 会对一次失败连发多条 error）。
+    final generation = _gen.current;
+    if (_errorProbeTimer?.isActive == true &&
+        _errorProbeItemId == id &&
+        _errorProbeGeneration == generation) {
+      return;
+    }
 
     _errorProbeItemId = id;
+    _errorProbeGeneration = generation;
     _errorProbeTimer?.cancel();
     final player = _ref.read(audioPlayerProvider);
     _errorProbePosition = player.position;
 
     _errorProbeTimer = Timer(const Duration(seconds: 3), () {
+      // 期间又发起过播放（切歌、单曲循环重播、手动点播）：这次探测已过期，
+      // 位置基准是上一轮的，拿来比较只会误判。
+      if (_gen.current != generation) return;
       final cur = _ref.read(nowPlayingProvider);
       if (cur?.id != id) return; // 已经切走了
       final nowPos = player.position;

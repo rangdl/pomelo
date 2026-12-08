@@ -6,6 +6,9 @@
 class PlaybackGeneration {
   int _current = 0;
 
+  /// 当前代次（不新开一次播放）。用于给延迟任务绑定「我属于哪一轮」。
+  int get current => _current;
+
   /// 开始一次新的播放，返回本次代次（之后可用 [isStale] 校验）。
   int start() => ++_current;
 
