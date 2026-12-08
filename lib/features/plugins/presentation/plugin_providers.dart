@@ -66,7 +66,19 @@ final selectedSearchPluginProvider =
 // ---------------------------------------------------------------------------
 
 /// 插件实例闲置多久后回收（每个插件独立 Isolate，不宜长驻）。
+///
+/// **当前选中的插件不受此限制**：它是用户正在用的那一个，回收后下次搜索
+/// 要重新加载脚本（数百毫秒到数秒），且会丢掉脚本内的运行状态。
 const Duration _idleTimeout = Duration(minutes: 10);
+
+/// 某插件是否应当常驻（不参与闲置回收）。
+///
+/// 抽成纯函数便于单测：回收策略出错的表现很隐蔽——只是「下次搜索变慢」，
+/// 不会报错，很难在真机上定位。
+bool shouldKeepAlive({
+  required String pluginId,
+  required String? selectedPluginId,
+}) => selectedPluginId != null && selectedPluginId == pluginId;
 
 /// 插件运行时，按插件 **id** 缓存。
 ///
@@ -84,6 +96,11 @@ final pluginRuntimeProvider =
       if (plugin == null) {
         throw StateError('插件不存在或已被移除: $pluginId');
       }
+      // 当前选中的搜索插件常驻：用户随时可能搜，不该在两次操作之间被回收。
+      //
+      // 用 read + listen 而不是 watch：watch 会让**所有**已加载的插件实例
+      // 在切换选中项时重建，正在播放的插件会被销毁（表现为切一下搜索插件
+      // 就断播）。这里只在「本插件被选中/被取消选中」时调整回收策略。
       final rt = await PomeloPluginRuntime.create(
         // 插件脚本里的 console/lx.log 统一落盘，排查音源问题时能看到上下文。
         onLog: (tag, message, {String level = 'info'}) {
@@ -129,9 +146,21 @@ final pluginRuntimeProvider =
 
       // 闲置回收：每个插件独占一个 Isolate，长期驻留会累积内存。
       // 每次调用都重置计时，10 分钟无活动即销毁实例（下次使用会重新加载）。
+      //
+      // 选中的插件不挂计时器：它随时可能被搜索/首页用到，回收只会让下一次
+      // 操作重新加载脚本。其余插件仍按闲置回收。
       Timer? idleTimer;
       void touch() {
         idleTimer?.cancel();
+        // 选中状态每次现读：用户切换选中项后，本插件在下一次活动时就
+        // 自动回到正确的回收策略，不需要重建实例。
+        if (shouldKeepAlive(
+          pluginId: pluginId,
+          selectedPluginId: ref.read(selectedSearchPluginProvider),
+        )) {
+          idleTimer = null;
+          return;
+        }
         idleTimer = Timer(_idleTimeout, () {
           if (!ref.mounted) return;
           ref.invalidateSelf();
@@ -139,6 +168,16 @@ final pluginRuntimeProvider =
       }
 
       rt.onActivity = touch;
+      // 选中状态变化时立即调整：被选中就取消计时器，被取消选中就重新开始计时。
+      // 不重建实例，只调整回收策略。
+      ref.listen(selectedSearchPluginProvider, (_, next) {
+        if (next == pluginId) {
+          idleTimer?.cancel();
+          idleTimer = null;
+        } else {
+          touch();
+        }
+      });
       // worker 超时被杀/异常退出：立即重建实例，别停在「假死」态。
       rt.onFatalClose = () {
         if (ref.mounted) ref.invalidateSelf();
