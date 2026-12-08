@@ -295,3 +295,33 @@ try {
 
 **正确做法**：新增一个备份 section 时，追到它序列化的数据结构里逐字段确认，
 把凭据类字段显式剔除；同时在 UI 文案里写清楚备份包含/不包含什么。
+
+---
+
+## 13. 同一份数据不能「运行时读 A、备份读 B」
+
+**现象**：WebDAV 备份里「插件」一直是空的，勾选「备份包含插件登录凭证」也没用；
+换端恢复后插件全都没登录。更糟的是升级到 v0.6.0 后，**本地插件列表直接消失**。
+
+**根因**：两处断点叠在一起。
+
+1. `c376354` 把备份的收藏/历史/插件/播放快照改成从 SQLite 导出，但只有收藏与
+   历史真的迁进了库。插件运行时的 `PluginRepository` 读写仍是
+   `plugins/plugins.json`，播放快照仍是 `playback_state.json`。库里的
+   `plugins` / `snapshots` 两张表**只有迁移器写过一次**，之后无人同步。
+   于是备份读到的是迁移那一刻的快照（或空表），恢复写进库表后运行时也看不见。
+2. `JsonToSqliteMigrator` 迁移完把 `plugins.json` / `playback_state.json`
+   改名成 `*.migrated-v1`，而插件仓库只认正式文件名 → 升级后读到空。
+
+**正确做法**：
+
+- 一份数据只有**一个**权威存储。插件记录与播放快照现在都落在
+  `library.sqlite`（`plugins` / `snapshots` 表），备份与运行时共用。
+- 改存储位置时，先 grep 这个数据的**所有**读写点，确认不会出现「一半读文件、
+  一半读库」。只改备份不改运行时，症状是静默的——导出不报错，只是内容为空。
+- 迁移不要归档运行时还在读的文件。`LegacyJsonRescue` 负责把历史上已被归档成
+  `*.migrated-v1` 的插件记录救回库表，这条路径要一直留着直到确认没有用户停留在
+  v0.6.0~v0.8.2。
+
+**回归测试**：`test/backup/plugin_credentials_roundtrip_test.dart`、
+`test/library/legacy_plugin_rescue_test.dart`。

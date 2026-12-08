@@ -186,7 +186,8 @@ StatefulShellRoute.indexedStack        # 一级导航壳(3 个入口)
 - **不引 WebDAV 第三方包**：pub.dev 上的包都强依赖 dio 且不暴露证书回调，与现有原生 `HttpClient` 网络栈和 `tlsPolicy` 不符；只用到 PROPFIND/MKCOL/PUT/GET 四个动作，自研更可控。
 - **密码不落明文**：WebDAV 密码只存 `flutter_secure_storage`，`settings.json` 只存地址/用户名/范围；导出的备份包也剔除 `webdav` 字段。
 - **坚果云限流加固**：`WebDavClient` 内置全局滚动窗口限流（580 次/30 分钟，留余量）、429/5xx 指数退避重试（尊重 `Retry-After`）、MKCOL 目录结果缓存去重。单次备份典型 2 个请求（MKCOL + PUT）。
-- **恢复安全**：先二次确认；恢复前把将被覆盖的本地文件复制成 `*.pre-restore`；只覆盖备份内实际包含的项，未包含的保持本地原样；恢复 `settings` 时保留本地 `webdav` 配置。恢复后需重启生效。
+- **恢复安全**：先二次确认；恢复前把将被覆盖的本地数据复制成快照；只覆盖备份内实际包含的项，未包含的保持本地原样；恢复 `settings` 时保留本地 `webdav` 配置。恢复后需重启生效。
+- **数据源与运行时一致**：收藏/历史/插件/播放快照的运行时与备份都走 `library.sqlite` 的同一张表。**不允许**「运行时读文件、备份读库表」——曾经这样导致备份里的插件段永远为空，且换端恢复后插件没有登录态（见 `docs/pitfalls.md` §13）。
 
 ## 5. 稳定性原则(为什么这套不会频繁改动)
 

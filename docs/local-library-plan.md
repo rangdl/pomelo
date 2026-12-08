@@ -282,10 +282,14 @@ CREATE TABLE meta (
 ### 3.2 为什么 `plugins` 不拆列
 
 `PluginRecord` 有 30+ 字段，其中 `qualitys` / `hints` / `auth` / `sources` /
-`settingsSchema` 都是嵌套结构。拆列收益低、迁移风险高，且 `plugins.json`
-的读写本来就是「整表替换」（`plugin_repository.dart:145` 的 `_save`）。
-改成单行 upsert 即可获得主要收益（改一个开关不用重写全部源码）。
-**`auth` 是敏感数据，导出备份时必须按 `_stripSecrets` 剔除。**
+`settingsSchema` 都是嵌套结构。拆列收益低、迁移风险高，且插件的读写本来就是
+「整表替换」（`plugin_repository.dart` 的 `_save`）。整条 payload 存一行即可，
+另用 `position` 列保住用户拖动排序的顺序。
+**`auth` 是敏感数据，导出备份时必须按 `includeCredentials` 开关剔除。**
+
+插件记录与播放快照自 v0.8.3 起**运行时也读写这两张表**（曾经运行时读
+`plugins.json` / `playback_state.json`、备份读库表，导致备份里的插件段永远为空，
+详见 `docs/pitfalls.md` §13）。
 
 ### 3.3 派生但不落库的字段
 
