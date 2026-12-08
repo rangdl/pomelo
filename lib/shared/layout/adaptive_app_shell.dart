@@ -6,14 +6,14 @@ import 'nav_bar_capsule.dart';
 import '../ui/tokens.dart';
 import 'window_class.dart';
 
-/// 导航目标（首页 / 我的 / 设置）。详情页复用时保持同一份定义。
+/// 导航目标（首页 / 曲库 / 设置）。详情页复用时保持同一份定义。
 const List<(IconData, String)> appNavDestinations = [
   (Icons.home_rounded, '首页'),
-  (Icons.favorite_rounded, '我的'),
+  (Icons.favorite_rounded, '曲库'),
   (Icons.settings_rounded, '设置'),
 ];
 
-const List<String> _appNavTitles = ['柚子音乐', '我的', '设置'];
+const List<String> _appNavTitles = ['柚子音乐', '曲库', '设置'];
 
 /// 当前选中的导航分支。
 ///
