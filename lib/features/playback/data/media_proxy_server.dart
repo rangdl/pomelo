@@ -1094,8 +1094,12 @@ class MediaProxyServer {
 
       if (cacheable) {
         // 客户端中途断开（拖动/切歌）不代表下载失败：残片留着下次续传。
-        final finished =
-            !clientGone && (length < 0 || received >= length || resumable);
+        final finished = isDownloadComplete(
+          clientGone: clientGone,
+          length: length,
+          received: received,
+          resumable: resumable,
+        );
         if (finished) {
           try {
             if (await cacheFile.exists()) {
@@ -1142,6 +1146,31 @@ class MediaProxyServer {
       client.close(force: true);
     }
     return false;
+  }
+
+  /// 这次上游拉取是否真的收全了，可以归档成正式缓存。
+  ///
+  /// 三条硬条件，缺一不可：
+  /// - **客户端没断开**（断开说明只播了一部分，残片留给下次续传）；
+  /// - **本次确实收到了全部字节**（`received >= length`）。长度未知（`length < 0`，
+  ///   如 chunked）时只能信 `received` 拿到过内容；
+  /// - `resumable` **只表示「残片 + 本次」能拼成完整文件，不能单独当成完成**。
+  ///
+  /// 之前把 `resumable` 当成「已完成」的旁路，导致上游在响应头之后提前断开
+  /// （移动网络很常见）时，半截残片被 rename 成正式缓存；之后每次播放都读这个
+  /// 坏文件，播一两秒就报错——表现为「单曲循环播到第二遍立刻停止」。
+  @visibleForTesting
+  static bool isDownloadComplete({
+    required bool clientGone,
+    required int length,
+    required int received,
+    required bool resumable,
+  }) {
+    if (clientGone) return false;
+    if (length < 0) return received > 0;
+    // 续传时 length 是「剩余部分」的长度，received 是本次收到的增量，
+    // 两者可比；非续传时同理。所以统一按 received >= length 判定。
+    return received >= length;
   }
 
   /// 这些状态码通常意味着「URL 签名失效」，需要重新向音源取链。
