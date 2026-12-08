@@ -33,6 +33,7 @@ Isolate 里的 QuickJS 引擎中，支持自有的 PM 格式以及 MusicFree、�
 | 间距离散值、圆角、字号 | [UI_DESIGN.md](UI_DESIGN.md)、`lib/shared/ui/tokens.dart` |
 | 插件运行时 / 插件格式 | [docs/plugin-format.md](docs/plugin-format.md)、[docs/compat/](docs/compat/) |
 | 写测试 / 跑测试 | [docs/testing.md](docs/testing.md) |
+| 曲目模型 / 多音源 / 本地媒体库 | [docs/local-library-plan.md](docs/local-library-plan.md) |
 | 修 bug 之前 | [docs/pitfalls.md](docs/pitfalls.md)（已经踩过的坑，别踩第二次） |
 
 ## 架构硬规则
