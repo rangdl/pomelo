@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import '../../../shared/layout/window_class.dart';
 import '../../../shared/media/media_contract.dart';
 import '../../../shared/settings/cache_limit.dart';
+import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
@@ -42,11 +43,11 @@ class _StorageSettingsScreenState extends ConsumerState<StorageSettingsScreen> {
       appBar: AppBar(title: const Text('存储设置')),
       body: CenteredMaxWidth(
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(
+          padding: EdgeInsets.fromLTRB(
             AppSpacing.page,
             AppSpacing.sm,
             AppSpacing.page,
-            AppSpacing.floatingPlayerInset,
+            pageBottomPadding(context, ref),
           ),
           children: [
             const SectionHeader('存储'),

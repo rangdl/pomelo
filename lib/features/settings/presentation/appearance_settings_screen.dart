@@ -10,6 +10,7 @@ import '../../../shared/settings/app_font.dart';
 import '../../../shared/settings/home_section_order.dart';
 import '../../../shared/settings/theme_color.dart';
 import '../../../shared/settings/theme_mode.dart';
+import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
@@ -30,11 +31,11 @@ class AppearanceSettingsScreen extends ConsumerWidget {
       appBar: AppBar(title: const Text('外观设置')),
       body: CenteredMaxWidth(
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(
+          padding: EdgeInsets.fromLTRB(
             AppSpacing.page,
             AppSpacing.sm,
             AppSpacing.page,
-            AppSpacing.floatingPlayerInset,
+            pageBottomPadding(context, ref),
           ),
           children: [
             const SectionHeader('外观'),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/settings/playback_resilience.dart';
+import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
@@ -349,11 +350,11 @@ class _ChainViewState extends ConsumerState<_ChainView> {
     }
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(
+      padding: EdgeInsets.fromLTRB(
         AppSpacing.page,
         AppSpacing.sm,
         AppSpacing.page,
-        AppSpacing.floatingPlayerInset,
+        pageBottomPadding(context, ref),
       ),
       children: [
         Padding(

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
@@ -203,11 +204,12 @@ class _PluginSettingsScreenState extends ConsumerState<PluginSettingsScreen> {
               message: '插件未声明 settingsSchema，无需配置。',
             )
           : ListView(
-              padding: const EdgeInsets.fromLTRB(
+              // 二级页面：底部要避开迷你播放胶囊。
+              padding: EdgeInsets.fromLTRB(
                 AppSpacing.page,
                 AppSpacing.md,
                 AppSpacing.page,
-                AppSpacing.xl,
+                pageBottomPadding(context, ref),
               ),
               children: [
                 for (final item in _schema)

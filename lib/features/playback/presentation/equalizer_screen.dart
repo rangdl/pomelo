@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/layout/window_class.dart';
+import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/section_header.dart';
 import '../application/equalizer_controller.dart';
@@ -48,11 +49,11 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
       ),
       body: CenteredMaxWidth(
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(
+          padding: EdgeInsets.fromLTRB(
             AppSpacing.page,
             AppSpacing.sm,
             AppSpacing.page,
-            AppSpacing.floatingPlayerInset,
+            pageBottomPadding(context, ref),
           ),
           children: [
             if (state.probed && !state.supported) _UnsupportedBanner(state),

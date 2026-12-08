@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../../shared/logging/app_logger.dart';
+import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
@@ -193,6 +194,8 @@ class _LogsScreenState extends ConsumerState<LogsScreen> {
     final scheme = Theme.of(context).colorScheme;
     // 最新日志排在最上面，打开页面即可看到最近发生了什么。
     final reversed = visible.reversed.toList(growable: false);
+    // 日志页是二级页面：壳层只叠迷你播放胶囊，没有导航胶囊。
+    final bottomInset = pageBottomPadding(context, ref);
 
     return Scaffold(
       appBar: AppBar(
@@ -251,11 +254,11 @@ class _LogsScreenState extends ConsumerState<LogsScreen> {
                   )
                 : SelectionArea(
                     child: ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(
+                      padding: EdgeInsets.fromLTRB(
                         AppSpacing.page,
                         AppSpacing.xs,
                         AppSpacing.page,
-                        AppSpacing.xl,
+                        bottomInset,
                       ),
                       itemCount: reversed.length,
                       separatorBuilder: (_, _) => Divider(

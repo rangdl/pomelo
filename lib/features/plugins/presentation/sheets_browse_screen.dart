@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../shared/layout/window_class.dart';
 import '../../../shared/models/media_item.dart';
 import '../../../shared/paging/paged_controller.dart';
+import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../application/plugin_content_service.dart';
@@ -196,7 +197,12 @@ class _SheetsBrowseScreenState extends ConsumerState<SheetsBrowseScreen> {
   /// 把标签栏与内容装进同一个可滚动区，供 loading / empty 态复用：
   /// 切换标签时标签栏不应跟着整页转圈消失。
   Widget _withTagBar(Widget content) => ListView(
-    padding: AppSpacing.pagePadding,
+    padding: EdgeInsets.fromLTRB(
+      AppSpacing.page,
+      AppSpacing.sm,
+      AppSpacing.page,
+      pageBottomPadding(context, ref),
+    ),
     children: [
       ..._buildTagBar(),
       const SizedBox(height: AppSpacing.sm),
@@ -251,7 +257,12 @@ class _SheetsBrowseScreenState extends ConsumerState<SheetsBrowseScreen> {
             ),
           ),
           builder: (context, state) => ListView(
-            padding: AppSpacing.pagePadding,
+            padding: EdgeInsets.fromLTRB(
+              AppSpacing.page,
+              AppSpacing.sm,
+              AppSpacing.page,
+              pageBottomPadding(context, ref),
+            ),
             children: [
               ..._buildTagBar(),
               const SizedBox(height: AppSpacing.sm),

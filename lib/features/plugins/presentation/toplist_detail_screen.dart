@@ -7,6 +7,7 @@ import '../../../shared/models/media_item.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/paging/paged_controller.dart';
 import '../../../shared/settings/open_player_on_play.dart';
+import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
@@ -85,7 +86,12 @@ class _TopListDetailScreenState extends ConsumerState<TopListDetailScreen> {
         ),
         builder: (context, state) => CenteredMaxWidth(
           child: ListView(
-            padding: AppSpacing.pagePadding,
+            padding: EdgeInsets.fromLTRB(
+              AppSpacing.page,
+              AppSpacing.sm,
+              AppSpacing.page,
+              pageBottomPadding(context, ref),
+            ),
             children: [
               CollectionHeader(
                 title: title,

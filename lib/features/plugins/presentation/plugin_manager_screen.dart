@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../shared/layout/window_class.dart';
+import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
@@ -305,8 +306,8 @@ class _PluginManagerScreenState extends ConsumerState<PluginManagerScreen> {
                           child: ReorderableListView.builder(
                             // 列表延伸到播放胶囊下方,底部留出胶囊高度,
                             // 保证最后一项也能滚动到胶囊上方。
-                            padding: const EdgeInsets.only(
-                              bottom: AppSpacing.floatingPlayerInset,
+                            padding: EdgeInsets.only(
+                              bottom: pageBottomPadding(context, ref),
                             ),
                             buildDefaultDragHandles: false,
                             itemCount: list.length,

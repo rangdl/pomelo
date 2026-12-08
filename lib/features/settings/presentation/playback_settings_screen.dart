@@ -13,6 +13,7 @@ import '../../../shared/settings/playback_resilience.dart';
 import '../../../shared/settings/theme_mode.dart';
 import '../../../shared/settings/tls_policy.dart';
 import '../../../shared/settings/settings_store.dart';
+import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../../playback/application/equalizer_controller.dart';
@@ -56,11 +57,11 @@ class _PlaybackSettingsScreenState
       appBar: AppBar(title: const Text('播放设置')),
       body: CenteredMaxWidth(
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(
+          padding: EdgeInsets.fromLTRB(
             AppSpacing.page,
             AppSpacing.sm,
             AppSpacing.page,
-            AppSpacing.floatingPlayerInset,
+            pageBottomPadding(context, ref),
           ),
           children: [
             const SectionHeader('播放'),

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../shared/settings/home_section_order.dart';
+import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../../plugins/presentation/discover_providers.dart';
@@ -72,7 +73,10 @@ class _DiscoverView extends ConsumerWidget {
         await Future<void>.delayed(const Duration(milliseconds: 300));
       },
       child: ListView(
-        padding: const EdgeInsets.only(bottom: AppSpacing.floatingPlayerInset),
+        // 一级页面：底部同时有迷你播放胶囊和导航胶囊。
+        padding: EdgeInsets.only(
+          bottom: pageBottomPadding(context, ref, hasNavigation: true),
+        ),
         children: [
           const HomeRecommendSection(),
           const SizedBox(height: AppSpacing.sm),

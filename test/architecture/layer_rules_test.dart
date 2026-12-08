@@ -166,6 +166,92 @@ void main() {
     });
   });
 
+  group('页面底部留白', () {
+    /// 页面级滚动容器必须避开底部浮层（迷你播放胶囊 / 导航胶囊）。
+    ///
+    /// 浮层是叠在内容之上的，不占布局高度：页面自己不留白，最后一行就会
+    /// 被压住、滚不上来。之前各页面各写各的——多数写死 150、日志页写 16，
+    /// 导致有的页面底部一大片空白、有的滚不出来。
+    ///
+    /// 规则：**页面文件里的滚动容器，必须使用 `pageBottomPadding`**。
+    /// 弹层（`showAppModal` / `showModalBottomSheet`）与内嵌组件不算页面，
+    /// 不在此列——它们由调用方或父级负责留白。
+    test('页面级滚动容器必须用 pageBottomPadding 留出底部空间', () {
+      /// 页面级滚动容器的特征：出现在 `Scaffold` 直接/间接 body 里，
+      /// 且是纵向滚动的列表类组件。
+      final scrollable = RegExp(
+        r'\b(ListView|ListView\.builder|ListView\.separated|'
+        r'SingleChildScrollView|CustomScrollView|GridView|GridView\.builder|'
+        r'ReorderableListView\.builder)\b',
+      );
+      // 这些文件里的滚动容器是弹层或内嵌组件，不承担页面留白职责。
+      const excluded = <String>[
+        // 弹层：内容由弹层自身的约束管理。
+        'features/plugins/presentation/track_more.dart',
+        'features/plugins/presentation/plugin_install_flow.dart',
+        'features/plugins/presentation/plugin_login_dialog.dart',
+        'features/playback/presentation/queue_panel.dart',
+        // 内嵌组件：由所在页面统一留白。
+        'features/home/presentation/home_sections.dart',
+        'features/home/presentation/cover_grid.dart',
+        'features/plugins/presentation/plugin_list_widgets.dart',
+        // 歌词区：高度由播放页布局决定，不参与页面滚动。
+        'features/playback/presentation/lyric_scroll_view.dart',
+      ];
+
+      final violations = <String>[];
+      for (final file in dartFiles) {
+        final path = relPath(file);
+        if (!path.startsWith('features/')) continue;
+        if (!path.contains('/presentation/')) continue;
+        if (excluded.contains(path)) continue;
+        // 设置首页等使用 pagePaddingFor 的历史写法同样合规。
+        final source = file.readAsStringSync();
+        if (!scrollable.hasMatch(source)) continue;
+        if (source.contains('pageBottomPadding') ||
+            source.contains('pagePaddingFor')) {
+          continue;
+        }
+        violations.add(path);
+      }
+
+      expect(
+        violations,
+        isEmpty,
+        reason:
+            '这些页面的滚动容器没有避开底部播放胶囊/导航胶囊，最后一行会被'
+            '压住。请用 `pageBottomPadding(context, ref, hasNavigation: ...)` '
+            '作为 padding.bottom（一级页面传 true，二级页面不传）。',
+      );
+    });
+
+    test('页面不得再使用写死的底部留白常量', () {
+      // 写死 150 不会随导航胶囊高度变化：用户把胶囊调高后最后一行又被压住。
+      // 统一走 pageBottomPadding 之后，这两个常量不应再出现在页面代码里。
+      final banned = RegExp(
+        r'\b(AppSpacing\.floatingPlayerInset|AppSpacing\.pagePadding)\b',
+      );
+      final violations = <String>[];
+      for (final file in dartFiles) {
+        final lines = file.readAsLinesSync();
+        for (var i = 0; i < lines.length; i++) {
+          final line = lines[i];
+          if (line.trimLeft().startsWith('//')) continue;
+          if (banned.hasMatch(line)) {
+            violations.add('${relPath(file)}:${i + 1}  ${line.trim()}');
+          }
+        }
+      }
+      expect(
+        violations,
+        isEmpty,
+        reason:
+            '写死的底部留白不随导航胶囊高度与安全区变化。'
+            '请用 `pageBottomPadding`（见 lib/shared/ui/page_bottom_inset.dart）。',
+      );
+    });
+  });
+
   group('全局约束', () {
     test('不得使用 StateProvider（Riverpod 3 已移除，统一用 NotifierProvider）', () {
       final violations = <String>[];

@@ -140,6 +140,11 @@ StatefulShellRoute.indexedStack        # 一级导航壳(3 个入口)
 1. 页面**不带** Scaffold/AppBar(壳提供);二级全屏页(插件/榜单/歌单/专辑/歌手)自带 `Scaffold + AppBar + 返回`;播放页是全屏自定义路由。
 2. 页面内部重排用 `WindowClassBuilder` / `context.windowClass`,不读裸尺寸。
 3. 超宽列表页用 `CenteredMaxWidth` 限行宽。
+4. **滚动内容必须避开底部浮层**。迷你播放胶囊与导航胶囊叠在内容之上、不占布局
+   高度，页面自己不留白就会把最后一行压住。统一用
+   `pageBottomPadding(context, ref, hasNavigation: ...)`
+   （`lib/shared/ui/page_bottom_inset.dart`）：一级页面传 `true`，二级页面不传。
+   禁止写死留白常量，`test/architecture/layer_rules_test.dart` 会检查。
 
 ## 3. 主题系统
 
@@ -151,7 +156,8 @@ StatefulShellRoute.indexedStack        # 一级导航壳(3 个入口)
 
 - **加一级页面**:在 `adaptive_app_shell.dart` 的 `_destinations`/`_titles` 加一行 + `router.dart` 加一个 branch。
 - **加设置项**:在 `settings_screen.dart` 的对应分组加 `SettingsItem`(共享组件,见 UI_DESIGN.md §5.1),必要时新增分组。
-- **加二级全屏页**:顶层加 `GoRoute`,页面自带返回,从设置页 push。
+- **加二级全屏页**:顶层加 `GoRoute`,页面自带返回,从设置页 push。**滚动容器记得用
+  `pageBottomPadding(context, ref)` 留出底部空间**（漏了会被架构测试拦下）。
 - **新页面要自适应**:内容区套 `WindowClassBuilder` 局部重排,壳不动。
 
 ## 4.2 分页列表(`shared/paging/` + `PagedView`)

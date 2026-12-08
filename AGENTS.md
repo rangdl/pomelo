@@ -60,8 +60,14 @@ Isolate 里的 QuickJS 引擎中，支持自有的 PM 格式以及 MusicFree、�
    `shared/media/media_contract.dart`），不要反向依赖。
 9. **`shared/` 与壳层装配收敛在 `app/`。** 壳层（`adaptive_app_shell.dart`）只决定
    「放在哪」，首屏、播放胶囊这类业务组件由 `app/router.dart` 注入。
+10. **页面滚动内容必须避开底部浮层。** 迷你播放胶囊与导航胶囊是**叠在内容之上**的，
+    不占布局高度；页面自己不留白，最后一行就会被压住、滚不上来。统一用
+    `pageBottomPadding(context, ref, hasNavigation: ...)`
+    （`lib/shared/ui/page_bottom_inset.dart`）：一级页面传 `hasNavigation: true`，
+    二级页面不传。**禁止再写死 `AppSpacing.floatingPlayerInset` / `AppSpacing.pagePadding`**
+    ——写死值不随导航胶囊高度与安全区变化。弹层与内嵌组件不在此列。
 
-以上第 3、6、8 条以及「页面层不得裸比 MediaQuery 尺寸」由
+以上第 3、6、8、10 条以及「页面层不得裸比 MediaQuery 尺寸」由
 `test/architecture/layer_rules_test.dart` 在 CI 中检查。**新增分层规则先加测试**，
 否则规则会在几次提交内失守。
 

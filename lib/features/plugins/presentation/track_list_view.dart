@@ -5,6 +5,7 @@ import '../../../shared/layout/window_class.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/paging/paged_controller.dart';
 import '../../../shared/settings/open_player_on_play.dart';
+import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
@@ -79,7 +80,12 @@ class _TrackListViewState extends ConsumerState<TrackListView> {
         final items = state.items;
         return CenteredMaxWidth(
           child: ListView(
-            padding: AppSpacing.pagePadding,
+            padding: EdgeInsets.fromLTRB(
+              AppSpacing.page,
+              AppSpacing.sm,
+              AppSpacing.page,
+              pageBottomPadding(context, ref),
+            ),
             children: [
               if (widget.header != null) widget.header!,
               Row(

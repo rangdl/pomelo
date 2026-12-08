@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/layout/window_class.dart';
+import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
@@ -143,7 +144,13 @@ class _SongList extends ConsumerWidget {
         }
         return CenteredMaxWidth(
           child: ListView(
-            padding: AppSpacing.pagePadding,
+            // 一级页面：底部同时有播放胶囊与导航胶囊。
+            padding: EdgeInsets.fromLTRB(
+              AppSpacing.page,
+              AppSpacing.sm,
+              AppSpacing.page,
+              pageBottomPadding(context, ref, hasNavigation: true),
+            ),
             children: [
               GroupCard(
                 dividerIndent: AppSpacing.dividerIndentTrack,

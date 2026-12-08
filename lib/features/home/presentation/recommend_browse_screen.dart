@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../shared/models/media_item.dart';
 import '../../../shared/models/track.dart';
+import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../plugins/application/plugin_content_service.dart';
 import '../../plugins/domain/plugin_record.dart';
@@ -63,11 +64,11 @@ class _Body extends ConsumerWidget {
         return SingleChildScrollView(
           // 底部留出迷你播放胶囊 + 导航胶囊的高度，否则最后一行会被
           // 浮层压住、滚不上来。
-          padding: const EdgeInsets.fromLTRB(
+          padding: EdgeInsets.fromLTRB(
             AppSpacing.page,
             AppSpacing.sm,
             AppSpacing.page,
-            AppSpacing.floatingPlayerInset,
+            pageBottomPadding(context, ref),
           ),
           child: CoverGrid(
             items: list[index].items,

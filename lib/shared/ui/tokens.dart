@@ -20,13 +20,6 @@ abstract final class AppSpacing {
   static const double dividerIndentSettings = 46; // 8 + 28 徽章 + 10
   static const double dividerIndentTrack = 58; // 8 + 40 封面 + 10
 
-  /// 底部浮层占用高度：迷你播放胶囊 + 底部导航胶囊 + 间距，
-  /// 列表底部留出这么多，避免最后一行被浮层遮住。
-  ///
-  /// 这是**默认导航高度**下的值，仅用作旧代码与无 Provider 场景的兜底。
-  /// 导航胶囊高度可在设置里调整，需要精确留白时请用 [floatingBottomInset]。
-  static const double floatingPlayerInset = 150;
-
   /// 迷你播放胶囊（含顶部进度条与上下内边距）的估算高度。
   static const double miniPlayerHeight = 62;
 
@@ -40,29 +33,9 @@ abstract final class AppSpacing {
   static double floatingBottomInset(double navHeight) =>
       miniPlayerHeight + floatingStackGap + navHeight + md;
 
-  /// 分组列表页整体 padding(底部预留底部浮层空间)。
-  ///
-  /// 同 [floatingPlayerInset]：默认高度下的兜底值。有 Provider 的页面
-  /// 请用 `AppSpacing.pagePaddingFor(navHeight)` 得到跟随设置的值。
-  static const EdgeInsets pagePadding = EdgeInsets.fromLTRB(
-    page,
-    sm,
-    page,
-    floatingPlayerInset,
-  );
-
-  /// 与 [pagePadding] 相同，但底部留白按当前导航胶囊高度计算。
-  ///
-  /// [extraBottom] 用于叠加系统安全区：浮层贴着屏幕底边，安全区在它下面。
-  static EdgeInsets pagePaddingFor(
-    double navHeight, {
-    double extraBottom = 0,
-  }) => EdgeInsets.fromLTRB(
-    page,
-    sm,
-    page,
-    floatingBottomInset(navHeight) + extraBottom,
-  );
+  /// 页面底部留白统一走 `shared/ui/page_bottom_inset.dart` 的
+  /// `pageBottomPadding`：它按「是否有播放胶囊 / 导航胶囊 / 安全区」计算，
+  /// 不要再在这里加写死常量的 pagePadding。
 
   /// 封面网格间距。
   static const double gridGap = md;

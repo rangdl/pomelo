@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../shared/layout/window_class.dart';
 import '../../../shared/models/media_item.dart';
 import '../../../shared/models/track.dart';
+import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
@@ -153,7 +154,15 @@ class _TopListsScreenState extends ConsumerState<TopListsScreen> {
           );
         }
         return CenteredMaxWidth(
-          child: ListView(padding: AppSpacing.pagePadding, children: sections),
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(
+              AppSpacing.page,
+              AppSpacing.sm,
+              AppSpacing.page,
+              pageBottomPadding(context, ref),
+            ),
+            children: sections,
+          ),
         );
       },
     );
@@ -190,7 +199,12 @@ class _TopListsScreenState extends ConsumerState<TopListsScreen> {
     }
     return CenteredMaxWidth(
       child: ListView(
-        padding: AppSpacing.pagePadding,
+        padding: EdgeInsets.fromLTRB(
+          AppSpacing.page,
+          AppSpacing.sm,
+          AppSpacing.page,
+          pageBottomPadding(context, ref),
+        ),
         children: [
           GroupCard(
             dividerIndent: AppSpacing.dividerIndentTrack,

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../shared/layout/window_class.dart';
 import '../../../shared/settings/settings_store.dart';
 import '../../../shared/settings/tls_policy.dart';
+import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
@@ -83,11 +84,11 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
       appBar: AppBar(title: const Text('WebDAV 备份')),
       body: CenteredMaxWidth(
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(
+          padding: EdgeInsets.fromLTRB(
             AppSpacing.page,
             AppSpacing.sm,
             AppSpacing.page,
-            AppSpacing.floatingPlayerInset,
+            pageBottomPadding(context, ref),
           ),
           children: [
             const SectionHeader('服务器'),

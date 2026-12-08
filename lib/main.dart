@@ -28,6 +28,7 @@ import 'features/library/data/track_library_repository.dart';
 import 'features/plugins/presentation/library_providers.dart';
 import 'shared/logging/app_logger.dart';
 import 'shared/media/media_contract.dart';
+import 'shared/ui/page_bottom_inset.dart';
 import 'shared/settings/app_font.dart';
 import 'shared/settings/cache_limit.dart';
 import 'shared/settings/equalizer.dart';
@@ -236,6 +237,11 @@ Future<void> main() async {
             trackLibraryRepositoryProvider.overrideWith((ref) => libraryRepo),
             libraryDatabaseProvider.overrideWithValue(libraryDb),
             audioPlayerProvider.overrideWithValue(audioHandler),
+            // 页面底部留白要知道迷你胶囊是否显示（没有在播的曲目时不留空）。
+            // shared/ 不能 import features/playback/，所以在这里接。
+            miniPlayerVisibleProvider.overrideWith(
+              (ref) => ref.watch(nowPlayingProvider) != null,
+            ),
           ],
           child: LiquidGlassWidgets.wrap(
             // 让玻璃组件的亮暗跟随应用主题，而不是系统
