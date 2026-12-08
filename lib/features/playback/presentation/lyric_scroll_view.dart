@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../shared/settings/lyric_alignment.dart';
 import '../data/lrc_parser.dart';
 import 'playback_providers.dart';
 
@@ -149,7 +150,16 @@ class LyricScrollViewState extends ConsumerState<LyricScrollView> {
                       final translation = line.translation;
                       final hasTrans =
                           translation != null && translation.isNotEmpty;
-                      return Center(
+                      // 对齐方式由设置决定，默认居中（与改动前一致）。
+                      // 左/右对齐时不能用 Center 包住——那会让整行按内容宽度
+                      // 居中，文字再按 TextAlign 对齐等于没变。改成整行铺满。
+                      final align = ref.watch(lyricAlignmentProvider);
+                      return Align(
+                        alignment: align == LyricAlignment.left
+                            ? Alignment.centerLeft
+                            : align == LyricAlignment.right
+                            ? Alignment.centerRight
+                            : Alignment.center,
                         child: AnimatedDefaultTextStyle(
                           duration: const Duration(milliseconds: 220),
                           curve: Curves.easeOutCubic,
@@ -175,19 +185,24 @@ class LyricScrollViewState extends ConsumerState<LyricScrollView> {
                             ),
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: align == LyricAlignment.left
+                                  ? CrossAxisAlignment.start
+                                  : align == LyricAlignment.right
+                                  ? CrossAxisAlignment.end
+                                  : CrossAxisAlignment.center,
                               children: [
                                 Text(
                                   line.text.isEmpty ? '♪' : line.text,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  textAlign: TextAlign.center,
+                                  textAlign: align.textAlign,
                                 ),
                                 if (hasTrans)
                                   Text(
                                     translation,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    textAlign: TextAlign.center,
+                                    textAlign: align.textAlign,
                                     style: TextStyle(
                                       fontSize: 13,
                                       fontWeight: FontWeight.w400,

@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../../../shared/layout/window_class.dart';
 import '../../../shared/settings/audio_quality.dart';
 import '../../../shared/settings/lock_screen_lyric.dart';
+import '../../../shared/settings/lyric_alignment.dart';
 import '../../../shared/settings/open_player_on_play.dart';
 import '../../../shared/settings/playback_resilience.dart';
 import '../../../shared/settings/theme_mode.dart';
@@ -46,6 +47,7 @@ class _PlaybackSettingsScreenState
     final sleepAt = ref.watch(sleepTimerProvider);
     final openPlayerOnPlay = ref.watch(openPlayerOnPlayProvider);
     final lockLyricMode = ref.watch(lockScreenLyricModeProvider);
+    final lyricAlign = ref.watch(lyricAlignmentProvider);
     final failureLimit = ref.watch(consecutiveFailureLimitProvider);
     final tlsPolicy = ref.watch(tlsPolicyProvider);
     final equalizer = ref.watch(equalizerControllerProvider);
@@ -129,6 +131,16 @@ class _PlaybackSettingsScreenState
                   ],
                   onChanged: (v) =>
                       ref.read(consecutiveFailureLimitProvider.notifier).set(v),
+                ),
+                // 播放页歌词的对齐方式；3 个选项 → 点击轮询。
+                CycleSettingItem<LyricAlignment>(
+                  icon: Icons.format_align_center_rounded,
+                  title: '歌词对齐方式',
+                  values: LyricAlignment.values,
+                  current: lyricAlign,
+                  labelOf: (v) => v.label,
+                  onChanged: (v) =>
+                      ref.read(lyricAlignmentProvider.notifier).set(v),
                 ),
                 // 仅 iOS：控制中心 / 锁屏媒体卡是否显示歌词及所在位置。
                 // 3 个选项 → 点击轮询，不再弹层。
