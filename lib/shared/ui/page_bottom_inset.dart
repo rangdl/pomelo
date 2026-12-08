@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../layout/window_class.dart';
 import '../settings/nav_bar_style.dart';
 import '../ui/tokens.dart';
 
@@ -26,28 +27,47 @@ final miniPlayerVisibleProvider = Provider<bool>((ref) => true);
 /// ```
 ///
 /// 一级页面（壳层带底部导航）传 `hasNavigation: true`；二级页面默认 false。
+///
+/// 宽屏（medium / expanded）的导航是**左侧**侧栏，不占屏幕底部，壳层也不显示
+/// 底部导航胶囊，所以传入的 `hasNavigation` 会被忽略——此时底部只剩迷你播放
+/// 胶囊。移动端与桌面端看到的是两套布局，留白也必须分开算。
 double pageBottomPadding(
   BuildContext context,
   WidgetRef ref, {
   bool hasNavigation = false,
   bool? hasMiniPlayer,
 }) {
-  final navHeight = hasNavigation
-      ? ref.watch(navBarMetricsProvider).height
-      : 0.0;
+  final bottomNav = showsBottomNavBar(
+    hasNavigation: hasNavigation,
+    windowClass: context.windowClass,
+  );
+  final navHeight = bottomNav ? ref.watch(navBarMetricsProvider).height : 0.0;
   // watch 而不是 read：正在播放的曲目从有变无时，页面要重新计算留白。
   final bool miniPlayer = hasMiniPlayer ?? ref.watch(miniPlayerVisibleProvider);
   // 安全区必须计入：留白是相对**屏幕底部**算的，而浮层（含它内部 SafeArea
   // 抬起的 Home Indicator 区域）一起占掉了屏幕底部这一段。少算这 34pt，
   // 内容滚到底时最后一段就会被导航胶囊盖住。
+  //
+  // 桌面端窗口不会被 Home Indicator 遮挡，安全区本就是 0，这里的取值天然区分。
   final safeBottom = MediaQuery.paddingOf(context).bottom;
   return bottomInsetFor(
     navHeight: navHeight,
-    hasNavigation: hasNavigation,
+    hasNavigation: bottomNav,
     hasMiniPlayer: miniPlayer,
     safeBottom: safeBottom,
   );
 }
+
+/// 当前窗口下是否真的有**底部**导航胶囊。
+///
+/// 只有 compact（手机竖屏）才把导航放在底部；medium / expanded 的导航是
+/// 左侧侧栏，屏幕底部只剩迷你播放胶囊。页面照旧传 `hasNavigation: true`
+/// 表示「我是一级页面」，由这里判定实际形态——桌面端和移动端的留白因此
+/// 自然不同，页面不用自己判断断点（分层硬规则 1）。
+bool showsBottomNavBar({
+  required bool hasNavigation,
+  required WindowClass windowClass,
+}) => hasNavigation && windowClass == WindowClass.compact;
 
 /// 纯函数版本，便于单测。
 double bottomInsetFor({

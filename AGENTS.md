@@ -66,6 +66,9 @@ Isolate 里的 QuickJS 引擎中，支持自有的 PM 格式以及 MusicFree、�
     （`lib/shared/ui/page_bottom_inset.dart`）：一级页面传 `hasNavigation: true`，
     二级页面不传。**禁止再写死 `AppSpacing.floatingPlayerInset` / `AppSpacing.pagePadding`**
     ——写死值不随导航胶囊高度与安全区变化。弹层与内嵌组件不在此列。
+    宽屏（medium / expanded）的导航在左侧侧栏，屏幕底部没有导航胶囊，
+    `pageBottomPadding` 内部按窗口分级自动只算播放胶囊——页面**不要**自己
+    判断断点去决定要不要传 `hasNavigation`。
 
 以上第 3、6、8、10 条以及「页面层不得裸比 MediaQuery 尺寸」由
 `test/architecture/layer_rules_test.dart` 在 CI 中检查。**新增分层规则先加测试**，

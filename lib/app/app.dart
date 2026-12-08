@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../shared/app_keys.dart';
 import '../shared/widgets/top_toast.dart';
 import 'player_shortcuts.dart';
+import 'scroll_behavior.dart';
 import '../shared/settings/app_font.dart';
 import '../shared/settings/theme_color.dart';
 import '../shared/settings/theme_mode.dart';
@@ -37,6 +38,9 @@ class PomeloApp extends ConsumerWidget {
       ),
       themeMode: ref.watch(themeModeOptionProvider.select((m) => m.themeMode)),
       routerConfig: ref.watch(appRouterProvider),
+      // 桌面端也能用鼠标按住拖动滚动、并在到底后回弹，与移动端手感一致
+      // （见 scroll_behavior.dart）。
+      scrollBehavior: const PomeloScrollBehavior(),
       // 桌面端全局快捷键（空格播放/暂停、方向键快进快退等）。
       // 字号缩放限制在 1.0–1.3：桌面系统放大字体时不至于把列表行撑破。
       builder: (context, child) => MediaQuery.withClampedTextScaling(

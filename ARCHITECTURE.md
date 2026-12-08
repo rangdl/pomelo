@@ -144,6 +144,8 @@ StatefulShellRoute.indexedStack        # 一级导航壳(3 个入口)
    高度，页面自己不留白就会把最后一行压住。统一用
    `pageBottomPadding(context, ref, hasNavigation: ...)`
    （`lib/shared/ui/page_bottom_inset.dart`）：一级页面传 `true`，二级页面不传。
+   宽屏（medium / expanded）的导航在左侧侧栏、屏幕底部只有播放胶囊，
+   该函数内部按窗口分级自动区分，页面不要自己判断断点。
    禁止写死留白常量，`test/architecture/layer_rules_test.dart` 会检查。
 
 ## 3. 主题系统
