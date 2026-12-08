@@ -14,6 +14,7 @@ import 'package:window_manager/window_manager.dart';
 import 'app/app.dart';
 import 'features/backup/data/backup_config.dart';
 import 'features/playback/data/audio_player_service.dart';
+import 'features/playback/data/media_kit_hot_restart_guard.dart';
 import 'features/playback/data/media_proxy_server.dart';
 import 'features/playback/data/playback_store.dart';
 import 'features/playback/presentation/playback_providers.dart';
@@ -73,6 +74,9 @@ Future<void> main() async {
         exit(0);
       }
       mark('单实例锁');
+      // 热重启时 media_kit 会 quit 上一轮遗留的 mpv 句柄，但那些句柄上的唤醒
+      // 回调已随旧 Isolate 失效，直接 quit 会让进程跳到已释放内存而崩溃。
+      clearStaleMediaKitHandles();
       MediaKit.ensureInitialized();
       // 插件 env.appVersion 需要真实版本号；提前取好，首次加载插件就不为空。
       await PomeloPluginRuntime.primeAppVersion();
