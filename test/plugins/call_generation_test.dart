@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pomelo/features/plugins/runtime/pomelo_plugin_runtime.dart';
 import 'package:pomelo/shared/models/track.dart';
+import 'package:pomelo/shared/models/track_source.dart';
 
 /// 验证 worker 的调用代数（generation）不会让上一次调用的结果污染下一次。
 ///
@@ -57,7 +58,13 @@ module.exports = {
 
     await expectLater(
       rt.getMediaSource(
-        Track(id: '1', title: 't', raw: const {'id': '1'}),
+        Track(
+          id: '1',
+          title: 't',
+          trackSources: [
+            TrackSource(id: '1', raw: const {'id': '1'}),
+          ],
+        ),
         '320k',
       ),
       throwsA(

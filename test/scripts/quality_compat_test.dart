@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pomelo/features/plugins/runtime/pomelo_plugin_runtime.dart';
 import 'package:pomelo/shared/models/track.dart';
+import 'package:pomelo/shared/models/track_source.dart';
 import 'package:pomelo/shared/settings/audio_quality.dart';
 
 /// 验证宿主音质值确实原样传给插件，以及 LX 包装层的档位映射/降级。
@@ -59,7 +60,13 @@ lx.send(lx.EVENT_NAMES.inited, {
       await rt.loadPlugin(musicFreeSource, name: 'quality-echo.js');
       for (final q in AudioQuality.values) {
         final src = await rt.getMediaSource(
-          Track(id: '1', title: 't', raw: {'id': '1'}),
+          Track(
+            id: '1',
+            title: 't',
+            trackSources: [
+              TrackSource(id: '1', raw: {'id': '1'}),
+            ],
+          ),
           q.musicFreeValue,
         );
         expect(
@@ -80,7 +87,13 @@ lx.send(lx.EVENT_NAMES.inited, {
       expect(rt.initialized, isTrue, reason: rt.initError ?? '');
       for (final q in AudioQuality.values) {
         final src = await rt.getMediaSource(
-          Track(id: '1', title: 't', raw: {'id': '1'}),
+          Track(
+            id: '1',
+            title: 't',
+            trackSources: [
+              TrackSource(id: '1', raw: {'id': '1'}),
+            ],
+          ),
           q.musicFreeValue,
           sourceKey: 'kw',
         );
@@ -92,13 +105,25 @@ lx.send(lx.EVENT_NAMES.inited, {
       }
       // 旧值仍可用，避免已安装脚本或外部调用回归。
       final legacyHigh = await rt.getMediaSource(
-        Track(id: '1', title: 't', raw: {'id': '1'}),
+        Track(
+          id: '1',
+          title: 't',
+          trackSources: [
+            TrackSource(id: '1', raw: {'id': '1'}),
+          ],
+        ),
         'higher',
         sourceKey: 'kw',
       );
       expect(legacyHigh?.url, 'https://example.com/flac');
       final legacySuper = await rt.getMediaSource(
-        Track(id: '1', title: 't', raw: {'id': '1'}),
+        Track(
+          id: '1',
+          title: 't',
+          trackSources: [
+            TrackSource(id: '1', raw: {'id': '1'}),
+          ],
+        ),
         'highest',
         sourceKey: 'kw',
       );
@@ -114,7 +139,13 @@ lx.send(lx.EVENT_NAMES.inited, {
       await rt.loadPlugin(lxLimitedSource, name: 'quality-lx-limited.js');
       expect(rt.initialized, isTrue, reason: rt.initError ?? '');
       final src = await rt.getMediaSource(
-        Track(id: '1', title: 't', raw: {'id': '1'}),
+        Track(
+          id: '1',
+          title: 't',
+          trackSources: [
+            TrackSource(id: '1', raw: {'id': '1'}),
+          ],
+        ),
         AudioQuality.lossless.musicFreeValue,
         sourceKey: 'kw',
       );

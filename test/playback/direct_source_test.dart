@@ -1,12 +1,20 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pomelo/features/plugins/compat/source_adapter.dart';
 import 'package:pomelo/shared/models/track.dart';
+import 'package:pomelo/shared/models/track_source.dart';
 import 'package:pomelo/shared/settings/audio_quality.dart';
 
 /// 条目自带直链的取值规则，对齐 MusicFree 官方 `getMediaSource` 的兜底顺序。
 void main() {
   String? urlOf(Map<String, Object?> raw, AudioQuality quality) {
-    return directSourceOf(Track(id: 't', title: 't', raw: raw), quality)?.url;
+    return directSourceOf(
+      Track(
+        id: 't',
+        title: 't',
+        trackSources: [TrackSource(id: 't', raw: raw)],
+      ),
+      quality,
+    )?.url;
   }
 
   test('按当前档位取 qualities 里的直链', () {

@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pomelo/features/plugins/runtime/pomelo_plugin_runtime.dart';
 import 'package:pomelo/shared/models/media_source.dart';
 import 'package:pomelo/shared/models/track.dart';
+import 'package:pomelo/shared/models/track_source.dart';
 
 /// 验证 LX 专用 HTTP 桥：二进制 raw、formData、timeout、取消，以及 zlib。
 class _Captured {
@@ -98,7 +99,13 @@ void main() {
     await rt.loadPlugin(_script(server.port, body), name: 'lx-http');
     expect(rt.initialized, isTrue, reason: rt.initError ?? '');
     return rt.getMediaSource(
-      Track(id: '1', title: '1', raw: {'id': '1'}),
+      Track(
+        id: '1',
+        title: '1',
+        trackSources: [
+          TrackSource(id: '1', raw: {'id': '1'}),
+        ],
+      ),
       'high',
       sourceKey: 'kw',
     );

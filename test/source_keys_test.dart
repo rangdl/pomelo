@@ -151,13 +151,16 @@ void main() {
       expect(track.identity, 'demo:42');
     });
 
-    test('private 源：identity 带插件 id，不跨插件合并', () {
+    test('PM 源不区分 shared/private：identity 一律 sourceKey:id', () {
+      // 规则已简化（见 docs/local-library-plan.md §2.2）：PM 插件的 sourceKey
+      // 一律视为共享命名空间，同 sourceKey 的不同插件认为 id 语义一致。
+      // 因此 private 源也得到 `demo:42`，不再带插件前缀。
       final track = trackFromPlugin({
         'id': '42',
         'title': 'a',
         'source': 'demo',
       }, origin: TrackOrigin.of(pmPlugin(id: 'pm.b', idSpace: 'private')));
-      expect(track.identity, 'pm.b:demo:42');
+      expect(track.identity, 'demo:42');
     });
 
     test('非 PM 插件 identity 用 pluginId:id', () {

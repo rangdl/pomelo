@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:pomelo/features/playback/data/media_proxy_server.dart';
 import 'package:pomelo/shared/models/track.dart';
+import 'package:pomelo/shared/models/track_source.dart';
 
 class _FakePathProvider extends PathProviderPlatform {
   _FakePathProvider(this.path);
@@ -110,7 +111,13 @@ void main() {
   }
 
   test('残片偏移超出上游范围（416）时，丢弃残片从头重下，不把错误页转给播放器', () async {
-    const item = Track(id: 'k416', title: '续播', raw: {'_pluginId': 'p1'});
+    const item = Track(
+      id: 'k416',
+      title: '续播',
+      trackSources: [
+        TrackSource(id: 'k416', raw: {'_pluginId': 'p1'}),
+      ],
+    );
     const cacheKey = 'p1:k416:歌手:high';
     final url = proxy.registerTrack(cacheKey, item: item, quality: 'high');
     await plantOversizedPart(cacheKey);
@@ -152,7 +159,13 @@ void main() {
   }, timeout: const Timeout(Duration(minutes: 2)));
 
   test('没有残片时行为不变：一次请求、200、完整内容', () async {
-    const item = Track(id: 'fresh', title: '正常', raw: {'_pluginId': 'p1'});
+    const item = Track(
+      id: 'fresh',
+      title: '正常',
+      trackSources: [
+        TrackSource(id: 'fresh', raw: {'_pluginId': 'p1'}),
+      ],
+    );
     final url = proxy.registerTrack(
       'p1:fresh:歌手:high',
       item: item,

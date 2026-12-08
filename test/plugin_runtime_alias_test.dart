@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pomelo/features/plugins/domain/plugin_record.dart';
 import 'package:pomelo/features/plugins/runtime/pomelo_plugin_runtime.dart';
 import 'package:pomelo/shared/models/track.dart';
+import 'package:pomelo/shared/models/track_source.dart';
 
 /// 跨插件兜底时，曲目来自自有格式插件（title/artist/album/duration），
 /// LX 脚本却按 songmid/hash/name/singer/albumName/interval 取值。
@@ -32,16 +33,21 @@ void main() {
       Track(
         id: 'abc',
         title: '标题',
-        raw: {
-          'id': 'abc',
-          'title': '标题',
-          'artist': '歌手',
-          'album': '专辑',
-          'duration': 245,
-          // 宿主内部标记必须被剔除，不能传给脚本。
-          '_pluginId': 'other',
-          '_sourceKey': 'kw',
-        },
+        trackSources: [
+          TrackSource(
+            id: 'abc',
+            raw: {
+              'id': 'abc',
+              'title': '标题',
+              'artist': '歌手',
+              'album': '专辑',
+              'duration': 245,
+              // 宿主内部标记必须被剔除，不能传给脚本。
+              '_pluginId': 'other',
+              '_sourceKey': 'kw',
+            },
+          ),
+        ],
       ),
       'high',
       sourceKey: 'kw',
@@ -83,7 +89,13 @@ void main() {
     await rt.loadPlugin(_argEchoScript, name: 'args');
 
     final source = await rt.getMediaSource(
-      Track(id: 'abc', title: 'abc', raw: {'id': 'abc', '_pluginId': 'x'}),
+      Track(
+        id: 'abc',
+        title: 'abc',
+        trackSources: [
+          TrackSource(id: 'abc', raw: {'id': 'abc', '_pluginId': 'x'}),
+        ],
+      ),
       'high',
       sourceKey: 'kw',
     );

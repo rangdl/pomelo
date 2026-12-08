@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pomelo/features/playback/data/playback_store.dart';
 import 'package:pomelo/features/playback/domain/play_mode.dart';
 import 'package:pomelo/shared/models/track.dart';
+import 'package:pomelo/shared/models/track_source.dart';
 
 /// 冷启动恢复后总时长显示 00:00 的回归。
 ///
@@ -13,8 +14,10 @@ void main() {
     id: 'x',
     title: '心之火 (DJ版)',
     artists: ['张鑫'],
-    pluginId: 'pm.11f09db0',
     // 关键：插件没给时长。
+    trackSources: [
+      TrackSource(id: 'x', pluginId: 'pm.11f09db0', sourceKey: 'kg'),
+    ],
   );
 
   test('快照保存并恢复时长', () {

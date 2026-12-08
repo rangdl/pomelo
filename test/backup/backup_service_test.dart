@@ -8,6 +8,10 @@ import 'package:pomelo/features/backup/data/backup_config.dart';
 import 'package:pomelo/features/backup/data/backup_service.dart';
 import 'package:pomelo/features/backup/data/webdav_client.dart';
 import 'package:pomelo/features/backup/domain/backup_manifest.dart';
+import 'package:pomelo/features/library/data/database.dart';
+import 'package:pomelo/features/library/data/track_library_repository.dart';
+import 'package:pomelo/shared/models/track.dart';
+import 'package:pomelo/shared/models/track_source.dart';
 
 import 'fake_webdav_server.dart';
 
@@ -30,6 +34,8 @@ void main() {
 
   late Directory tmp;
   late FakeWebDavServer server;
+  late LibraryDatabase db;
+  late TrackLibraryRepository library;
 
   setUp(() async {
     // TestWidgetsFlutterBinding 会把所有 HTTP 请求拦成 400（并警告
@@ -40,6 +46,8 @@ void main() {
     WebDavClient.resetThrottleForTest(minInterval: Duration.zero);
     tmp = await Directory.systemTemp.createTemp('pomelo_backup_svc_test');
     PathProviderPlatform.instance = _FakePathProvider(tmp.path);
+    db = LibraryDatabase.memory();
+    library = TrackLibraryRepository(db);
     PackageInfo.setMockInitialValues(
       appName: 'pomelo',
       packageName: 'io.github.rangdl.pomelo',
@@ -53,6 +61,7 @@ void main() {
 
   tearDown(() async {
     await server.stop();
+    await db.close();
     if (await tmp.exists()) await tmp.delete(recursive: true);
   });
 
@@ -64,20 +73,29 @@ void main() {
     ),
     password: 'p',
     allowInvalidCertificate: false,
+    database: db,
   );
 
-  /// 在本地写入一项收藏，让每次备份的内容可区分。
+  /// 在本地库写入一项收藏，让每次备份的内容可区分。
   Future<void> seedFavorites(String id) async {
-    final f = File('${tmp.path}/favorites.json');
-    await f.parent.create(recursive: true);
-    await f.writeAsString(
-      jsonEncode({
-        'schemaVersion': 1,
-        'data': [
-          {'id': id},
+    await library.clearLibrary('favorite');
+    await library.save(
+      Track(
+        id: id,
+        title: id,
+        artists: const ['歌手'],
+        trackSources: [
+          TrackSource(id: id, pluginId: 'pm.demo', sourceKey: 'kg'),
         ],
-      }),
+      ),
+      kind: 'favorite',
     );
+  }
+
+  /// 本地收藏的当前来源 id 列表（用于断言恢复结果）。
+  Future<List<String>> localFavoriteSourceIds() async {
+    final list = await library.loadLibrary('favorite');
+    return [for (final t in list) t.primarySource?.id ?? ''];
   }
 
   test('连续备份两次都成功，远端只保留最新一份', () async {
@@ -95,7 +113,10 @@ void main() {
       utf8.decode(server.files['pomelo/pomelo-backup-latest.json']!),
     ) as Map;
     final favorites = remote[BackupSection.favorites.key] as List;
-    expect((favorites.single as Map)['id'], 'second');
+    // 备份里的曲目 id 是本地自增 id，来源 id 才是插件内 id。
+    final record = favorites.single as Map;
+    final sources = record['trackSources'] as List;
+    expect((sources.single as Map)['id'], 'second');
   });
 
   test('备份 + 恢复往返：远端内容能写回本地', () async {
@@ -103,14 +124,10 @@ void main() {
     await service().backup();
 
     // 清空本地，再从远端恢复。
-    await File('${tmp.path}/favorites.json')
-        .writeAsString(jsonEncode({'schemaVersion': 1, 'data': <dynamic>[]}));
+    await library.clearLibrary('favorite');
     await service().restore();
 
-    final raw = jsonDecode(
-      await File('${tmp.path}/favorites.json').readAsString(),
-    ) as Map;
-    expect(((raw['data'] as List).single as Map)['id'], 'roundtrip');
+    expect(await localFavoriteSourceIds(), ['roundtrip']);
   });
 
   test('baseUrl 带不存在的子目录时也能备份（自动建目录）', () async {
@@ -157,15 +174,11 @@ void main() {
       expect(server.files.keys, ['pomelo/pomelo-backup-latest.json.tmp']);
 
       // 清空本地，模拟换机 / 重装。
-      await File('${tmp.path}/favorites.json')
-          .writeAsString(jsonEncode({'schemaVersion': 1, 'data': <dynamic>[]}));
+      await library.clearLibrary('favorite');
 
       await service().restore();
 
-      final raw = jsonDecode(
-        await File('${tmp.path}/favorites.json').readAsString(),
-      ) as Map;
-      expect(((raw['data'] as List).single as Map)['id'], 'from-tmp');
+      expect(await localFavoriteSourceIds(), ['from-tmp']);
     });
 
     test('.tmp 是半截文件时不用它，仍报 404', () async {

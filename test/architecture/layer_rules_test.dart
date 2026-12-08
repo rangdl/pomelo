@@ -15,6 +15,10 @@ void main() {
       .listSync(recursive: true)
       .whereType<File>()
       .where((f) => f.path.endsWith('.dart'))
+      // 生成代码（drift 的 *.g.dart）不是人写的分层代码：里面会有
+      // `TrackSourcesCompanion.raw` 这类与 Track.raw 同名的字段，
+      // 按文本匹配会误伤。分层规则只检查手写源码。
+      .where((f) => !f.path.endsWith('.g.dart'))
       .toList();
 
   /// 在 `lib/` 内的相对路径（不含 `lib/` 前缀）。

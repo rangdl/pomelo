@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:pomelo/features/playback/data/media_proxy_server.dart';
 import 'package:pomelo/shared/models/track.dart';
+import 'package:pomelo/shared/models/track_source.dart';
 
 class _FakePathProvider extends PathProviderPlatform {
   _FakePathProvider(this.path);
@@ -64,7 +65,9 @@ void main() {
     const item = Track(
       id: 'cold-start',
       title: '冷启动测试',
-      raw: {'_pluginId': 'p1'},
+      trackSources: [
+        TrackSource(id: 'cold-start', raw: {'_pluginId': 'p1'}),
+      ],
     );
     final url = proxy.registerTrack(
       'cold-start-key',

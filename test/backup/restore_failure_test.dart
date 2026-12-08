@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:pomelo/features/backup/data/backup_repository.dart';
 import 'package:pomelo/features/backup/domain/backup_manifest.dart';
+import 'package:pomelo/features/library/data/database.dart';
 import 'package:pomelo/shared/settings/settings_store.dart';
 
 class _FakePathProvider extends PathProviderPlatform {
@@ -19,15 +20,18 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late Directory tmp;
+  late LibraryDatabase db;
   late BackupRepository repo;
 
   setUp(() async {
     tmp = await Directory.systemTemp.createTemp('pomelo_restore_test');
     PathProviderPlatform.instance = _FakePathProvider(tmp.path);
-    repo = BackupRepository(appVersion: '0.1.18+19');
+    db = LibraryDatabase.memory();
+    repo = BackupRepository(appVersion: '0.1.18+19', database: db);
   });
 
   tearDown(() async {
+    await db.close();
     if (await tmp.exists()) await tmp.delete(recursive: true);
   });
 
@@ -49,10 +53,10 @@ void main() {
     return (raw as Map)['data'];
   }
 
-  test('写入失败的 section 计入 failed，成功的计入 written', () async {
-    // favorites.json 建成目录 → 写入必失败。
-    await Directory('${tmp.path}/favorites.json').create(recursive: true);
-    final result = await repo.import(
+  test('没有接到库时，库内 section 计入 failed，设置仍成功', () async {
+    // 构造一个没有 database 的仓库：收藏/历史无法写入，应计入 failed。
+    final noDb = BackupRepository(appVersion: '0.1.18+19');
+    final result = await noDb.import(
       bundleWith({
         'history': [
           {'id': 'new'},
@@ -60,10 +64,30 @@ void main() {
         'favorites': [
           {'id': 'x'},
         ],
+        'settings': {'themeMode': 'dark'},
       }),
     );
-    expect(result.written, contains('history'));
-    expect(result.failed, contains('favorites'));
+    expect(result.written, contains('settings'));
+    expect(result.failed, containsAll(['favorites', 'history']));
+  });
+
+  test('库内 section 正常写入时计入 written', () async {
+    final result = await repo.import(
+      bundleWith({
+        'favorites': [
+          {
+            'id': 'x',
+            'title': '歌',
+            'artists': ['歌手'],
+            'trackSources': [
+              {'id': 'x', 'pluginId': 'pm.demo', 'sourceKey': 'kg'},
+            ],
+          },
+        ],
+      }),
+    );
+    expect(result.written, contains('favorites'));
+    expect(result.failed, isEmpty);
   });
 
   test('恢复 settings 后 reload 让内存副本与磁盘一致，patch 不会覆盖恢复值', () async {

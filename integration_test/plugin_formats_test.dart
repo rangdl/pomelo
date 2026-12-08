@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:pomelo/features/plugins/runtime/pomelo_plugin_runtime.dart';
 import 'package:pomelo/shared/models/track.dart';
+import 'package:pomelo/shared/models/track_source.dart';
 
 /// 真机集成测试：在 Android/iOS 设备上用**真实 JS 运行时**（APK 内打包的
 /// quickjs 原生库）加载 `test/fixtures/` 里的自写插件脚本。
@@ -60,7 +61,7 @@ void main() {
       expect(rt.initialized, isTrue, reason: rt.initError ?? '');
       expect(rt.sources.keys, containsAll(['kw', 'tx', 'wy']));
       final src = await rt.getMediaSource(
-        Track(id: 'lx-a', title: '测试曲', raw: {'songmid': 'lx-a'}),
+        Track(id: 'lx-a', title: '测试曲', trackSources: [TrackSource(id: 'lx-a', raw: {'songmid': 'lx-a'})]),
         '320k',
         sourceKey: 'tx',
       );

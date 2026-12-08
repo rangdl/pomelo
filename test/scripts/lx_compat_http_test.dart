@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pomelo/features/plugins/runtime/lx_crypto.dart';
 import 'package:pomelo/features/plugins/runtime/pomelo_plugin_runtime.dart';
 import 'package:pomelo/shared/models/track.dart';
+import 'package:pomelo/shared/models/track_source.dart';
 
 /// 回归测试：LX `lx.request` 的契约必须与原生一致。
 ///
@@ -85,7 +86,12 @@ send('inited', {
       Track(
         id: 'abc',
         title: '歌名',
-        raw: {'id': 'abc', 'title': '歌名', 'artist': '歌手', '_pluginId': 'p'},
+        trackSources: [
+          TrackSource(
+            id: 'abc',
+            raw: {'id': 'abc', 'title': '歌名', 'artist': '歌手', '_pluginId': 'p'},
+          ),
+        ],
       ),
       'high',
       sourceKey: 'kw',

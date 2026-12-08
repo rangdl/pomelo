@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:pomelo/features/playback/data/media_proxy_server.dart';
 import 'package:pomelo/shared/models/track.dart';
+import 'package:pomelo/shared/models/track_source.dart';
 
 class _FakePathProvider extends PathProviderPlatform {
   _FakePathProvider(this.path);
@@ -59,7 +60,13 @@ void main() {
   });
 
   test('并发两条请求同一 cacheKey：缓存文件最终完整', () async {
-    const item = Track(id: 'song-1', title: 'song-1', raw: {'_pluginId': 'p1'});
+    const item = Track(
+      id: 'song-1',
+      title: 'song-1',
+      trackSources: [
+        TrackSource(id: 'song-1', raw: {'_pluginId': 'p1'}),
+      ],
+    );
     final url = proxy.registerTrack('k1', item: item, quality: '320k');
 
     Future<int> fetch() async {

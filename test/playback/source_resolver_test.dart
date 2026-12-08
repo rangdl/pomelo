@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pomelo/features/playback/application/source_resolver.dart';
 import 'package:pomelo/features/plugins/runtime/plugin_worker.dart';
 import 'package:pomelo/shared/models/track.dart';
+import 'package:pomelo/shared/models/track_source.dart';
 import 'package:pomelo/shared/settings/audio_quality.dart';
 
 /// 取链服务的纯逻辑部分。
@@ -31,8 +32,14 @@ void main() {
     id: id,
     title: title,
     artists: [artist],
-    pluginId: pluginId,
-    sourceKey: sourceKey,
+    trackSources: [
+      TrackSource(
+        id: id,
+        pluginId: pluginId,
+        sourceKey: sourceKey,
+        idSpace: SourceIdSpace.shared,
+      ),
+    ],
   );
 
   group('mediaKey', () {
@@ -50,10 +57,49 @@ void main() {
       );
     });
 
-    test('不同插件下的同名曲目不会撞键', () {
+    test('shared 源：同 sourceKey 的不同插件共用缓存键（设计如此）', () {
+      // 用户已确认「同 sourceKey 视为同一 id」，所以 `kw:t1` 在 p1/p2 下相同。
       expect(
         resolver.mediaKey(track(pluginId: 'p1'), AudioQuality.high),
-        isNot(resolver.mediaKey(track(pluginId: 'p2'), AudioQuality.high)),
+        resolver.mediaKey(track(pluginId: 'p2'), AudioQuality.high),
+      );
+    });
+
+    test('私有源：不同插件的同名曲目不会撞键', () {
+      Track private(String pluginId) => Track(
+        id: 't1',
+        title: '歌名',
+        artists: const ['歌手'],
+        trackSources: [
+          TrackSource(
+            id: 't1',
+            pluginId: pluginId,
+            sourceKey: 'kw',
+            idSpace: SourceIdSpace.private,
+          ),
+        ],
+      );
+      expect(
+        resolver.mediaKey(private('p1'), AudioQuality.high),
+        isNot(resolver.mediaKey(private('p2'), AudioQuality.high)),
+      );
+    });
+
+    test('同一首歌的不同来源使用不同缓存键', () {
+      // 这是「一歌多源」的缓存隔离：不同来源音质/文件/失效时间都不同，
+      // 共用键会把一个来源的地址当成另一个来源的缓存（见方案 §6.3）。
+      final item = Track(
+        id: '1',
+        title: '晴天',
+        artists: const ['周杰伦'],
+        trackSources: const [
+          TrackSource(id: 'abc', pluginId: 'pm.kugou', sourceKey: 'kg'),
+          TrackSource(id: 'xyz', pluginId: 'pm.qq', sourceKey: 'tx'),
+        ],
+      );
+      expect(
+        resolver.mediaKey(item, AudioQuality.high, item.trackSources[0]),
+        isNot(resolver.mediaKey(item, AudioQuality.high, item.trackSources[1])),
       );
     });
 
@@ -62,6 +108,7 @@ void main() {
         track(id: '', title: '只有歌名'),
         AudioQuality.high,
       );
+      // 来源 id 为空时 identity 为空，退回「插件:歌名」。
       expect(key, contains('只有歌名'));
     });
   });
@@ -69,7 +116,14 @@ void main() {
   group('trackFields', () {
     test('固定字段顺序：source → track → artist → id', () {
       final fields = resolver.trackFields(
-        Track(id: 't1', title: '歌名', artists: ['歌手'], sourceKey: 'kw'),
+        Track(
+          id: 't1',
+          title: '歌名',
+          artists: ['歌手'],
+          trackSources: [
+            TrackSource(id: 't1', pluginId: 'p1', sourceKey: 'kw'),
+          ],
+        ),
       );
       expect(fields.keys.toList(), ['source', 'track', 'artist', 'id']);
     });

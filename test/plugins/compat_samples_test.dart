@@ -65,7 +65,7 @@ void main() {
       expect(track.identity, 'tx:s1');
     });
 
-    test('private 源的 identity 带插件 id', () {
+    test('PM 源不区分 shared/private：identity 一律 sourceKey:id', () {
       const origin = TrackOrigin(
         pluginId: 'pm',
         platform: 'tx',
@@ -78,7 +78,8 @@ void main() {
         'source': 'tx',
       }, origin: origin);
 
-      expect(track.identity, 'pm:tx:s2');
+      // 规则已简化：PM 的 sourceKey 一律视为共享，不再按 idSpace 分叉。
+      expect(track.identity, 'tx:s2');
     });
   });
 

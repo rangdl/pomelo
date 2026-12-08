@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pomelo/features/plugins/domain/plugin_definition.dart';
 import 'package:pomelo/features/plugins/runtime/pomelo_plugin_runtime.dart';
 import 'package:pomelo/shared/models/track.dart';
+import 'package:pomelo/shared/models/track_source.dart';
 
 /// PM 模板契约测试：用真实运行时加载 `packages/pomelo-plugin/dist/plugin.js`。
 ///
@@ -90,14 +91,26 @@ void main() {
     expect((search.data.first as Track).title, '歌名');
 
     final media = await rt.getMediaSource(
-      Track(id: '1', title: '1', raw: {'id': '1'}),
+      Track(
+        id: '1',
+        title: '1',
+        trackSources: [
+          TrackSource(id: '1', raw: {'id': '1'}),
+        ],
+      ),
       '320k',
     );
     expect(media, isNotNull);
     expect(media!.url, 'https://mock/a.mp3');
 
     final lyric = await rt.getLyric(
-      Track(id: '1', title: '1', raw: {'id': '1'}),
+      Track(
+        id: '1',
+        title: '1',
+        trackSources: [
+          TrackSource(id: '1', raw: {'id': '1'}),
+        ],
+      ),
     );
     expect(lyric!.content, contains('[00:00.00]'));
   }, skip: templateReady ? null : '模板项目未检出或未构建');

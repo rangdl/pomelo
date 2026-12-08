@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pomelo/features/plugins/runtime/pomelo_plugin_runtime.dart';
 import 'package:pomelo/shared/models/track.dart';
+import 'package:pomelo/shared/models/track_source.dart';
 
 import '../fixtures/fixtures.dart';
 
@@ -86,7 +87,9 @@ void main() {
         Track(
           id: 'lx-a',
           title: '测试曲',
-          raw: {'songmid': 'lx-a', 'name': '测试曲'},
+          trackSources: [
+            TrackSource(id: 'lx-a', raw: {'songmid': 'lx-a', 'name': '测试曲'}),
+          ],
         ),
         '320k',
         sourceKey: 'tx',
@@ -101,7 +104,13 @@ void main() {
     test('未声明的音源取链失败', () async {
       await expectLater(
         rt.getMediaSource(
-          Track(id: 'lx-a', title: '测试曲', raw: {'songmid': 'lx-a'}),
+          Track(
+            id: 'lx-a',
+            title: '测试曲',
+            trackSources: [
+              TrackSource(id: 'lx-a', raw: {'songmid': 'lx-a'}),
+            ],
+          ),
           '320k',
           sourceKey: 'nope',
         ),
