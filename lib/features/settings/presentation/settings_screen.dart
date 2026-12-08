@@ -98,8 +98,7 @@ class SettingsScreen extends ConsumerWidget {
                 icon: Icons.description_outlined,
                 title: '开源许可',
                 subtitle: '查看第三方库许可',
-                onTap: () =>
-                    showLicensePage(context: context, applicationName: '柚子音乐'),
+                onTap: () => context.push('/licenses'),
               ),
             ],
           ),

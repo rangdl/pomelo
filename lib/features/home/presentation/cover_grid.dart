@@ -45,9 +45,11 @@ class CoverGrid extends StatelessWidget {
     return GridView.builder(
       shrinkWrap: true,
       // 首页整体竖向滚动，这里不自己滚：铺满两行即可。
-      physics: limited
-          ? const NeverScrollableScrollPhysics()
-          : const AlwaysScrollableScrollPhysics(),
+      //
+      // maxRows == null（「更多」页）时也必须关掉自身滚动：外层已经套了
+      // SingleChildScrollView 来承载整页滚动与底部留白，内层再滚动会把
+      // 外层的 padding 吃掉——表现就是「滚到底最后一行仍被胶囊压住」。
+      physics: const NeverScrollableScrollPhysics(),
       padding: EdgeInsets.zero,
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: columns,

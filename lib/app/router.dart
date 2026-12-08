@@ -17,6 +17,7 @@ import '../features/plugins/presentation/toplist_detail_screen.dart';
 import '../features/backup/presentation/backup_settings_screen.dart';
 import '../features/search/presentation/search_screen.dart';
 import '../features/settings/presentation/appearance_settings_screen.dart';
+import '../features/settings/presentation/license_screen.dart';
 import '../features/settings/presentation/logs_screen.dart';
 import '../features/settings/presentation/nav_bar_settings_screen.dart';
 import '../features/playback/presentation/equalizer_screen.dart';
@@ -149,6 +150,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/logs',
         builder: (context, state) =>
             const ShellDetailScaffold(child: LogsScreen()),
+      ),
+      // 开源许可：自己实现页面，避免 showLicensePage 的全屏路由盖住胶囊、
+      // 以及它自带的 AppBar 与壳层标题栏叠成两层。
+      GoRoute(
+        path: '/licenses',
+        builder: (context, state) =>
+            const ShellDetailScaffold(child: LicenseScreen()),
       ),
       // extra 可传榜单 item,直接进入该榜单的歌曲列表(搜索发现区跳入用)。
       GoRoute(
