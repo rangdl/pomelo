@@ -11,6 +11,8 @@ dependencies:
   audio_session: ^0.2.4
   charset: ^2.0.1
   crypto: ^3.0.8
+  drift: ^2.35.4
+  drift_flutter: ^0.3.1
   file_selector: ^1.1.0
   flutter:
     sdk: flutter
@@ -26,11 +28,13 @@ dependencies:
   media_kit_libs_ios_audio: ^1.1.4
   media_kit_libs_windows_audio: ^1.0.9
   package_info_plus: ^10.2.2
+  path: ^1.9.1
   path_provider: ^2.1.6
   pointycastle: ^4.0.0
   quickjs_engine:
     path: packages/quickjs_engine
   share_plus: ^13.3.1
+  sqlite3_flutter_libs: ^0.6.0+eol
   url_launcher: ^6.3.3
   window_manager: ^0.5.1
 
@@ -42,6 +46,8 @@ dev_dependencies:
   flutter_lints: ^6.0.0
   http: ^1.6.0
   path_provider_platform_interface: ^2.1.2
+  drift_dev: ^2.35.3
+  build_runner: ^2.17.1
 
 flutter:
   uses-material-design: true

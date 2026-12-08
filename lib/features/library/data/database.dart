@@ -1,0 +1,81 @@
+import 'dart:io';
+
+import 'package:drift/drift.dart';
+import 'package:drift/native.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
+import 'tables.dart';
+
+part 'database.g.dart';
+
+/// 本地媒体库数据库。
+///
+/// 只有「用户数据」进库：曲目、来源、档位、收藏/历史、播放快照、插件记录。
+/// 缓存类（播放直链、封面文件、插件 KV）与设置仍然是 JSON 文件，见
+/// `docs/local-library-plan.md` §9。
+@DriftDatabase(
+  tables: [
+    Tracks,
+    TrackSources,
+    TrackVariants,
+    TrackSearchKeys,
+    LibraryEntries,
+    Snapshots,
+    Plugins,
+    Meta,
+  ],
+)
+class LibraryDatabase extends _$LibraryDatabase {
+  LibraryDatabase(super.e);
+
+  /// 打开磁盘数据库。测试用 [LibraryDatabase.memory] 或直接传
+  /// `NativeDatabase.memory()`。
+  static Future<LibraryDatabase> open() async {
+    final dir = await getApplicationSupportDirectory();
+    await dir.create(recursive: true);
+    final file = File(p.join(dir.path, 'library.sqlite'));
+    return LibraryDatabase(_openConnection(file));
+  }
+
+  static QueryExecutor _openConnection(File file) {
+    return NativeDatabase.createInBackground(file);
+  }
+
+  /// 内存库：单测与迁移测试用，不落盘。
+  factory LibraryDatabase.memory() {
+    return LibraryDatabase(NativeDatabase.memory());
+  }
+
+  @override
+  int get schemaVersion => 1;
+
+  /// 建表 + 索引。drift 的 `MigrationStrategy.onCreate` 默认按表定义建表，
+  /// 这里额外补上手工索引（只在查询性能关键处建）。
+  @override
+  MigrationStrategy get migration => MigrationStrategy(
+    onCreate: (m) async {
+      await m.createAll();
+      // 精确匹配用的两条部分索引；sourceKey 是否为空决定查哪条。
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS idx_source_shared '
+        'ON track_sources(source_key, source_id) WHERE source_key IS NOT NULL',
+      );
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS idx_source_private '
+        'ON track_sources(plugin_id, source_id) WHERE source_key IS NULL',
+      );
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS idx_title_key ON track_search_keys(title_key)',
+      );
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS idx_first_char '
+        'ON track_search_keys(title_first_char, duration_ms)',
+      );
+      await customStatement(
+        'CREATE INDEX IF NOT EXISTS idx_library_order '
+        'ON library_entries(kind, position)',
+      );
+    },
+  );
+}

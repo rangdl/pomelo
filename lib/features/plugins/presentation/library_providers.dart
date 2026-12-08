@@ -1,11 +1,30 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/models/track.dart';
+import '../../library/data/database.dart';
+import '../../library/data/track_library_repository.dart';
 import '../../playback/data/library_store.dart';
 
-/// 本地音乐库存储（启动时 open 后注入；未注入则懒加载）。
-final libraryStoreProvider = FutureProvider<LibraryStore>((ref) {
-  return LibraryStore.open();
+/// 本地数据库实例。启动时注入；未注入时自行打开（测试/懒加载路径）。
+final libraryDatabaseProvider = Provider<LibraryDatabase>((ref) {
+  throw UnimplementedError('libraryDatabaseProvider 需在启动时 override');
+});
+
+/// 本地媒体库仓库（启动时 open 后注入；未注入则懒加载）。
+///
+/// 懒加载路径仅供测试与「未跑迁移就用到」的场景；正常启动由 `main()`
+/// 完成 open + 迁移后 override。
+final trackLibraryRepositoryProvider = FutureProvider<TrackLibraryRepository>((
+  ref,
+) async {
+  final db = ref.watch(libraryDatabaseProvider);
+  return TrackLibraryRepository(db);
+});
+
+/// 本地音乐库存储门面。接口与旧 `LibraryStore` 一致，底层是 SQLite。
+final libraryStoreProvider = FutureProvider<LibraryStore>((ref) async {
+  final repo = await ref.watch(trackLibraryRepositoryProvider.future);
+  return LibraryStore(repo);
 });
 
 /// 收藏列表。
@@ -76,6 +95,6 @@ final historyProvider = AsyncNotifierProvider<HistoryNotifier, List<Track>>(
 
 String _key(Track track) {
   final identity = track.identity;
-  if (identity != null && identity.isNotEmpty) return identity;
+  if (identity.isNotEmpty) return identity;
   return '${track.pluginId ?? ''}:${track.id.isNotEmpty ? track.id : track.title}';
 }
