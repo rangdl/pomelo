@@ -1,7 +1,7 @@
 name: pomelo
 description: "Pomelo - 基于可插拔音源插件的跨平台音乐播放器。"
 publish_to: 'none'
-version: 0.8.2+44
+version: 0.9.0+45
 
 environment:
   sdk: ^3.13.7
