@@ -170,6 +170,35 @@ class MediaProxyServer {
   Directory get _coverDir =>
       Directory('${_root.path}${Platform.pathSeparator}cover');
 
+  /// 封面并发上限。
+  ///
+  /// iOS 上同时发起 6~10 个到同一 CDN 的新建连接会被系统网络栈拒绝，
+  /// 表现为同一毫秒成批的 `SocketException`（日志里「封面下载异常
+  /// kind=连接失败」）。列表滚动 + 切歌预取很容易瞬间打满，所以这里
+  /// 把封面请求串到一个小并发池里。
+  static const int _maxCoverConcurrency = 3;
+  int _coverInFlight = 0;
+  final List<Completer<void>> _coverWaiters = [];
+
+  Future<void> _acquireCoverSlot() async {
+    if (_coverInFlight < _maxCoverConcurrency) {
+      _coverInFlight++;
+      return;
+    }
+    final waiter = Completer<void>();
+    _coverWaiters.add(waiter);
+    await waiter.future;
+  }
+
+  void _releaseCoverSlot() {
+    if (_coverWaiters.isNotEmpty) {
+      // 直接把名额交给下一个等待者，避免「先减再加」被插队。
+      _coverWaiters.removeAt(0).complete();
+      return;
+    }
+    if (_coverInFlight > 0) _coverInFlight--;
+  }
+
   /// 新建 HttpClient。
   ///
   /// 默认严格校验证书。用户可在设置里选择放宽（`allowInvalidCertificate`）：
@@ -478,6 +507,9 @@ class MediaProxyServer {
     _coverFailures.removeWhere(
       (_, at) => now.difference(at) > _coverFailureTtl * 2,
     );
+    _coverTransientFailures.removeWhere(
+      (_, at) => now.difference(at) > _coverFailureTtl * 2,
+    );
   }
 
   /// 清掉某首歌的音频缓存（播放失败重试前调用）。
@@ -533,6 +565,8 @@ class MediaProxyServer {
     if (!isRemoteHttpUrl(remoteUrl)) return;
     final file = coverFile(_root, _hash('cover:$remoteUrl'));
     if (await hasContent(file)) return;
+    // 与 _serveCover 共用并发池：预取和列表请求会同时打向同一批 CDN。
+    await _acquireCoverSlot();
     final client = _newHttpClient(timeoutSeconds: 10);
     try {
       final request = await client.getUrl(Uri.parse(remoteUrl));
@@ -553,6 +587,7 @@ class MediaProxyServer {
       );
     } finally {
       client.close(force: true);
+      _releaseCoverSlot();
     }
   }
 
@@ -1128,13 +1163,25 @@ class MediaProxyServer {
     // 列表/播放页会对同一张封面反复发请求，证书不匹配这类失败在短时间内
     // 不可能自愈；不拦住的话日志会被同一条错误刷屏，真正的问题反而被淹没。
     final failedAt = _coverFailures[entry.cacheId];
-    if (failedAt != null &&
-        DateTime.now().difference(failedAt) < _coverFailureTtl) {
-      respondNotFound(request);
-      return;
+    if (failedAt != null) {
+      // 瞬时失败只冷却 [coverTransientTtl]；其余（内容不可用 / 证书）
+      // 冷却 [coverFailureTtl]。两者都可能存在，取较宽松的判定。
+      final transientAt = _coverTransientFailures[entry.cacheId];
+      final transientExpired =
+          transientAt == null ||
+          DateTime.now().difference(transientAt) >= _coverTransientTtl;
+      final hardExpired =
+          DateTime.now().difference(failedAt) >= _coverFailureTtl;
+      // 没有瞬时标记时，必须等长 TTL 结束才重试。
+      final blocked = transientAt == null ? !hardExpired : !transientExpired;
+      if (blocked) {
+        respondNotFound(request);
+        return;
+      }
     }
 
     final client = _newHttpClient();
+    await _acquireCoverSlot();
     try {
       final upstreamRequest = await client.getUrl(Uri.parse(entry.url));
       applyHeaders(upstreamRequest, entry.headers);
@@ -1164,6 +1211,9 @@ class MediaProxyServer {
       if (bytes.length >= _minCoverBytes && contentType.startsWith('image/')) {
         await file.parent.create(recursive: true);
         await file.writeAsBytes(bytes, flush: true);
+        // 成功即清掉失败标记，避免后续请求仍被负缓存挡住。
+        _coverFailures.remove(entry.cacheId);
+        _coverTransientFailures.remove(entry.cacheId);
         unawaited(enforceLimit());
       } else {
         // 拿到了 200 却不是图片：多半是防盗链返回的 HTML 或空响应。
@@ -1197,7 +1247,14 @@ class MediaProxyServer {
       response.add(bytes);
       await response.close();
     } catch (e) {
+      // 连接类失败（DNS/建连/超时）多半是瞬时网络抖动，冷却时间要比
+      // 「内容不可用」短得多：按 10 分钟算的话弱网下一次抖动就让封面
+      // 整片空白。证书与防盗链这类才值得长时间不重试。
+      final transient = _isTransientCoverError(e);
       _coverFailures[entry.cacheId] = DateTime.now();
+      if (transient) {
+        _coverTransientFailures[entry.cacheId] = DateTime.now();
+      }
       // 分开描述错误类型：证书问题要去换 https 源或放行该 CDN，
       // 超时/解析失败则是另一回事，混在一句 "$e" 里没法区分。
       AppLogger.instance.warn(
@@ -1213,14 +1270,36 @@ class MediaProxyServer {
       respondNotFound(request);
     } finally {
       client.close(force: true);
+      _releaseCoverSlot();
     }
   }
 
   /// 封面下载失败的记录（cacheId → 失败时间）。
   final Map<String, DateTime> _coverFailures = {};
 
-  /// 失败后多久允许重试。
+  /// 其中属于「瞬时网络问题」的那部分。
+  ///
+  /// 与 [_coverFailures] 并存：命中这个 map 的地址用更短的冷却时间，
+  /// 让弱网恢复后封面能尽快重试，而不是干等 10 分钟。
+  final Map<String, DateTime> _coverTransientFailures = {};
+
+  /// 失败后多久允许重试（内容不可用 / 证书错误这类长期问题）。
   static const Duration _coverFailureTtl = Duration(minutes: 10);
+
+  /// 瞬时失败（DNS/建连/超时）的重试间隔。
+  static const Duration _coverTransientTtl = Duration(seconds: 20);
+
+  /// 是否是「过一会儿可能自己好」的错误。
+  static bool _isTransientCoverError(Object error) {
+    if (error is SocketException || error is TimeoutException) return true;
+    final text = error.toString();
+    // TLS 证书问题不会自愈，不放行就一直是同样结果。
+    if (text.contains('CERTIFICATE_VERIFY_FAILED') ||
+        text.contains('HandshakeException')) {
+      return false;
+    }
+    return text.contains('Connection') || text.contains('timed out');
+  }
 
   /// 取 URL 的主机名，失败时原样返回，日志里至少要能看出打到哪个域。
   String _hostOf(String url) {
