@@ -267,7 +267,6 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
   Stream<bool> get playingStream => _player.stream.playing;
   Stream<bool> get bufferingStream => _player.stream.buffering;
   Stream<bool> get completedStream => _player.stream.completed;
-  Stream<String> get errorStream => _player.stream.error;
   Stream<double> get volumeStream => _player.stream.volume;
 
   /// 包一层：每次订阅先发射 [current]，再转发源流事件。
@@ -309,23 +308,13 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
   /// mpv 已缓存到的位置。>0 说明链路真的通了、拿到并写进了数据。
   Duration get buffered => _player.state.buffer;
   bool get playing => _player.state.playing;
-
-  /// 是否已播到结尾。
-  ///
-  /// `keep-open=yes` 下播完不会卸载媒体，位置停在末尾不再推进——这是
-  /// **正常状态**，不能和「卡死」混为一谈（错误探测据此放行）。
-  bool get completed => _player.state.completed;
   double get volume => _player.state.volume;
 
   dynamic _completedSub;
-  dynamic _errorSub;
   final List<StreamSubscription> _subs = [];
 
   /// 当前曲目在队列中的位置（由上层通过 [updateQueueIndex] 同步）。
   int _queueIndex = 0;
-
-  /// 播放出错回调（上层据此提示 / 自动跳歌）。
-  void Function(String message)? onPlaybackError;
 
   /// 播放完成回调（上层据此按播放模式自动切歌）。
   void Function()? onPlaybackCompleted;
@@ -354,10 +343,8 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
       _broadcastState();
       onPlaybackCompleted?.call();
     });
-    _errorSub = _player.stream.error.listen((message) {
-      if (message.isEmpty) return;
-      onPlaybackError?.call(message);
-    });
+    // 不订阅 stream.error：mpv 的 error 日志混着大量可恢复的瞬时错误，
+    // 据此停引擎会误伤正常播放。确定的失败由 open() 抛异常处理。
   }
 
   /// 仅位置/缓冲变化时的轻量广播。
@@ -418,10 +405,6 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
 
   /// 收到播放完成事件（用于自动下一首）。保留旧接口以兼容调用点。
   void onCompleted(void Function() callback) => onPlaybackCompleted = callback;
-
-  /// 收到播放错误事件（用于提示用户并自动跳过无法播放的曲目）。
-  void onError(void Function(String message) callback) =>
-      onPlaybackError = callback;
 
   /// 上限：目前直接用原始 String 流，保留给上层按需去抖。
 
@@ -647,7 +630,6 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
 
   Future<void> dispose() async {
     await _completedSub?.cancel();
-    await _errorSub?.cancel();
     await _interruptSub?.cancel();
     await _noisySub?.cancel();
     await _abandonFocus();
