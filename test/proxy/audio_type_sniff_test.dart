@@ -12,8 +12,17 @@ void main() {
       expect(sniffAudioType('fLaC'.codeUnits + [0, 0, 0, 34]), 'audio/flac');
     });
 
-    test('带 ID3 标签的 MP3', () {
-      expect(sniffAudioType('ID3'.codeUnits + [4, 0, 0, 0]), 'audio/mpeg');
+    test('ID3 开头不再直接判成 MP3（可能是套壳 FLAC）', () {
+      // 至少 10 字节才能解析出标签长度。
+      final head = [
+        0x49, 0x44, 0x33, // "ID3"
+        0x03, 0x00, // v2.3
+        0x00, // flags
+        0x00, 0x00, 0x00, 0x20, // 标签体 32 字节
+      ];
+      final result = sniffAudioHead(head);
+      expect(result.type, isNull);
+      expect(result.skipTo, 42);
     });
 
     test('无 ID3、以帧同步开头的 MP3', () {
@@ -39,6 +48,54 @@ void main() {
       expect(sniffAudioType([1, 2, 3, 4, 5, 6, 7, 8]), isNull);
       expect(sniffAudioType(const []), isNull);
       expect(sniffAudioType([0xFF]), isNull);
+    });
+  });
+
+  group('ID3 套壳：跳标签后看真实格式', () {
+    /// 构造 ID3v2 头 + 指定大小的标签体，返回「头 + 体」。
+    List<int> id3({required int bodySize, bool footer = false}) {
+      final synchsafe = [
+        (bodySize >> 21) & 0x7F,
+        (bodySize >> 14) & 0x7F,
+        (bodySize >> 7) & 0x7F,
+        bodySize & 0x7F,
+      ];
+      return [
+        0x49, 0x44, 0x33, // "ID3"
+        0x03, 0x00, // v2.3
+        footer ? 0x10 : 0x00, // flags
+        ...synchsafe,
+        ...List<int>.filled(bodySize, 0),
+      ];
+    }
+
+    test('id3TagLength 解析 synchsafe 长度（含 10 字节头）', () {
+      // 长度 0 → 只有 10 字节头
+      expect(id3TagLength(id3(bodySize: 0)), 10);
+      // 长度 200
+      expect(id3TagLength(id3(bodySize: 200)), 210);
+      // 超过单字节 7 位能表示的范围
+      expect(id3TagLength(id3(bodySize: 100000)), 100010);
+      // 带 footer 的 v2.4 多 10 字节
+      expect(id3TagLength(id3(bodySize: 200, footer: true)), 220);
+    });
+
+    test('不是 ID3 时返回 null', () {
+      expect(id3TagLength('fLaC'.codeUnits + [0, 0, 0, 0, 0, 0]), isNull);
+      expect(id3TagLength(const [0x49, 0x44]), isNull);
+    });
+
+    test('遇到 ID3 不当成 MP3，而是要求跳到标签之后', () {
+      final head = id3(bodySize: 200).sublist(0, 12);
+      final result = sniffAudioHead(head);
+      expect(result.type, isNull, reason: 'ID3 套壳的可能是 FLAC，不能直接判成 audio/mpeg');
+      expect(result.skipTo, 210);
+    });
+
+    test('无套壳的裸 MP3 仍直接判为 audio/mpeg', () {
+      final result = sniffAudioHead([0xFF, 0xFB, 0x90, 0x64]);
+      expect(result.type, 'audio/mpeg');
+      expect(result.skipTo, isNull);
     });
   });
 

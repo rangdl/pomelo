@@ -110,7 +110,43 @@ String guessAudioType(String url) {
 /// 只在上游响应头里，而历史缓存没有记录过它，只能靠嗅探补救。
 ///
 /// 只读前 12 个字节，代价可以忽略。
-String? sniffAudioType(List<int> head) {
+///
+/// **ID3 套壳**：不少服务端会给任意格式都套一个 ID3v2 标签（常见于把 FLAC
+/// 当 mp3 分发）。此时开头是 `ID3`，真正的格式标识在其后，位置由标签长度
+/// 决定，不固定。遇到这种返回 [AudioSniffResult.skipTo]，调用方 seek 到该
+/// 偏移再读一段重新嗅。
+String? sniffAudioType(List<int> head) => sniffAudioHead(head).type;
+
+/// ID3v2 标签占用的字节数（含 10 字节头）；不是 ID3 或长度不合法时返回 null。
+///
+/// 长度字段是 **synchsafe** 编码：4 个字节各只用低 7 位，最高位恒为 0。
+int? id3TagLength(List<int> head) {
+  if (head.length < 10) return null;
+  if (!(head[0] == 0x49 && head[1] == 0x44 && head[2] == 0x33)) return null;
+  final size =
+      (head[6] & 0x7F) << 21 |
+      (head[7] & 0x7F) << 14 |
+      (head[8] & 0x7F) << 7 |
+      (head[9] & 0x7F);
+  // footer 标志（ID3v2.4 第 5 字节 bit4）会让真实标签体多 10 字节。
+  final hasFooter = head.length > 5 && (head[5] & 0x10) != 0;
+  return 10 + size + (hasFooter ? 10 : 0);
+}
+
+/// 嗅探结果：要么直接得出类型，要么指示「跳到 [skipTo] 再读一段」。
+class AudioSniffResult {
+  const AudioSniffResult._({this.type, this.skipTo});
+
+  /// 判定出的 MIME；为 null 且 [skipTo] 也为 null 表示认不出来。
+  final String? type;
+
+  /// 需要跳过多少字节再嗅一次（目前只用于 ID3 套壳）。
+  final int? skipTo;
+
+  static const unknown = AudioSniffResult._();
+}
+
+AudioSniffResult sniffAudioHead(List<int> head) {
   bool startsWith(List<int> magic, [int offset = 0]) {
     if (head.length < offset + magic.length) return false;
     for (var i = 0; i < magic.length; i++) {
@@ -119,24 +155,33 @@ String? sniffAudioType(List<int> head) {
     return true;
   }
 
+  // ID3 标签：不能直接当成 MP3——套壳的可能是 FLAC。
+  // 返回需要跳过的长度，让调用方 seek 过去看真正的格式标识。
+  final id3 = id3TagLength(head);
+  if (id3 != null) return AudioSniffResult._(skipTo: id3);
+
   // FLAC："fLaC"
-  if (startsWith(const [0x66, 0x4C, 0x61, 0x43])) return 'audio/flac';
-  // ID3 标签：多数是 MP3，也可能是别的容器套壳，按 MP3 处理。
-  if (startsWith(const [0x49, 0x44, 0x33])) return 'audio/mpeg';
+  if (startsWith(const [0x66, 0x4C, 0x61, 0x43])) {
+    return const AudioSniffResult._(type: 'audio/flac');
+  }
   // MP3 帧同步：0xFF 后高三位为 111。
   if (head.length >= 2 && head[0] == 0xFF && (head[1] & 0xE0) == 0xE0) {
-    return 'audio/mpeg';
+    return const AudioSniffResult._(type: 'audio/mpeg');
   }
   // OggS
-  if (startsWith(const [0x4F, 0x67, 0x67, 0x53])) return 'audio/ogg';
+  if (startsWith(const [0x4F, 0x67, 0x67, 0x53])) {
+    return const AudioSniffResult._(type: 'audio/ogg');
+  }
   // ftyp（MP4/M4A/ALAC）
-  if (startsWith(const [0x66, 0x74, 0x79, 0x70], 4)) return 'audio/mp4';
+  if (startsWith(const [0x66, 0x74, 0x79, 0x70], 4)) {
+    return const AudioSniffResult._(type: 'audio/mp4');
+  }
   // RIFF....WAVE
   if (startsWith(const [0x52, 0x49, 0x46, 0x46]) &&
       startsWith(const [0x57, 0x41, 0x56, 0x45], 8)) {
-    return 'audio/wav';
+    return const AudioSniffResult._(type: 'audio/wav');
   }
-  return null;
+  return AudioSniffResult.unknown;
 }
 
 String guessImageType(String url) {

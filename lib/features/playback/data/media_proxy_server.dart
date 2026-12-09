@@ -510,8 +510,22 @@ class MediaProxyServer {
       if (!await file.exists()) return null;
       final raf = await file.open();
       try {
-        final head = await raf.read(12);
-        return sniffAudioType(head);
+        final length = await file.length();
+        var offset = 0;
+        // 最多跳一次 ID3 标签：套壳 FLAC 很常见（服务端给任意格式套 ID3 头）。
+        // 标签可能有几 MB（内嵌封面），必须 seek 而不是整段读进内存。
+        for (var attempt = 0; attempt < 2; attempt++) {
+          if (offset >= length) return null;
+          await raf.setPosition(offset);
+          final head = await raf.read(12);
+          if (head.isEmpty) return null;
+          final result = sniffAudioHead(head);
+          if (result.type != null) return result.type;
+          final skipTo = result.skipTo;
+          if (skipTo == null) return null;
+          offset = skipTo;
+        }
+        return null;
       } finally {
         await raf.close();
       }
