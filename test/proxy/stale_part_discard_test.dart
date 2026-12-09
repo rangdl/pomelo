@@ -84,11 +84,9 @@ void main() {
     final url = proxy.registerTrack('kstale', item: item, quality: 'high');
 
     // 直接预置一份「上次中断」的坏残片：内容与上游完全不同，长度 80KB。
-    // 缓存布局：<appSupport>/media_cache/audio/<md5('audio:<cacheKey>)>.audio.downloading
+    // 缓存布局：<appSupport>/media_cache/audio/<md5('audio:<cacheKey>)>.audio.part
     final cacheId = md5.convert(utf8.encode('audio:kstale')).toString();
-    final partFile = File(
-      '${tmp.path}/media_cache/audio/$cacheId.audio.downloading',
-    );
+    final partFile = File('${tmp.path}/media_cache/audio/$cacheId.audio.part');
     await partFile.parent.create(recursive: true);
     await partFile.writeAsBytes(staleBytes, flush: true);
     expect(await partFile.exists(), isTrue, reason: '残片应已写入');

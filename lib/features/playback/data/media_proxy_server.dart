@@ -291,14 +291,21 @@ class MediaProxyServer {
         if (!await dir.exists()) continue;
         await for (final entity in dir.list(recursive: true)) {
           if (entity is! File) continue;
-          final isPart = entity.path.endsWith('.downloading');
+          // 下载中的临时文件：`<cacheId>.audio.part`。
+          // 旧版本用过 `.downloading` 与 `.downloading.<stamp>.tmp`，一并识别，
+          // 让升级后残留的旧文件也能被清理掉。
+          final name = entity.path;
+          final isPart =
+              name.endsWith('.part') ||
+              name.endsWith('.downloading') ||
+              (name.contains('.downloading.') && name.endsWith('.tmp'));
           try {
             final length = await entity.length();
             final modified = await entity.lastModified();
             // 残片也要计入总量：频繁切歌/拖动会留下大量残片，
             // 不计入的话用户设的缓存上限形同虚设。
             if (isPart) {
-              // 但过旧的残片直接删掉（续传价值已经没有了）。
+              // 过旧的残片直接删掉（不会再有请求认领它）。
               if (now.difference(modified) > _partTtl) {
                 await entity.delete();
                 continue;
@@ -739,6 +746,38 @@ class MediaProxyServer {
     }
   }
 
+  /// 请求是否要整段文件（没有 Range，或 Range 从 0 开始）。
+  bool _isWholeFileRequest(HttpRequest request) {
+    final raw = request.headers.value(HttpHeaders.rangeHeader)?.trim();
+    if (raw == null || raw.isEmpty) return true;
+    return raw == 'bytes=0-';
+  }
+
+  /// 等另一路请求把同一首下完（最多 [timeout]）。
+  ///
+  /// 返回 true 表示缓存已就绪、调用方可以直接读盘；false 表示没人下载或
+  /// 下载失败，调用方照常走自己的下载流程。
+  ///
+  /// 为什么需要：播放器切歌/重播时会并发发多条 `bytes=0-`，若每条都自己去
+  /// 拉一遍，既浪费流量，多路同时写盘还会互相踩（曾导致 rename 失败、
+  /// 缓存永远建不起来）。
+  Future<bool> _waitForInflightDownload(
+    String cacheKey,
+    String cacheId, {
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    if (!_writingParts.contains(cacheId)) return false;
+    final deadline = DateTime.now().add(timeout);
+    while (DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      // 下载结束（成功归档或失败放弃）就不再等。
+      if (!_writingParts.contains(cacheId)) {
+        return _hasContentSync(_audioFile(cacheId));
+      }
+    }
+    return _hasContentSync(_audioFile(cacheId));
+  }
+
   /// 处理音频请求：本地文件 → 链接缓存 → 取链/兜底，全部在这一层完成。
   ///
   /// [cacheKey] 非空表示是新式虚拟路径（播放器只知道这一条地址），
@@ -766,6 +805,28 @@ class MediaProxyServer {
       );
       await _serveFile(request, file, contentType: contentType);
       return;
+    }
+
+    // 1.5) 另一个请求正在下载同一首：从头拉的请求直接等它写完再读缓存，
+    // 不要重复下载。播放器切歌/重播会并发发多条 `bytes=0-`，重复下载既浪费
+    // 流量，两路同时写盘还会互相踩。
+    //
+    // 只对「从头整段拉」生效：带非零 Range 的请求（拖动、读尾部元数据）
+    // 没法用一份还没写完的文件，必须直接透传。
+    if (cacheKey != null && _isWholeFileRequest(request)) {
+      if (await _waitForInflightDownload(cacheKey, entry.cacheId)) {
+        if (await hasContent(file, minBytes: _minAudioBytes)) {
+          onCacheHit?.call(cacheKey, MediaCacheHit.file);
+          final contentType = await _localContentType(entry);
+          AppLogger.instance.info(
+            LogModule.proxy,
+            '等待中的下载完成，改用本地缓存',
+            fields: {'cacheKey': cacheKey, 'bytes': '${await file.length()}'},
+          );
+          await _serveFile(request, file, contentType: contentType);
+          return;
+        }
+      }
     }
     if (localOnly) {
       // 纯本地登记却找不到文件（被容量淘汰等）：让播放器走重新取链。
@@ -905,14 +966,18 @@ class MediaProxyServer {
 
   /// 把远端音频边转发给播放器边写盘。
   ///
-  /// 未完成的下载统一写 `<cacheId>.downloading`，全部收完才 rename 成
-  /// `<cacheId>.audio`：查缓存只认后者，因此半截文件永远不会被当成可播资源。
+  /// 缓存文件只认 `<cacheId>.audio`：下载过程写进**每次请求独有的**临时文件
+  /// （`<cacheId>.audio.downloading.<时间戳>.tmp`），确认收满后才原子改名为
+  /// 正式文件。因此半截内容永远不会被当成可播资源。
   ///
-  /// **不做断点续传**：每次开始下载都丢弃旧残片、从头写。续传要靠「残片末尾
-  /// 之后接着拼」保证字节连续，而这里同时存在多路并发请求（播放器并发发
-  /// Range、`prefetchAudio` 预热、切歌时旧连接未断），任何一路的判断失误都会
-  /// 拼出一个「长度正确但内容错位」的文件——它能通过大小检查、能通过格式
-  /// 嗅探，却播两秒就 `Error decoding audio`，排查成本极高。
+  /// 临时文件为什么必须每次唯一：播放器会并发发多条请求（`bytes=0-` 整段拉，
+  /// 外加若干条尾部 Range 找 FLAC 元数据）。早先所有请求共用一个
+  /// `.downloading`，区间请求清理时会把正在写的那份删掉，对方收尾 rename
+  /// 就报 `PathNotFoundException`，缓存永远建不起来。
+  ///
+  /// **不做断点续传**：每次下载都从 0 开始。续传要求「残片末尾之后接着拼」
+  /// 严格连续，多路并发下任何一次判断失误都会拼出「长度正确但内容错位」的
+  /// 文件——能通过大小检查、能通过格式嗅探，却播两秒就 `Error decoding audio`。
   /// 重下一首歌的代价远小于留一个查不出来的坏缓存。
   Future<bool> _proxyAudio(
     HttpRequest request,
@@ -921,31 +986,15 @@ class MediaProxyServer {
   ) async {
     final client = _newHttpClient();
     IOSink? sink;
-    final part = File('${cacheFile.path}.downloading');
+    // 下载中的临时文件。只有一个，同一时刻只有一个请求写它
+    // （由 _writingParts 保证），其余请求只透传不落盘。
+    final part = File('${cacheFile.path}.part');
     try {
-      // 旧残片一律丢弃：不完整的内容没有保留价值，从头覆盖最稳。
-      if (await part.exists()) {
-        try {
-          await part.delete();
-        } catch (_) {
-          // 删不掉就靠下面的 FileMode.write 覆盖。
-        }
-      }
-      // 残片来源标记也一并清掉（不再做续传，留着只会误导）。
-      final partMeta = File('${part.path}.meta');
-      if (await partMeta.exists()) {
-        try {
-          await partMeta.delete();
-        } catch (_) {
-          // 忽略。
-        }
-      }
-      const resumeFrom = 0;
-
       final rawRange = request.headers.value(HttpHeaders.rangeHeader)?.trim();
       // `bytes=0-` 就是「从头整段拉」：不转发 Range，让上游返回 200 全量，
       // 这样首次播放也能边播边存；真正的拖动（带具体区间）才原样透传。
       final fullFromStart = rawRange == null || rawRange == 'bytes=0-';
+      const resumeFrom = 0;
 
       HttpClientResponse upstream;
       while (true) {
@@ -987,12 +1036,7 @@ class MediaProxyServer {
               const LinkExpiredProgress(),
             );
           }
-          // 残片可能来自旧链接，没有保留价值。
-          try {
-            if (await part.exists()) await part.delete();
-          } catch (_) {
-            // 忽略。
-          }
+          // 此时还没开始写盘（临时文件在上游响应成功后才创建），无需清理。
           // 上游连接必须彻底释放：iOS 上泄漏会迅速耗尽文件句柄。
           client.close(force: true);
           // 不关闭客户端响应：交给调用方重新取链后再写。
@@ -1035,7 +1079,7 @@ class MediaProxyServer {
           looksLikeAudio(mime);
       if (cacheable) {
         await cacheFile.parent.create(recursive: true);
-        // 永远从头写：不做续传，所以不需要 append 分支。
+        // 从头写。此时已持有写盘独占，不会有第二个请求同时写这个文件。
         sink = part.openWrite(mode: FileMode.write);
       } else if (canWrite) {
         // 本次没落盘（不是完整 200 / 非音频），释放独占，别挡住别人。
@@ -1068,8 +1112,9 @@ class MediaProxyServer {
       }
 
       if (cacheable) {
-        // 客户端中途断开（拖动/切歌）时下载没做完，残片不归档；
-        // 下次播放会把它删掉从头重下（不做续传）。
+        // 只有「客户端没断开 + 真的收满声明长度」才归档。
+        // 其余情况（切歌、拖动、上游提前断开）一律丢弃临时文件——
+        // 半截内容留在磁盘上只会变成下次播放的坏缓存。
         final finished = isDownloadComplete(
           clientGone: clientGone,
           length: length,
@@ -1077,11 +1122,8 @@ class MediaProxyServer {
         );
         if (finished) {
           try {
-            if (await cacheFile.exists()) {
-              await part.delete();
-            } else {
-              await part.rename(cacheFile.path);
-            }
+            // 先写临时名再原子改名：中途失败不会破坏已有的好缓存。
+            await part.rename(cacheFile.path);
             // 记下真实 MIME，供本次进程内的透传响应使用。
             // 不做持久化：本地命中时一律按文件内容嗅探，上游说什么不算数。
             entry.contentType = upstream.headers.contentType?.toString();
@@ -1094,6 +1136,23 @@ class MediaProxyServer {
               exception: e,
             );
           }
+        } else {
+          // 没下完：立即删，绝不留到下次（下次一律从头重下）。
+          try {
+            if (await part.exists()) await part.delete();
+          } catch (_) {
+            // 忽略。
+          }
+          AppLogger.instance.debug(
+            LogModule.proxy,
+            '下载未完成，丢弃临时缓存',
+            fields: {
+              'cacheKey': entry.cacheKey ?? '',
+              'received': '$received',
+              'expected': '$length',
+              'clientGone': '$clientGone',
+            },
+          );
         }
       }
     } catch (e) {
@@ -1108,6 +1167,12 @@ class MediaProxyServer {
       );
       try {
         await sink?.close();
+      } catch (_) {
+        // 忽略。
+      }
+      // 异常退出：临时文件同样不能留。
+      try {
+        if (await part.exists()) await part.delete();
       } catch (_) {
         // 忽略。
       }

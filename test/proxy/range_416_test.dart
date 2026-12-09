@@ -101,7 +101,7 @@ void main() {
     final cacheId = _md5OfAudioKey(cacheKey);
     final audioDir = Directory('${tmp.path}/media_cache/audio');
     await audioDir.create(recursive: true);
-    final part = File('${audioDir.path}/$cacheId.audio.downloading');
+    final part = File('${audioDir.path}/$cacheId.audio.part');
     // 比真实文件长，续传偏移必然超出上游范围。
     await part.writeAsBytes(List<int>.filled(audioBytes.length + 4096, 7));
     // meta 与本次远端地址一致，确保走的是「同源续传」而不是「直接丢弃」。

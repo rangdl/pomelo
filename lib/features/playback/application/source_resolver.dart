@@ -126,6 +126,9 @@ class SourceResolver {
             'identity': candidateSource.identity,
             'quality': quality.musicFreeValue,
             'host': hostOf(source.url),
+            // 完整地址：排查「上游给的文件本身有问题」时，需要把它拿到浏览器
+            // 或 curl 里直接验。签名有时效，只在当次日志里有效。
+            'url': source.url,
           },
         );
         remember(
@@ -221,6 +224,9 @@ class SourceResolver {
                 'plugin': candidate.id,
                 'sourceKey': key,
                 'host': hostOf(source.url),
+                // 完整地址：排查「上游给的文件本身有问题」时，需要把它拿到
+                // 浏览器或 curl 里直接验。签名有时效，只在当次日志里有效。
+                'url': source.url,
               },
             );
             remember(cacheKey, source, cacheable: cacheable);
