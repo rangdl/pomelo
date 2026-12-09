@@ -204,4 +204,41 @@ void main() {
       isFalse,
     );
   });
+
+  test('同一来源被多条曲目引用时，入库不抛 Too many elements', () async {
+    // 构造两条不同曲目、但来源标识完全相同的记录（历史数据里真实出现过：
+    // 共享 sourceKey 下多个插件声明同一 sourceId）。
+    // 以前 _findBySource 用 getSingleOrNull，命中多条会抛
+    // `Bad state: Too many elements`，整次入库（含记播放历史）失败。
+    final first = await repo.save(
+      track(
+        pluginId: 'pm.kugou',
+        sourceKey: 'kg',
+        sourceId: 'dup',
+        title: '虫儿飞',
+      ),
+    );
+    final second = await repo.save(
+      track(
+        pluginId: 'pm.kugou',
+        sourceKey: 'kg',
+        sourceId: 'dup',
+        title: '完全不同的歌',
+        artists: const ['别的歌手'],
+      ),
+    );
+
+    // 两次都成功入库（未抛异常）。
+    expect(first.track.id, isNotEmpty);
+    expect(second.track.id, isNotEmpty);
+
+    // 再存一次同来源，仍然不崩。
+    late final SaveResult third;
+    await expectLater(() async {
+      third = await repo.save(
+        track(pluginId: 'pm.kugou', sourceKey: 'kg', sourceId: 'dup'),
+      );
+    }(), completes);
+    expect(third.track.id, isNotEmpty);
+  });
 }

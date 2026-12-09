@@ -246,8 +246,15 @@ class TrackLibraryRepository {
         (t) => t.pluginId.equals(pluginId) & t.sourceId.equals(source.id),
       );
     }
-    final row = await query.getSingleOrNull();
-    return row?.trackId;
+    // 同一来源可能被多条曲目引用：共享命名空间下多个插件声明了同一个
+    // sourceKey，历史数据里就会留下多条。这里**不能**用 getSingleOrNull——
+    // 一旦命中多条会抛 `Bad state: Too many elements`，让整次入库/记历史失败。
+    // 按 id 升序取第一条作为归属即可（同一首歌的不同来源版本本来就等价）。
+    query
+      ..orderBy([(t) => OrderingTerm.asc(t.id)])
+      ..limit(1);
+    final rows = await query.get();
+    return rows.isEmpty ? null : rows.first.trackId;
   }
 
   /// 候选集：先按归一化标题，命中为空时按「首字 + 时长区间」兜底。

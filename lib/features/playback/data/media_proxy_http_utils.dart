@@ -103,6 +103,42 @@ String guessAudioType(String url) {
   return 'audio/mpeg';
 }
 
+/// 按文件头判定音频类型，识别不了返回 null。
+///
+/// 为什么需要它：缓存文件是按 cacheKey 存的，同一个 key 可能先后由不同插件
+/// 或不同兜底源提供，编码并不稳定（酷狗给 MP3、聚合源给 FLAC）。真实类型
+/// 只在上游响应头里，而历史缓存没有记录过它，只能靠嗅探补救。
+///
+/// 只读前 12 个字节，代价可以忽略。
+String? sniffAudioType(List<int> head) {
+  bool startsWith(List<int> magic, [int offset = 0]) {
+    if (head.length < offset + magic.length) return false;
+    for (var i = 0; i < magic.length; i++) {
+      if (head[offset + i] != magic[i]) return false;
+    }
+    return true;
+  }
+
+  // FLAC："fLaC"
+  if (startsWith(const [0x66, 0x4C, 0x61, 0x43])) return 'audio/flac';
+  // ID3 标签：多数是 MP3，也可能是别的容器套壳，按 MP3 处理。
+  if (startsWith(const [0x49, 0x44, 0x33])) return 'audio/mpeg';
+  // MP3 帧同步：0xFF 后高三位为 111。
+  if (head.length >= 2 && head[0] == 0xFF && (head[1] & 0xE0) == 0xE0) {
+    return 'audio/mpeg';
+  }
+  // OggS
+  if (startsWith(const [0x4F, 0x67, 0x67, 0x53])) return 'audio/ogg';
+  // ftyp（MP4/M4A/ALAC）
+  if (startsWith(const [0x66, 0x74, 0x79, 0x70], 4)) return 'audio/mp4';
+  // RIFF....WAVE
+  if (startsWith(const [0x52, 0x49, 0x46, 0x46]) &&
+      startsWith(const [0x57, 0x41, 0x56, 0x45], 8)) {
+    return 'audio/wav';
+  }
+  return null;
+}
+
 String guessImageType(String url) {
   final path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
   if (path.endsWith('.png')) return 'image/png';
