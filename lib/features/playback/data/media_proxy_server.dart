@@ -457,53 +457,24 @@ class MediaProxyServer {
   File _audioFile(String cacheId) =>
       File('${_audioDir.path}${Platform.pathSeparator}$cacheId.audio');
 
-  /// 音频缓存对应的 MIME 边车文件。
+  /// 本地命中时判定内容类型：**以缓存文件的实际内容为准**。
   ///
-  /// 真实类型只能从上游响应头拿到，但它原先只记在内存的 `_RemoteEntry` 上，
-  /// 进程一重启就丢了。之后本地命中一律回退成 `guessAudioType('')` 的
-  /// `audio/mpeg`——若当初缓存的是 FLAC，播放器就会按 MP3 去解，播一两秒报
-  /// `Error decoding audio`。所以必须随音频文件一起落到磁盘。
-  File _audioMimeFile(String cacheId) =>
-      File('${_audioDir.path}${Platform.pathSeparator}$cacheId.mime');
-
-  Future<void> _writeAudioMime(String cacheId, String? mime) async {
-    final trimmed = mime?.trim() ?? '';
-    if (trimmed.isEmpty) return;
-    try {
-      await _audioMimeFile(cacheId).writeAsString(trimmed, flush: true);
-    } catch (_) {
-      // 写不了只影响下次本地命中时的类型猜测，不影响播放本身。
-    }
-  }
-
-  Future<String?> _readAudioMime(String cacheId) async {
-    try {
-      final file = _audioMimeFile(cacheId);
-      if (!await file.exists()) return null;
-      final text = (await file.readAsString()).trim();
-      return text.isEmpty ? null : text;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  /// 本地命中时要用的内容类型：磁盘边车 → 内容嗅探 → 内存条目 → 按地址猜。
+  /// 不记录上游 `Content-Type`：套壳/撒谎的源并不少见（给 FLAC 套 ID3 头却
+  /// 报 audio/mpeg），照抄它只会把错误延续下去。文件本身带着格式标识，读它
+  /// 才可靠——而且读文件本来就是播放这一步要做的事，顺手读 12 字节即可。
   ///
-  /// 边车优先：它记录的是当初上游真实的响应头，跨进程有效。
-  /// 历史缓存没有边车，靠嗅探文件头补救——否则 FLAC 会被当成 MP3 喂给
-  /// 播放器，播一两秒就 `Error decoding audio`。
+  /// 嗅探不出来（罕见的私有封装）才退回内存条目或按地址猜。
   Future<String> _localContentType(_RemoteEntry entry) async {
-    final stored = await _readAudioMime(entry.cacheId);
-    if (stored != null) return stored;
     final sniffed = await _sniffCachedAudioType(entry.cacheId);
-    if (sniffed != null) {
-      // 嗅探到了就顺手补写边车，下次直接命中不用再读文件头。
-      unawaited(_writeAudioMime(entry.cacheId, sniffed));
-      return sniffed;
-    }
+    if (sniffed != null) return sniffed;
     return entry.contentType ?? guessAudioType(entry.url);
   }
 
+  /// 读缓存文件的头部判定真实格式；认不出返回 null。
+  ///
+  /// 支持跳过 ID3v2 标签：服务端常给任意格式套 ID3 头（典型是把 FLAC 当
+  /// mp3 分发），真正的格式标识在标签之后，位置由标签长度决定。标签可能
+  /// 内嵌几 MB 封面，所以用 seek 而不是整段读进内存。
   Future<String?> _sniffCachedAudioType(String cacheId) async {
     try {
       final file = _audioFile(cacheId);
@@ -512,8 +483,7 @@ class MediaProxyServer {
       try {
         final length = await file.length();
         var offset = 0;
-        // 最多跳一次 ID3 标签：套壳 FLAC 很常见（服务端给任意格式套 ID3 头）。
-        // 标签可能有几 MB（内嵌封面），必须 seek 而不是整段读进内存。
+        // 最多跳一次 ID3 标签，避免异常数据导致反复 seek。
         for (var attempt = 0; attempt < 2; attempt++) {
           if (offset >= length) return null;
           await raf.setPosition(offset);
@@ -604,9 +574,6 @@ class MediaProxyServer {
       final meta = File('${part.path}.meta');
       if (await part.exists()) await part.delete();
       if (await meta.exists()) await meta.delete();
-      // MIME 边车也要删：留着会让下一次落盘的缓存沿用旧类型。
-      final mime = _audioMimeFile(_hash('audio:$cacheKey'));
-      if (await mime.exists()) await mime.delete();
     } catch (e) {
       AppLogger.instance.warn(
         LogModule.storage,
@@ -1185,14 +1152,9 @@ class MediaProxyServer {
             } else {
               await part.rename(cacheFile.path);
             }
-            // 记下真实 MIME：下次纯本地命中时用它，别一律猜成 audio/mpeg。
-            // 内存与磁盘各一份——内存这把在进程重启后就没了，磁盘边车才是
-            // 跨会话的依据（见 _audioMimeFile 的说明）。
+            // 记下真实 MIME，供本次进程内的透传响应使用。
+            // 不做持久化：本地命中时一律按文件内容嗅探，上游说什么不算数。
             entry.contentType = upstream.headers.contentType?.toString();
-            await _writeAudioMime(
-              entry.cacheId,
-              upstream.headers.contentType?.toString(),
-            );
             unawaited(enforceLimit());
           } catch (e) {
             AppLogger.instance.warn(

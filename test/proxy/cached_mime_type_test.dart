@@ -101,7 +101,7 @@ void main() {
     return fresh;
   }
 
-  test('ID3 套壳 FLAC：重启后本地命中仍按 audio/flac 下发', () async {
+  test('ID3 套壳 FLAC：重启后本地命中按 audio/flac 下发', () async {
     // 足够长、且开头是合法 FLAC 标识的「音频」。
     final flacBody = [
       0x66,
@@ -124,8 +124,37 @@ void main() {
 
       expect(
         res.headers.contentType?.mimeType,
-        anyOf('audio/flac', 'audio/x-flac'),
-        reason: '套壳 FLAC 被当成 MP3 会导致播放器解码失败',
+        'audio/flac',
+        reason: '以文件实际内容为准，不该照抄上游的非标准写法',
+      );
+    } finally {
+      client.close(force: true);
+    }
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test('上游把 FLAC 谎报成 audio/mpeg 时，仍按文件内容判为 audio/flac', () async {
+    final flacBody = [
+      0x66,
+      0x4C,
+      0x61,
+      0x43,
+      ...List<int>.filled(64 * 1024, 7),
+    ];
+    // 关键：响应头撒谎。
+    serve(id3Wrapped(flacBody), 'audio/mpeg');
+    await warmCache();
+
+    final restarted = await restartProxy();
+    final url = restarted.registerTrack('kflac', item: item, quality: 'high');
+    final client = HttpClient();
+    try {
+      final req = await client.getUrl(Uri.parse(url));
+      final res = await req.close();
+      await res.drain<void>();
+      expect(
+        res.headers.contentType?.mimeType,
+        'audio/flac',
+        reason: '上游 Content-Type 不可信，必须以缓存文件实际格式为准',
       );
     } finally {
       client.close(force: true);
