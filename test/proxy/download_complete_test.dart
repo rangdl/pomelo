@@ -14,20 +14,18 @@ void main() {
         clientGone: true,
         length: 1000,
         received: 1000,
-        resumable: false,
       ),
       isFalse,
     );
   });
 
-  test('续传时也要收满才归档（曾经因 resumable 被短路成完成）', () {
+  test('没收到全部字节就不归档', () {
     // 本次只收到 300，还剩 700 没来：绝不能归档。
     expect(
       MediaProxyServer.isDownloadComplete(
         clientGone: false,
         length: 1000,
         received: 300,
-        resumable: true,
       ),
       isFalse,
     );
@@ -37,7 +35,6 @@ void main() {
         clientGone: false,
         length: 1000,
         received: 1000,
-        resumable: true,
       ),
       isTrue,
     );
@@ -49,7 +46,6 @@ void main() {
         clientGone: false,
         length: 1000,
         received: 999,
-        resumable: false,
       ),
       isFalse,
     );
@@ -58,7 +54,6 @@ void main() {
         clientGone: false,
         length: 1000,
         received: 1000,
-        resumable: false,
       ),
       isTrue,
     );
@@ -70,7 +65,6 @@ void main() {
         clientGone: false,
         length: -1,
         received: 1,
-        resumable: false,
       ),
       isTrue,
     );
@@ -79,7 +73,6 @@ void main() {
         clientGone: false,
         length: -1,
         received: 0,
-        resumable: false,
       ),
       isFalse,
     );

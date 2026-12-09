@@ -903,10 +903,17 @@ class MediaProxyServer {
   void Function(String cacheKey, MediaResolveProgress progress)?
   onResolveProgress;
 
-  /// 把远端音频边转发给播放器边写盘（支持断点续传）。
+  /// 把远端音频边转发给播放器边写盘。
   ///
   /// 未完成的下载统一写 `<cacheId>.downloading`，全部收完才 rename 成
   /// `<cacheId>.audio`：查缓存只认后者，因此半截文件永远不会被当成可播资源。
+  ///
+  /// **不做断点续传**：每次开始下载都丢弃旧残片、从头写。续传要靠「残片末尾
+  /// 之后接着拼」保证字节连续，而这里同时存在多路并发请求（播放器并发发
+  /// Range、`prefetchAudio` 预热、切歌时旧连接未断），任何一路的判断失误都会
+  /// 拼出一个「长度正确但内容错位」的文件——它能通过大小检查、能通过格式
+  /// 嗅探，却播两秒就 `Error decoding audio`，排查成本极高。
+  /// 重下一首歌的代价远小于留一个查不出来的坏缓存。
   Future<bool> _proxyAudio(
     HttpRequest request,
     _RemoteEntry entry,
@@ -915,32 +922,25 @@ class MediaProxyServer {
     final client = _newHttpClient();
     IOSink? sink;
     final part = File('${cacheFile.path}.downloading');
-    final partMeta = File('${part.path}.meta');
-    var resumable = false;
-    // 416（续传偏移超出上游范围）时丢弃残片从头重来，最多一次。
-    var retriedFromZero = false;
     try {
-      var resumeFrom = await hasContent(part) ? await part.length() : 0;
-
-      // 残片必须来自同一条远端地址才能续传：链接缓存失效后重新取链会拿到
-      // 新 URL，新旧地址可能指向不同节点/不同编码，拼接出来就是坏文件，
-      // 而且一旦 rename 成正式缓存，之后每次本地命中都会播这个坏文件。
-      if (resumeFrom > 0) {
-        var sameSource = false;
+      // 旧残片一律丢弃：不完整的内容没有保留价值，从头覆盖最稳。
+      if (await part.exists()) {
         try {
-          if (await partMeta.exists()) {
-            sameSource = (await partMeta.readAsString()).trim() == entry.url;
-          }
+          await part.delete();
         } catch (_) {
-          // 读不到就当作来源unknown，保守丢弃。
-        }
-        if (!sameSource) {
-          try {
-            await part.delete();
-          } catch (_) {}
-          resumeFrom = 0;
+          // 删不掉就靠下面的 FileMode.write 覆盖。
         }
       }
+      // 残片来源标记也一并清掉（不再做续传，留着只会误导）。
+      final partMeta = File('${part.path}.meta');
+      if (await partMeta.exists()) {
+        try {
+          await partMeta.delete();
+        } catch (_) {
+          // 忽略。
+        }
+      }
+      const resumeFrom = 0;
 
       final rawRange = request.headers.value(HttpHeaders.rangeHeader)?.trim();
       // `bytes=0-` 就是「从头整段拉」：不转发 Range，让上游返回 200 全量，
@@ -953,11 +953,6 @@ class MediaProxyServer {
         applyHeaders(upstreamRequest, entry.headers);
         if (!fullFromStart) {
           upstreamRequest.headers.set(HttpHeaders.rangeHeader, rawRange);
-        } else if (resumeFrom > 0) {
-          upstreamRequest.headers.set(
-            HttpHeaders.rangeHeader,
-            'bytes=$resumeFrom-',
-          );
         }
         final upstreamWatch = Stopwatch()..start();
         upstream = await upstreamRequest.close();
@@ -992,7 +987,7 @@ class MediaProxyServer {
               const LinkExpiredProgress(),
             );
           }
-          // 残片可能来自旧链接，续传没有意义，丢弃。
+          // 残片可能来自旧链接，没有保留价值。
           try {
             if (await part.exists()) await part.delete();
           } catch (_) {
@@ -1003,56 +998,11 @@ class MediaProxyServer {
           // 不关闭客户端响应：交给调用方重新取链后再写。
           return true;
         }
-
-        // 416 = 续传偏移超出了上游文件范围（残片比上游还长，或上游换了
-        // 文件、链接指向了另一份内容）。这个时候残片已经没法用，必须丢掉
-        // 从头重下——否则会把上游那段 text/html 错误页原样转给播放器，mpv
-        // 解不开就报 `Failed to open`。这正是「播过一次之后，冷启动再播这首
-        // 就失败」：上次边播边存留下的 `.downloading` 残片还在，重启后
-        // resumeFrom 直接用了它的长度。
-        if (upstream.statusCode == HttpStatus.requestedRangeNotSatisfiable &&
-            resumeFrom > 0 &&
-            !retriedFromZero) {
-          await upstream.drain<void>();
-          AppLogger.instance.warn(
-            LogModule.proxy,
-            '续传偏移超出上游范围，丢弃残片从头重下',
-            fields: {
-              'host': hostOf(entry.url),
-              'resumeFrom': '$resumeFrom',
-              'cacheKey': entry.cacheKey ?? '',
-            },
-          );
-          try {
-            if (await part.exists()) await part.delete();
-            if (await partMeta.exists()) await partMeta.delete();
-          } catch (_) {
-            // 删不掉也继续：下面从头请求，残片会被 FileMode.write 覆盖。
-          }
-          resumeFrom = 0;
-          retriedFromZero = true;
-          continue;
-        }
         break;
       }
 
-      // 上游不认续传（回 200 全量）时只能重下。
-      if (resumeFrom > 0 && upstream.statusCode != HttpStatus.partialContent) {
-        resumeFrom = 0;
-        try {
-          if (await part.exists()) await part.delete();
-        } catch (_) {
-          // 忽略。
-        }
-      }
-      // 只有「我们主动为本地残片续传」才算 resumable。客户端带非零 Range（拖动）
-      // 时 206 是上游响应那个区间，不是给我们的续传——若误判成 resumable，
-      // 会回错状态码、把 `part[0..resumeFrom)` 补进拖动响应造成内容错位，
-      // 并把拖动区间的数据 append 进缓存文件。
-      resumable =
-          fullFromStart &&
-          resumeFrom > 0 &&
-          upstream.statusCode == HttpStatus.partialContent;
+      // 不做续传：上游回 206（客户端拖动）时原样透传该区间，
+      // 不拼接本地内容、也不落盘。
 
       final response = request.response;
       final length = upstream.contentLength;
@@ -1063,25 +1013,14 @@ class MediaProxyServer {
           upstream.headers.contentType?.toString() ?? guessAudioType(entry.url);
       response.headers.set(HttpHeaders.contentTypeHeader, contentTypeHeader);
 
-      if (resumable) {
-        // 从断点续传时告诉播放器真实的总长度与起点。
-        final total = length >= 0 ? resumeFrom + length : -1;
-        response.statusCode = HttpStatus.ok;
-        if (total >= 0) {
-          response.headers.contentLength = total;
-        }
-        // 播放器从 0 请求，需要把已有的残片先补上。
-        await response.addStream(part.openRead(0, resumeFrom));
-      } else {
-        response.statusCode = upstream.statusCode;
-        final contentRange = upstream.headers.value(
-          HttpHeaders.contentRangeHeader,
-        );
-        if (contentRange != null) {
-          response.headers.set(HttpHeaders.contentRangeHeader, contentRange);
-        }
-        if (length >= 0) response.headers.contentLength = length;
+      response.statusCode = upstream.statusCode;
+      final contentRange = upstream.headers.value(
+        HttpHeaders.contentRangeHeader,
+      );
+      if (contentRange != null) {
+        response.headers.set(HttpHeaders.contentRangeHeader, contentRange);
       }
+      if (length >= 0) response.headers.contentLength = length;
 
       // 只有「完整 200、长度已知且看起来确实是音频」才落盘；
       // 拖动产生的区间请求、错误页（text/html 等）一律只透传不缓存。
@@ -1096,17 +1035,8 @@ class MediaProxyServer {
           looksLikeAudio(mime);
       if (cacheable) {
         await cacheFile.parent.create(recursive: true);
-        sink = part.openWrite(
-          mode: resumable ? FileMode.append : FileMode.write,
-        );
-        // 记录这份残片的来源地址，下次续传前比对（见上方 sameSource 判断）。
-        if (!resumable) {
-          try {
-            await partMeta.writeAsString(entry.url, flush: true);
-          } catch (_) {
-            // 写不了 meta 只是失去续传能力，不影响本次落盘。
-          }
-        }
+        // 永远从头写：不做续传，所以不需要 append 分支。
+        sink = part.openWrite(mode: FileMode.write);
       } else if (canWrite) {
         // 本次没落盘（不是完整 200 / 非音频），释放独占，别挡住别人。
         _writingParts.remove(entry.cacheId);
@@ -1138,12 +1068,12 @@ class MediaProxyServer {
       }
 
       if (cacheable) {
-        // 客户端中途断开（拖动/切歌）不代表下载失败：残片留着下次续传。
+        // 客户端中途断开（拖动/切歌）时下载没做完，残片不归档；
+        // 下次播放会把它删掉从头重下（不做续传）。
         final finished = isDownloadComplete(
           clientGone: clientGone,
           length: length,
           received: received,
-          resumable: resumable,
         );
         if (finished) {
           try {
@@ -1196,26 +1126,22 @@ class MediaProxyServer {
 
   /// 这次上游拉取是否真的收全了，可以归档成正式缓存。
   ///
-  /// 三条硬条件，缺一不可：
-  /// - **客户端没断开**（断开说明只播了一部分，残片留给下次续传）；
+  /// 两条硬条件，缺一不可：
+  /// - **客户端没断开**（断开说明只播了一部分，残片不归档）；
   /// - **本次确实收到了全部字节**（`received >= length`）。长度未知（`length < 0`，
-  ///   如 chunked）时只能信 `received` 拿到过内容；
-  /// - `resumable` **只表示「残片 + 本次」能拼成完整文件，不能单独当成完成**。
+  ///   如 chunked）时只能信 `received` 拿到过内容。
   ///
-  /// 之前把 `resumable` 当成「已完成」的旁路，导致上游在响应头之后提前断开
-  /// （移动网络很常见）时，半截残片被 rename 成正式缓存；之后每次播放都读这个
-  /// 坏文件，播一两秒就报错——表现为「单曲循环播到第二遍立刻停止」。
+  /// 曾经这里还有一条 `resumable` 旁路，把「残片 + 本次能拼成完整文件」当成
+  /// 已完成，结果上游在响应头之后提前断开时，半截残片被 rename 成正式缓存，
+  /// 之后每次播放都读这个坏文件。现在不做续传，这条旁路已删除。
   @visibleForTesting
   static bool isDownloadComplete({
     required bool clientGone,
     required int length,
     required int received,
-    required bool resumable,
   }) {
     if (clientGone) return false;
     if (length < 0) return received > 0;
-    // 续传时 length 是「剩余部分」的长度，received 是本次收到的增量，
-    // 两者可比；非续传时同理。所以统一按 received >= length 判定。
     return received >= length;
   }
 

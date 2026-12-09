@@ -16,7 +16,7 @@ class _FakePathProvider extends PathProviderPlatform {
   Future<String?> getApplicationSupportPath() async => path;
 }
 
-/// 冷启动续播失败的回归。
+/// 残片不能把播放器带进 416 死路。
 ///
 /// 真实日志（v0.4.3 采集）：
 /// ```
@@ -26,13 +26,12 @@ class _FakePathProvider extends PathProviderPlatform {
 /// 15:05:47.999 playback 播放失败 Failed to open http://127.0.0.1:62191/...
 /// ```
 ///
-/// 上次播这首 flac（25MB）时边播边存留下 `.downloading` 残片；应用被杀掉
-/// 重启，残片还在。重启后点播放，代理拿残片长度当续传偏移发给上游，上游
-/// 认为超出文件范围回 416。代理当时把这段 `text/html` 错误页原样转给
-/// 播放器，mpv 解不开就报 `Failed to open`。
+/// 当时的做法是「按残片长度续传」：残片 25MB、上游文件更小，续传偏移超出范围
+/// 被回 416，代理又把这段 `text/html` 错误页原样转给播放器，mpv 报
+/// `Failed to open`。
 ///
-/// 现在的要求：416 必须被识别为「残片无效」，丢掉残片后从头重下，
-/// 而不是把错误页转给播放器。
+/// 现在**不再续传**：见到旧残片直接丢弃、从头请求，因此根本不会产生 416。
+/// 本用例保证「有坏残片时也能正常拿到完整音频」。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   HttpOverrides.global = null;
@@ -110,7 +109,7 @@ void main() {
         .writeAsString('http://127.0.0.1:${upstream.port}/t.flac', flush: true);
   }
 
-  test('残片偏移超出上游范围（416）时，丢弃残片从头重下，不把错误页转给播放器', () async {
+  test('存在超大残片时，丢弃残片从头重下，不把 416 错误页转给播放器', () async {
     const item = Track(
       id: 'k416',
       title: '续播',
@@ -125,7 +124,7 @@ void main() {
     final client = HttpClient();
     try {
       final req = await client.getUrl(Uri.parse(url));
-      // 播放器从头拉整段，代理会先试本地残片续传。
+      // 播放器从头拉整段。
       req.headers.set(HttpHeaders.rangeHeader, 'bytes=0-');
       final res = await req.close();
       final body = await res.fold<List<int>>(
@@ -145,14 +144,11 @@ void main() {
       );
       expect(body.length, audioBytes.length, reason: '应完整拿到上游内容');
 
-      // 第一次带残片偏移被 416，第二次必须去掉 Range 从头请求。
-      expect(seenRanges.length, greaterThanOrEqualTo(2));
-      expect(
-        seenRanges.first,
-        'bytes=${audioBytes.length + 4096}-',
-        reason: '第一次应尝试续传（这正是触发 416 的请求）',
+      // 不再续传：全程不该出现带非零偏移的 Range 请求。
+      final resumeRequests = seenRanges.where(
+        (r) => r != null && r != 'bytes=0-',
       );
-      expect(seenRanges.last, isNull, reason: '重试必须不再带 Range');
+      expect(resumeRequests, isEmpty, reason: '不应按残片长度续传，实际收到：$seenRanges');
     } finally {
       client.close(force: true);
     }
