@@ -24,10 +24,10 @@ import '../data/audio_player_service.dart';
 import '../domain/play_mode.dart';
 import 'playback_providers.dart';
 
-/// 播放模式切换按钮：图标 + 当前模式文字，点击循环切换。
+/// 播放模式切换按钮：只显示图标，鼠标移入时用 tooltip 显示当前模式。
 ///
-/// 只显示图标（repeat / repeat_one / 箭头）时用户分不清当前是哪种循环，
-/// 桌面上有横向空间，直接把模式名写在图标旁边。
+/// 与「定时关闭」按钮同一套表现——控制行上按钮已经不少，常驻文字会把
+/// 一行撑得过满；模式名只在需要确认时出现即可。点击仍循环切换。
 class PlayModeButton extends ConsumerWidget {
   const PlayModeButton({super.key, required this.mode});
 
@@ -35,26 +35,16 @@ class PlayModeButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return TextButton.icon(
+    return IconButton(
+      iconSize: 24,
+      color: Colors.white70,
+      tooltip: mode.label,
       onPressed: () => ref.read(playModeProvider.notifier).cycle(),
-      style: TextButton.styleFrom(
-        foregroundColor: Colors.white70,
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.sm,
-          vertical: AppSpacing.xs,
-        ),
-        minimumSize: const Size(0, 36),
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      ),
       icon: Icon(switch (mode) {
         PlayMode.listLoop => Icons.repeat_rounded,
         PlayMode.singleLoop => Icons.repeat_one_rounded,
         PlayMode.sequential => Icons.trending_flat_rounded,
-      }, size: 20),
-      label: Text(
-        mode.label,
-        style: const TextStyle(fontSize: AppText.rowSubtitle),
-      ),
+      }),
     );
   }
 }

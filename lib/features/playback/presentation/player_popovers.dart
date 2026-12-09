@@ -53,7 +53,13 @@ class _PopoverLayerState extends State<PopoverLayer>
 
   @override
   Widget build(BuildContext context) {
+    // fit: expand 让这一层真正铺满父级 Stack：遮罩才能接住「面板外」的点击。
+    //
+    // 注意 follower 必须用 Positioned 包住：Stack 的非 positioned 子节点在
+    // expand 下会被撑满，面板尺寸（SizedBox 之类）会被忽略，整块铺满屏。
+    // 用 Positioned 后它按内容大小布局，再由 LayerLink 摆到按钮上方。
     return Stack(
+      fit: StackFit.expand,
       children: [
         // 透明遮罩：接住面板外的点击，顺手关掉浮层。
         Positioned.fill(
@@ -62,17 +68,25 @@ class _PopoverLayerState extends State<PopoverLayer>
             onTap: widget.onDismiss,
           ),
         ),
-        CompositedTransformFollower(
-          link: widget.link,
-          targetAnchor: Alignment.topCenter,
-          followerAnchor: Alignment.bottomCenter,
-          offset: const Offset(0, -AppSpacing.sm),
-          child: FadeTransition(
-            opacity: _curve,
-            child: ScaleTransition(
-              scale: Tween<double>(begin: 0.94, end: 1).animate(_curve),
-              alignment: Alignment.bottomCenter,
-              child: Material(color: Colors.transparent, child: widget.child),
+        Positioned(
+          left: 0,
+          top: 0,
+          child: CompositedTransformFollower(
+            link: widget.link,
+            targetAnchor: Alignment.topCenter,
+            followerAnchor: Alignment.bottomCenter,
+            offset: const Offset(0, -AppSpacing.sm),
+            // Material 提供文字与 InkWell 需要的祖先，同时不画任何背景。
+            child: FadeTransition(
+              opacity: _curve,
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.94, end: 1).animate(_curve),
+                alignment: Alignment.bottomCenter,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: widget.child,
+                ),
+              ),
             ),
           ),
         ),

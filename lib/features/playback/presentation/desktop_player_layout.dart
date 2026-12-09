@@ -135,7 +135,12 @@ class _DesktopPlayerLayoutState extends ConsumerState<DesktopPlayerLayout> {
 
     // 浮层画在本页 Stack 的最上层：位置由按钮上的 LayerLink 决定，
     // 不依赖 Navigator 的 Overlay（见字段注释）。
+    //
+    // StackFit.expand 是必须的：默认 loose 时非 positioned 子节点只能拿到
+    // 松约束、按内容大小撑开自身，浮层那层的遮罩就只会覆盖面板大小，
+    // 面板的点击区域也跟着错位——表现为滑块拖不动、按钮点不了。
     return Stack(
+      fit: StackFit.expand,
       children: [
         Column(
           children: [
