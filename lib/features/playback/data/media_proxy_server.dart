@@ -13,6 +13,7 @@ import '../../../shared/logging/app_logger.dart';
 import 'media_link_cache.dart';
 export 'media_link_cache.dart';
 import 'media_proxy_http_utils.dart';
+import 'resolve_failure_counter.dart';
 import '../../../shared/media/media_contract.dart';
 import '../../../shared/models/track.dart';
 
@@ -56,10 +57,20 @@ class _RemoteEntry {
 
 /// 代理端反查到的曲目：只带取链需要的最小信息。
 class _TrackRef {
-  const _TrackRef({required this.item, required this.quality});
+  const _TrackRef({
+    required this.item,
+    required this.quality,
+    this.auto = false,
+  });
 
   final Track item;
   final String quality;
+
+  /// 是否为「顺序播放自动切歌」触发的取链。
+  ///
+  /// 连续失败计数只对这种场景生效：用户手动点播失败不该把整条队列停掉。
+  /// 代理自己取链时就知道这一点，不必再让播放器事后补报。
+  final bool auto;
 }
 
 /// 一次取链结果（代理只关心「能播的地址 + 必要的请求头」）。
@@ -404,12 +415,17 @@ class MediaProxyServer {
   /// 地址只由 cacheKey 决定，与远端 URL 无关：播放器拿到的永远是一条
   /// 虚拟路径，真正的「查缓存 → 查链接 → 取链 → 兜底」都在代理内部完成，
   /// 由 [trackResolver] 负责。
+  ///
+  /// [auto] 标记本次是「顺序播放自动切歌」引出的：连续取链失败计数只统计
+  /// 这种场景。重播、重试仍是同一次自动播放，照常传 true——同一首的多次
+  /// 取链由 [ResolveFailureCounter] 去重，不会重复计数。
   String registerTrack(
     String cacheKey, {
     required Track item,
     required String quality,
+    bool auto = false,
   }) {
-    _tracks[cacheKey] = _TrackRef(item: item, quality: quality);
+    _tracks[cacheKey] = _TrackRef(item: item, quality: quality, auto: auto);
     final token = _hash(cacheKey);
     _tokenToKey[token] = cacheKey;
     final cacheId = _hash('audio:$cacheKey');
@@ -434,6 +450,22 @@ class MediaProxyServer {
 
   /// 取链解析器：由上层注入（复用插件的取链与兜底逻辑）。
   MediaTrackResolver? trackResolver;
+
+  /// 连续「自动连播取链失败」计数。
+  ///
+  /// 放在代理里而不是播放器：取链整体在代理完成，播放器拿到的只是本地
+  /// 地址，它既不知道取链发生过、也无从判断失败了几首。真正见过失败的是
+  /// [_doResolveRemote]，计数就该留在它旁边。
+  final ResolveFailureCounter resolveFailures = ResolveFailureCounter();
+
+  /// 连续失败多少首后停止（0 = 失败即停，不再往后跳）。由上层按设置同步。
+  int consecutiveFailureLimit = 3;
+
+  /// 连续失败达到 [consecutiveFailureLimit] 时的回调。
+  ///
+  /// 代理只负责「计数到了」，停播与否的 UI 决策留给上层——代理不该认识
+  /// Riverpod 与播放器。
+  void Function(int limit)? onResolveFailuresExhausted;
 
   /// 缓存命中情况回调（用于 UI 上报「加载缓存」等文案）。
   void Function(String cacheKey, MediaCacheHit hit)? onCacheHit;
@@ -944,10 +976,16 @@ class MediaProxyServer {
         track.quality,
         onProgress: (progress) => onResolveProgress?.call(cacheKey, progress),
       );
-      if (source == null) return null;
+      if (source == null) {
+        _noteResolveFailure(cacheKey, track);
+        return null;
+      }
       if (source.cacheable) {
         MediaLinkCache.instance?.put(cacheKey, source.url, source.headers);
       }
+      // 这里不重置连续失败计数：取链成功不等于这首放出来了（open 仍可能
+      // 失败）。「真的播出来了」只有播放器知道，由 [notePlaybackSucceeded]
+      // 上报后才清零——否则每首取链成功都会把计数抹掉，永远攒不到上限。
       return source;
     } catch (e) {
       AppLogger.instance.error(
@@ -956,8 +994,56 @@ class MediaProxyServer {
         fields: {'kind': describeError(e)},
         exception: e,
       );
+      _noteResolveFailure(cacheKey, track);
       return null;
     }
+  }
+
+  /// 记一次取链失败。
+  ///
+  /// 只有「顺序播放自动切歌」才计入连续失败：用户手动点播失败是他自己的
+  /// 操作结果，不该把整条队列停掉。同一首的多次取链（预解析、播放器请求、
+  /// 链接过期重取）由 [ResolveFailureCounter] 去重，一首只算一次。
+  void _noteResolveFailure(String cacheKey, _TrackRef track) {
+    if (!track.auto) return;
+    _countFailure(cacheKey);
+  }
+
+  /// 播放器上报「这首确定播不了」（取链通了但 open 失败）。
+  ///
+  /// 取链次数归代理，可「这一首到底放没放出来」只有播放器知道，所以由它
+  /// 上报事实、代理负责计数与阈值——两边都不越界。
+  ///
+  /// [auto] 由调用方给出：直连回退路径的曲目可能根本没经过 [registerTrack]，
+  /// 反查不到登记信息，不能指望它。
+  void notePlaybackFailed(String cacheKey, {required bool auto}) {
+    if (!auto) return;
+    _countFailure(cacheKey);
+  }
+
+  /// 播放器上报「这首真的播出来了」：自动连播恢复正常，连续计数清零。
+  ///
+  /// 不在 [notePlaybackFailed] 的反面自动处理：取链成功、open 成功都不等于
+  /// 用户真的听到了声音（可能排在缓存后面就失败了）。归零条件越保守，越不
+  /// 容易出现「一直失败却永远攒不到上限」。
+  void notePlaybackSucceeded(String cacheKey, {required bool auto}) {
+    if (!auto) return;
+    resolveFailures.success();
+  }
+
+  void _countFailure(String cacheKey) {
+    final counted = resolveFailures.failure(cacheKey);
+    final limit = consecutiveFailureLimit;
+    // 0 = 失败即停（不再往后跳）；否则攒够 limit 首才停。
+    final stopAt = limit == 0 ? 1 : limit;
+    if (counted < stopAt) return;
+    resolveFailures.reset();
+    AppLogger.instance.error(
+      LogModule.proxy,
+      '连续取链失败达到上限',
+      fields: {'count': '$counted', 'limit': '$limit'},
+    );
+    onResolveFailuresExhausted?.call(limit);
   }
 
   /// 取链进度回调（UI 用它显示「正在取链 / 兜底」文案）。

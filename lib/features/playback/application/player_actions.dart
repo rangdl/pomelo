@@ -199,6 +199,8 @@ class PlayerActions {
         cacheKey,
         item: item,
         quality: _ref.read(audioQualityProvider).musicFreeValue,
+        // 连续失败计数在代理里做，它得知道这次是不是自动连播。
+        auto: auto,
       );
       // 先把链接取好再 open：冷启动首次播放时链接还没缓存，代理要现取链
       // （含兜底，数秒），mpv 等不到首字节就报 “Failed to open”——表现为
@@ -216,7 +218,8 @@ class PlayerActions {
         if (_gen.isStale(generation)) return;
         _ref.read(playbackStageProvider.notifier).reset();
         _recordHistory(item);
-        _consecutiveResolveFailures = 0;
+        // 真的出声了才清零连续失败计数（代理只见过取链，见不到这一步）。
+        proxy.notePlaybackSucceeded(cacheKey, auto: auto);
         AppLogger.instance.info(
           LogModule.playback,
           '已开始播放',
@@ -242,6 +245,7 @@ class PlayerActions {
             cacheKey,
             item: item,
             quality: _ref.read(audioQualityProvider).musicFreeValue,
+            auto: auto,
           );
           await _openSource(item, ResolvedSource(retryUrl));
           if (_gen.isStale(generation)) return;
@@ -291,7 +295,9 @@ class PlayerActions {
           trace: trace,
         );
         _toast('播放失败: ${item.title}（$e2）');
-        if (auto) _onAutoPlayResolveFailed();
+        if (auto) {
+          MediaProxyServer.instance?.notePlaybackFailed(cacheKey, auto: auto);
+        }
         return;
       }
     }
@@ -312,7 +318,7 @@ class PlayerActions {
       if (_gen.isStale(generation)) return;
       _ref.read(playbackStageProvider.notifier).reset();
       _recordHistory(item);
-      _consecutiveResolveFailures = 0;
+      MediaProxyServer.instance?.notePlaybackSucceeded(cacheKey, auto: auto);
       unawaited(prefetchNext());
     } catch (e) {
       if (_gen.isStale(generation)) return;
@@ -688,31 +694,15 @@ class PlayerActions {
 
   Future<void> _playNextOnComplete() => skip(next: true, auto: true);
 
-  /// 顺序播放中连续几首取链失败就停止（用户手动点播不计入）。
-  int _consecutiveResolveFailures = 0;
-
-  /// 自动连播时取链失败：累计计数，达到上限停止并暂停，不再往后跳。
+  /// 代理报「连续取链失败已达上限」后停止播放。
   ///
-  /// 注意这不是「跳下一首」的唯一入口：正常的顺延由 [_skipAfterFailureTimer]
-  /// 统一执行。这里若再自己 skip，会和它叠成跳两首。
-  void _onAutoPlayResolveFailed() {
-    final limit = _ref.read(consecutiveFailureLimitProvider).value;
-    _consecutiveResolveFailures++;
-
-    // 0 表示不自动跳下一首：停在这一首即可（playItem 已经报告失败）。
-    if (limit == 0) {
-      AppLogger.instance.info(
-        LogModule.playback,
-        '连续失败上限为 0，停止自动切歌',
-        fields: {'limit': '0'},
-      );
-      return;
-    }
-    if (_consecutiveResolveFailures < limit) return;
-    _consecutiveResolveFailures = 0;
-    final player = _ref.read(audioPlayerProvider);
-    player.pause();
+  /// **计数不在播放器上**：取链（含兜底）整体在本地代理里完成，播放器拿到
+  /// 的只是本地地址，它既不知道取链发生过、也无从判断失败了几首。代理在
+  /// [_doResolveRemote] 里计数，到上限时回调到这里，由播放器负责停播与提示
+  /// ——它才是认识音频引擎和 UI 的那一层。
+  void _onResolveFailuresExhausted(int limit) {
     _skipAfterFailureTimer?.cancel();
+    unawaited(_ref.read(audioPlayerProvider).pause());
     _toast('连续 $limit 首取链失败，已停止播放');
     AppLogger.instance.error(
       LogModule.playback,
@@ -732,6 +722,14 @@ class PlayerActions {
   /// 都按 error 报上来，据此停引擎会误伤正常播放。
   void _reportPlayFailure(Track item, String message, {bool auto = false}) {
     _markPlaybackFailed();
+    // 代理负责连续失败计数（取链与兜底都在它那一层），这里只上报「这首
+    // 确定没播出来」这个事实。计数到上限时由代理回调 [_onResolveFailuresExhausted]。
+    if (auto) {
+      MediaProxyServer.instance?.notePlaybackFailed(
+        _resolver.mediaKey(item),
+        auto: true,
+      );
+    }
     AppLogger.instance.error(
       LogModule.playback,
       '播放失败，稍后自动跳下一首',
@@ -746,7 +744,6 @@ class PlayerActions {
     _toast('播放失败: $message，${_failSkipDelay.inSeconds} 秒后跳下一首');
     final items = _ref.read(playQueueProvider);
     if (items.length <= 1) return;
-    if (auto) _onAutoPlayResolveFailed();
     _skipAfterFailureTimer?.cancel();
     _skipAfterFailureTimer = Timer(_failSkipDelay, () {
       final current = _ref.read(nowPlayingProvider);
@@ -1041,6 +1038,14 @@ final playerActionsProvider = Provider<PlayerActions>((ref) {
     proxy.trackResolver = actions.resolveForProxy;
     proxy.onResolveProgress = actions._reportResolveProgress;
     proxy.onLinkExpired = actions._handleLinkExpired;
+    // 连续取链失败：计数在代理里，阈值来自用户设置，停播动作回到播放器。
+    proxy.consecutiveFailureLimit = ref
+        .read(consecutiveFailureLimitProvider)
+        .value;
+    proxy.onResolveFailuresExhausted = actions._onResolveFailuresExhausted;
+    ref.listen(consecutiveFailureLimitProvider, (_, next) {
+      proxy.consecutiveFailureLimit = next.value;
+    });
   }
   ref.onDispose(() {
     actions._skipAfterFailureTimer?.cancel();
