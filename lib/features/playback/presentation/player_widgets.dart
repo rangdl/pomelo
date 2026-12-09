@@ -24,7 +24,10 @@ import '../data/audio_player_service.dart';
 import '../domain/play_mode.dart';
 import 'playback_providers.dart';
 
-/// 播放模式切换按钮（列表循环 / 单曲循环 / 顺序播放）。
+/// 播放模式切换按钮：图标 + 当前模式文字，点击循环切换。
+///
+/// 只显示图标（repeat / repeat_one / 箭头）时用户分不清当前是哪种循环，
+/// 桌面上有横向空间，直接把模式名写在图标旁边。
 class PlayModeButton extends ConsumerWidget {
   const PlayModeButton({super.key, required this.mode});
 
@@ -32,15 +35,26 @@ class PlayModeButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return IconButton(
-      iconSize: 24,
-      color: Colors.white70,
+    return TextButton.icon(
       onPressed: () => ref.read(playModeProvider.notifier).cycle(),
+      style: TextButton.styleFrom(
+        foregroundColor: Colors.white70,
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.sm,
+          vertical: AppSpacing.xs,
+        ),
+        minimumSize: const Size(0, 36),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
       icon: Icon(switch (mode) {
         PlayMode.listLoop => Icons.repeat_rounded,
         PlayMode.singleLoop => Icons.repeat_one_rounded,
         PlayMode.sequential => Icons.trending_flat_rounded,
-      }),
+      }, size: 20),
+      label: Text(
+        mode.label,
+        style: const TextStyle(fontSize: AppText.rowSubtitle),
+      ),
     );
   }
 }

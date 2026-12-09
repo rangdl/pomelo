@@ -113,6 +113,37 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('倍速面板：7 个档位排在同一行（不会折行）', (tester) async {
+    final ctrl = StreamController<double>.broadcast();
+    addTearDown(ctrl.close);
+
+    await pumpPanel(
+      tester,
+      SpeedPopover(
+        source: SpeedPopoverSource(
+          speedStream: ctrl.stream,
+          initialSpeed: 1.0,
+          onChanged: (_) async {},
+        ),
+      ),
+    );
+
+    // 曾经用 Wrap：420 宽放不下 7 个档位，3.0x 被挤到第二行。改成 Row 等分后
+    // 必须全部落在同一 y 上。容差取 1px，避免文字基线的微小差异。
+    //
+    // 1.0x 在顶部标题里也出现一次，所以不能用 find.text 直接定位档位——
+    // 用 .last 取档位那一处（Row 在标题下方，遍历顺序在后）。
+    final ys = <double>[
+      for (final label in const ['0.5x', '0.75x', '1.25x', '1.5x', '2.0x', '3.0x'])
+        tester.getCenter(find.text(label)).dy,
+      tester.getCenter(find.text('1.0x').last).dy,
+    ];
+    final first = ys.first;
+    for (final y in ys) {
+      expect(y, closeTo(first, 1.0), reason: '档位应全部在同一行');
+    }
+  });
+
   testWidgets('倍速面板：点档位按精确值回调', (tester) async {
     final ctrl = StreamController<double>.broadcast();
     addTearDown(ctrl.close);

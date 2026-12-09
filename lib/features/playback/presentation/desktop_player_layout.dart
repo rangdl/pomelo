@@ -58,79 +58,39 @@ class _DesktopPlayerLayoutState extends ConsumerState<DesktopPlayerLayout> {
   ///
   /// 这两个弹层贴着按钮向上弹（截图里的样子），不像移动端那样从底部升起，
   /// 所以用 [LayerLink] 把浮层锚到按钮上，而不是走 showAppModal。
+  ///
+  /// **不用 [OverlayEntry]**：播放页路由是 `maintainState: true`，浮层若挂到
+  /// [Overlay.of] 上，播放页被遮挡时 OverlayEntry 的 `scheduleLayoutCallback`
+  /// 会撞上 `debugNeedsLayout` 断言（rendering/object.dart 里明确提到
+  /// 「obstructed OverlayEntries with maintainState」这一场景）。浮层改成
+  /// 本页 Stack 里的普通子节点，路由被遮挡时整棵子树一起暂停，不会触发断言。
   final LayerLink _volumeLink = LayerLink();
   final LayerLink _speedLink = LayerLink();
-  OverlayEntry? _volumeOverlay;
-  OverlayEntry? _speedOverlay;
-
-  @override
-  void dispose() {
-    _volumeOverlay?.remove();
-    _speedOverlay?.remove();
-    super.dispose();
-  }
+  bool _volumeOpen = false;
+  bool _speedOpen = false;
 
   void _toggleVolumeOverlay() {
-    if (_volumeOverlay != null) {
-      _closeVolumeOverlay();
-      return;
-    }
-    _closeSpeedOverlay();
-    final overlay = Overlay.of(context);
-    _volumeOverlay = OverlayEntry(
-      builder: (ctx) => AnchoredPopover(
-        link: _volumeLink,
-        onDismiss: _closeVolumeOverlay,
-        child: VolumePopover(
-          source: VolumePopoverSource(
-            volumeStream: widget.player.volumeStream,
-            initialVolume: widget.player.volume,
-            onChanged: widget.player.setVolume,
-            onToggleMute: widget.player.toggleMute,
-          ),
-        ),
-      ),
-    );
-    overlay.insert(_volumeOverlay!);
-    setState(() {});
+    setState(() {
+      _volumeOpen = !_volumeOpen;
+      if (_volumeOpen) _speedOpen = false;
+    });
   }
 
   void _closeVolumeOverlay() {
-    if (_volumeOverlay == null) return;
-    _volumeOverlay!.remove();
-    _volumeOverlay = null;
-    if (mounted) setState(() {});
+    if (!_volumeOpen) return;
+    setState(() => _volumeOpen = false);
   }
 
   void _toggleSpeedOverlay() {
-    if (_speedOverlay != null) {
-      _closeSpeedOverlay();
-      return;
-    }
-    _closeVolumeOverlay();
-    final overlay = Overlay.of(context);
-    _speedOverlay = OverlayEntry(
-      builder: (ctx) => AnchoredPopover(
-        link: _speedLink,
-        onDismiss: _closeSpeedOverlay,
-        child: SpeedPopover(
-          source: SpeedPopoverSource(
-            speedStream: widget.player.speedStream,
-            initialSpeed: widget.player.speed,
-            onChanged: widget.player.setSpeed,
-          ),
-        ),
-      ),
-    );
-    overlay.insert(_speedOverlay!);
-    setState(() {});
+    setState(() {
+      _speedOpen = !_speedOpen;
+      if (_speedOpen) _volumeOpen = false;
+    });
   }
 
   void _closeSpeedOverlay() {
-    if (_speedOverlay == null) return;
-    _speedOverlay!.remove();
-    _speedOverlay = null;
-    if (mounted) setState(() {});
+    if (!_speedOpen) return;
+    setState(() => _speedOpen = false);
   }
 
   /// 定时关闭：沿用设置页那套选项。
@@ -173,292 +133,338 @@ class _DesktopPlayerLayoutState extends ConsumerState<DesktopPlayerLayout> {
   Widget build(BuildContext context) {
     final sleepAt = ref.watch(sleepTimerProvider);
 
-    return Column(
+    // 浮层画在本页 Stack 的最上层：位置由按钮上的 LayerLink 决定，
+    // 不依赖 Navigator 的 Overlay（见字段注释）。
+    return Stack(
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.lg,
-            vertical: AppSpacing.xs,
-          ),
-          child: Row(
-            children: [
-              IconButton(
-                tooltip: '收起',
-                onPressed: () => Navigator.of(context).maybePop(),
-                icon: const Icon(
-                  Icons.keyboard_arrow_down_rounded,
-                  color: Colors.white,
-                  size: 30,
-                ),
+        Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.lg,
+                vertical: AppSpacing.xs,
               ),
-              const Spacer(),
-              // 刷新链接原先在右上角「更多」里；那个弹层已拆掉，入口收到这里。
-              IconButton(
-                tooltip: widget.stage.isBusy ? '正在获取播放链接…' : '刷新播放链接',
-                onPressed: widget.stage.isBusy ? null : _confirmRefreshLink,
-                icon: Icon(
-                  Icons.refresh_rounded,
-                  color: widget.stage.isBusy ? Colors.white38 : Colors.white,
-                  size: 26,
-                ),
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: Row(
-            children: [
-              // 左半：封面，在可用高度内居中。
-              //
-              // 歌名与歌手在封面上方已经有（大标题 + 副标题），不再重复。
-              Expanded(
-                flex: 5,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppSpacing.xxl,
-                    AppSpacing.sm,
-                    AppSpacing.xl,
-                    0,
-                  ),
-                  child: Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Flexible(
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(
-                              maxWidth: 320,
-                              maxHeight: 320,
-                            ),
-                            child: AspectRatio(
-                              aspectRatio: 1,
-                              // 与迷你胶囊共用 Hero tag，桌面端同样是放大过渡。
-                              child: Hero(
-                                tag: playerCoverHeroTag,
-                                child: AnimatedSwitcher(
-                                  duration: const Duration(milliseconds: 300),
-                                  child: CoverArt(
-                                    key: ValueKey(widget.artwork),
-                                    artwork: widget.artwork,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: AppSpacing.xl),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 320),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              AnimatedSwitcher(
-                                duration: const Duration(milliseconds: 250),
-                                layoutBuilder:
-                                    (currentChild, previousChildren) => Stack(
-                                      alignment: Alignment.centerLeft,
-                                      children: [
-                                        ...previousChildren,
-                                        ?currentChild,
-                                      ],
-                                    ),
-                                child: SizedBox(
-                                  key: ValueKey(widget.title),
-                                  width: double.infinity,
-                                  child: MarqueeText(
-                                    widget.title,
-                                    style: const TextStyle(
-                                      fontSize: AppText.displayTitle,
-                                      fontWeight: FontWeight.w700,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              if (widget.artist.isNotEmpty)
-                                Padding(
-                                  padding: const EdgeInsets.only(
-                                    top: AppSpacing.xs,
-                                  ),
-                                  child: Text(
-                                    widget.artist,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: AppText.rowSubtitle,
-                                      color: Colors.white60,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              // 右半：歌词。
-              Expanded(
-                flex: 6,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.xxl,
-                  ),
-                  child: LyricScrollView(
-                    positionStream: widget.player.positionStream,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        // 进度条 + 状态提示。
-        //
-        // 歌名与歌手在左半区已经有（大标题 + 副标题），这里不再重复一遍；
-        // 状态提示（取链/换源/失败）移到进度条正下方、靠左，并给固定高度，
-        // 文案出现与消失都不会让下面控制行上下跳动。
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xl),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              PlayerProgressBar(
-                playerPosition: widget.player.positionStream,
-                playerDuration: widget.player.effectiveDurationStream,
-                fallbackDuration: widget.player.effectiveDuration,
-                onSeek: (d) => widget.player.seek(d),
-                dragValue: _dragValue,
-                onDrag: (v) => setState(() => _dragValue = v),
-                centerText: '原文件 · ${widget.quality}',
-              ),
-              SizedBox(
-                height: _statusLineHeight,
-                // preparing 的 label 为空：它只是进度通道占位，不该在界面上
-                // 留一个空的 Text 节点。
-                child: widget.stage.label.isEmpty
-                    ? null
-                    : Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          widget.stage.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: AppText.compact,
-                            color: Colors.white70,
-                          ),
-                        ),
-                      ),
-              ),
-            ],
-          ),
-        ),
-        // 底部控制行：左侧收藏/评论，中间播放控制与工具按钮，右侧队列。
-        //
-        // 三段都用 Expanded 且 flex 相同，中间那组才真正落在页面中线上；
-        // 不能只靠左右内容宽度撑——歌名去掉后就撑不住了。
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.xxl,
-            AppSpacing.sm,
-            AppSpacing.xxl,
-            AppSpacing.lg,
-          ),
-          child: Row(
-            children: [
-              // 左：收藏、评论。
-              Expanded(
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.start,
-                  children: [
-                    FavoriteButton(item: widget.item),
-                    if (canShowComments(ref, widget.item))
-                      IconButton(
-                        tooltip: '评论',
-                        onPressed: () =>
-                            showTrackCommentsSheet(context, ref, widget.item),
-                        icon: const Icon(
-                          Icons.chat_bubble_outline_rounded,
-                          color: Colors.white,
-                          size: 24,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              // 中：播放模式 / 定时关闭 / 上一首 / 播放暂停 / 下一首 /
-              // 音量 / 倍速。定时关闭与播放模式分列两侧，和下一首、上一首
-              // 一一对应；音量与倍速同理，对称排开。
-              Row(
-                mainAxisSize: MainAxisSize.min,
+              child: Row(
                 children: [
-                  PlayModeButton(mode: widget.mode),
-                  _SleepTimerButton(
-                    active: sleepAt != null,
-                    onPressed: _pickSleepTimer,
-                  ),
                   IconButton(
-                    iconSize: 38,
-                    color: Colors.white,
-                    onPressed: () =>
-                        ref.read(playerActionsProvider).skip(next: false),
-                    icon: const Icon(Icons.skip_previous_rounded),
-                  ),
-                  PlayPauseButton(player: widget.player),
-                  IconButton(
-                    iconSize: 38,
-                    color: Colors.white,
-                    onPressed: () =>
-                        ref.read(playerActionsProvider).skip(next: true),
-                    icon: const Icon(Icons.skip_next_rounded),
-                  ),
-                  CompositedTransformTarget(
-                    link: _volumeLink,
-                    child: _ToolIconButton(
-                      tooltip: '音量',
-                      icon: Icons.volume_up_rounded,
-                      active: _volumeOverlay != null,
-                      onPressed: _toggleVolumeOverlay,
+                    tooltip: '收起',
+                    onPressed: () => Navigator.of(context).maybePop(),
+                    icon: const Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      color: Colors.white,
+                      size: 30,
                     ),
                   ),
-                  CompositedTransformTarget(
-                    link: _speedLink,
-                    child: _ToolIconButton(
-                      tooltip: '倍速播放',
-                      icon: Icons.speed_rounded,
-                      active: _speedOverlay != null,
-                      onPressed: _toggleSpeedOverlay,
+                  const Spacer(),
+                  // 刷新链接原先在右上角「更多」里；那个弹层已拆掉，入口收到这里。
+                  IconButton(
+                    tooltip: widget.stage.isBusy ? '正在获取播放链接…' : '刷新播放链接',
+                    onPressed: widget.stage.isBusy ? null : _confirmRefreshLink,
+                    icon: Icon(
+                      Icons.refresh_rounded,
+                      color: widget.stage.isBusy
+                          ? Colors.white38
+                          : Colors.white,
+                      size: 26,
                     ),
                   ),
                 ],
               ),
-              // 右：播放队列。
-              Expanded(
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    IconButton(
-                      iconSize: 24,
-                      color: Colors.white70,
-                      tooltip: '播放队列',
-                      onPressed: () => showPlayQueue(context),
-                      icon: const Icon(Icons.queue_music_rounded),
+            ),
+            Expanded(
+              child: Row(
+                children: [
+                  // 左半：封面，在可用高度内居中。
+                  //
+                  // 歌名与歌手在封面上方已经有（大标题 + 副标题），不再重复。
+                  Expanded(
+                    flex: 5,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        AppSpacing.xxl,
+                        AppSpacing.sm,
+                        AppSpacing.xl,
+                        0,
+                      ),
+                      child: Center(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Flexible(
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 320,
+                                  maxHeight: 320,
+                                ),
+                                child: AspectRatio(
+                                  aspectRatio: 1,
+                                  // 与迷你胶囊共用 Hero tag，桌面端同样是放大过渡。
+                                  child: Hero(
+                                    tag: playerCoverHeroTag,
+                                    child: AnimatedSwitcher(
+                                      duration: const Duration(
+                                        milliseconds: 300,
+                                      ),
+                                      child: CoverArt(
+                                        key: ValueKey(widget.artwork),
+                                        artwork: widget.artwork,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: AppSpacing.xl),
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 320),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  AnimatedSwitcher(
+                                    duration: const Duration(milliseconds: 250),
+                                    layoutBuilder:
+                                        (currentChild, previousChildren) =>
+                                            Stack(
+                                              alignment: Alignment.centerLeft,
+                                              children: [
+                                                ...previousChildren,
+                                                ?currentChild,
+                                              ],
+                                            ),
+                                    child: SizedBox(
+                                      key: ValueKey(widget.title),
+                                      width: double.infinity,
+                                      child: MarqueeText(
+                                        widget.title,
+                                        style: const TextStyle(
+                                          fontSize: AppText.displayTitle,
+                                          fontWeight: FontWeight.w700,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  if (widget.artist.isNotEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.only(
+                                        top: AppSpacing.xs,
+                                      ),
+                                      child: Text(
+                                        widget.artist,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: AppText.rowSubtitle,
+                                          color: Colors.white60,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
-                  ],
-                ),
+                  ),
+                  // 右半：歌词。
+                  Expanded(
+                    flex: 6,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.xxl,
+                      ),
+                      child: LyricScrollView(
+                        positionStream: widget.player.positionStream,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+            // 进度条 + 状态提示。
+            //
+            // 歌名与歌手在左半区已经有（大标题 + 副标题），这里不再重复一遍；
+            // 状态提示（取链/换源/失败）移到进度条正下方、靠左，并给固定高度，
+            // 文案出现与消失都不会让下面控制行上下跳动。
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xl),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  PlayerProgressBar(
+                    playerPosition: widget.player.positionStream,
+                    playerDuration: widget.player.effectiveDurationStream,
+                    fallbackDuration: widget.player.effectiveDuration,
+                    onSeek: (d) => widget.player.seek(d),
+                    dragValue: _dragValue,
+                    onDrag: (v) => setState(() => _dragValue = v),
+                    centerText: '原文件 · ${widget.quality}',
+                  ),
+                  SizedBox(
+                    height: _statusLineHeight,
+                    // preparing 的 label 为空：它只是进度通道占位，不该在界面上
+                    // 留一个空的 Text 节点。
+                    child: widget.stage.label.isEmpty
+                        ? null
+                        : Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              widget.stage.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: AppText.compact,
+                                color: Colors.white70,
+                              ),
+                            ),
+                          ),
+                  ),
+                ],
+              ),
+            ),
+            // 底部控制行：左侧收藏/评论，中间播放控制与工具按钮，右侧队列。
+            //
+            // 三段都用 Expanded 且 flex 相同，中间那组才真正落在页面中线上；
+            // 不能只靠左右内容宽度撑——歌名去掉后就撑不住了。
+            //
+            // 顶部不留 padding：空状态行本身已经占了 18，再加一段会显得进度条
+            // 与按钮之间空出一大块。
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.xxl,
+                0,
+                AppSpacing.xxl,
+                AppSpacing.lg,
+              ),
+              child: Row(
+                children: [
+                  // 左：收藏、评论。
+                  Expanded(
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.start,
+                      children: [
+                        FavoriteButton(item: widget.item),
+                        if (canShowComments(ref, widget.item))
+                          IconButton(
+                            tooltip: '评论',
+                            onPressed: () => showTrackCommentsSheet(
+                              context,
+                              ref,
+                              widget.item,
+                            ),
+                            icon: const Icon(
+                              Icons.chat_bubble_outline_rounded,
+                              color: Colors.white,
+                              size: 24,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  // 中：定时关闭 / 播放模式 / 上一首 / 播放暂停 / 下一首 /
+                  // 音量 / 倍速。左半是「播放策略」（定时关闭、播放模式），
+                  // 右半是「对这首歌的操作」（音量、倍速），传输控制居中。
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _SleepTimerButton(
+                        active: sleepAt != null,
+                        onPressed: _pickSleepTimer,
+                      ),
+                      PlayModeButton(mode: widget.mode),
+                      IconButton(
+                        iconSize: 38,
+                        color: Colors.white,
+                        onPressed: () =>
+                            ref.read(playerActionsProvider).skip(next: false),
+                        icon: const Icon(Icons.skip_previous_rounded),
+                      ),
+                      PlayPauseButton(player: widget.player),
+                      IconButton(
+                        iconSize: 38,
+                        color: Colors.white,
+                        onPressed: () =>
+                            ref.read(playerActionsProvider).skip(next: true),
+                        icon: const Icon(Icons.skip_next_rounded),
+                      ),
+                      CompositedTransformTarget(
+                        link: _volumeLink,
+                        child: _ToolIconButton(
+                          tooltip: '音量',
+                          icon: Icons.volume_up_rounded,
+                          active: _volumeOpen,
+                          onPressed: _toggleVolumeOverlay,
+                        ),
+                      ),
+                      CompositedTransformTarget(
+                        link: _speedLink,
+                        child: _ToolIconButton(
+                          tooltip: '倍速播放',
+                          icon: Icons.speed_rounded,
+                          active: _speedOpen,
+                          onPressed: _toggleSpeedOverlay,
+                        ),
+                      ),
+                    ],
+                  ),
+                  // 右：播放队列。
+                  Expanded(
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        IconButton(
+                          iconSize: 24,
+                          color: Colors.white70,
+                          tooltip: '播放队列',
+                          onPressed: () => showPlayQueue(context),
+                          icon: const Icon(Icons.queue_music_rounded),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
+        // 浮层：只在这两个开关打开时存在，不给整页常驻一层遮罩。
+        if (_volumeOpen)
+          PopoverLayer(
+            link: _volumeLink,
+            onDismiss: _closeVolumeOverlay,
+            child: VolumePopover(
+              source: VolumePopoverSource(
+                volumeStream: widget.player.volumeStream,
+                initialVolume: widget.player.volume,
+                onChanged: widget.player.setVolume,
+                onToggleMute: widget.player.toggleMute,
+              ),
+            ),
+          ),
+        if (_speedOpen)
+          PopoverLayer(
+            link: _speedLink,
+            onDismiss: _closeSpeedOverlay,
+            child: SpeedPopover(
+              source: SpeedPopoverSource(
+                speedStream: widget.player.speedStream,
+                initialSpeed: widget.player.speed,
+                onChanged: widget.player.setSpeed,
+              ),
+            ),
+          ),
       ],
     );
   }
 }
 
 /// 进度条下单行状态提示的固定高度。
-const double _statusLineHeight = 18;
+///
+/// 够放一行 12 号字即可。高度固定是为了文案出现/消失时不推挤下面控制行，
+/// 但不能给得过大——空着的时候它就是一整段空白。
+const double _statusLineHeight = 16;
 
 /// 工具图标按钮（音量 / 倍速）：弹层打开时高亮成主题色。
 class _ToolIconButton extends StatelessWidget {

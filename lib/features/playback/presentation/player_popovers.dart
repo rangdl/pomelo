@@ -8,30 +8,31 @@ import '../data/audio_player_service.dart';
 
 /// 贴着按钮向上弹的浮层（音量 / 倍速）。
 ///
-/// 播放页里的这两个旋钮是「临时看一眼、拨一下」的操作，走 showAppModal
-/// 会从底部升起一个占满注意力的面板，还要再点一次关闭。这里改用锚定浮层：
-/// 出现在按钮正上方，点面板外任意位置即关闭。
-class AnchoredPopover extends StatefulWidget {
-  const AnchoredPopover({
+/// **必须放在页面的 Stack 里当普通子节点**，不要塞进 [OverlayEntry]：
+/// 播放页路由是 `maintainState: true`，浮层挂到 [Overlay.of] 上时，播放页被
+/// 盖住的瞬间 OverlayEntry 内部的 `scheduleLayoutCallback` 会撞上
+/// `debugNeedsLayout` 断言（rendering/object.dart 里明确写了这是
+/// 「obstructed OverlayEntries with maintainState」的场景）。放在页面自己的
+/// Stack 里，路由被遮挡时整棵子树一起暂停，不会触发断言。
+///
+/// 位置由按钮上的 [LayerLink] 决定：面板底边贴在按钮上方。
+class PopoverLayer extends StatefulWidget {
+  const PopoverLayer({
     super.key,
     required this.link,
     required this.onDismiss,
     required this.child,
   });
 
-  /// 锚点：一般挂在触发按钮的 [CompositedTransformTarget] 上。
   final LayerLink link;
-
-  /// 点击面板外时调用（由调用方移除 OverlayEntry）。
   final VoidCallback onDismiss;
-
   final Widget child;
 
   @override
-  State<AnchoredPopover> createState() => _AnchoredPopoverState();
+  State<PopoverLayer> createState() => _PopoverLayerState();
 }
 
-class _AnchoredPopoverState extends State<AnchoredPopover>
+class _PopoverLayerState extends State<PopoverLayer>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
@@ -63,7 +64,6 @@ class _AnchoredPopoverState extends State<AnchoredPopover>
         ),
         CompositedTransformFollower(
           link: widget.link,
-          // 面板底边贴在按钮上方一点。
           targetAnchor: Alignment.topCenter,
           followerAnchor: Alignment.bottomCenter,
           offset: const Offset(0, -AppSpacing.sm),
@@ -134,9 +134,10 @@ class _VolumePopoverState extends ConsumerState<VolumePopover> {
       builder: (context, snap) {
         final volume = (_dragValue ?? (snap.data ?? 100.0)).clamp(0.0, 100.0);
         return Container(
-          width: 84,
+          // 窄一点：面板里只有一个三位以内的数字和一列滑块，84 显得空。
+          width: 68,
           padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.md,
+            horizontal: AppSpacing.sm,
             vertical: AppSpacing.md,
           ),
           decoration: BoxDecoration(
@@ -364,20 +365,25 @@ class _SpeedPopoverState extends ConsumerState<SpeedPopover> {
                 ],
               ),
               const SizedBox(height: AppSpacing.sm),
-              Wrap(
-                spacing: AppSpacing.sm,
-                runSpacing: AppSpacing.sm,
+              // 7 个档位必须排在一行：用 Row + 等分 Expanded 而不是 Wrap，
+              // Wrap 在面板宽度下会把 3.0x 挤到第二行，看起来像漏了。
+              Row(
                 children: [
-                  for (final preset in SpeedPopover.presets)
-                    _SpeedPresetChip(
-                      speed: preset,
-                      selected: (actual - preset).abs() < 0.001,
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        setState(() => _dragValue = null);
-                        _commit(preset);
-                      },
+                  for (var i = 0; i < SpeedPopover.presets.length; i++) ...[
+                    if (i > 0) const SizedBox(width: AppSpacing.xs),
+                    Expanded(
+                      child: _SpeedPresetChip(
+                        speed: SpeedPopover.presets[i],
+                        selected:
+                            (actual - SpeedPopover.presets[i]).abs() < 0.001,
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          setState(() => _dragValue = null);
+                          _commit(SpeedPopover.presets[i]);
+                        },
+                      ),
                     ),
+                  ],
                 ],
               ),
             ],
@@ -418,8 +424,9 @@ class _SpeedPresetChip extends StatelessWidget {
       borderRadius: AppRadius.badgeBorder,
       onTap: onTap,
       child: Container(
+        // 档位等分一行：横向内边距只留 2，靠居中而非 padding 撑开。
         padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.md,
+          horizontal: 2,
           vertical: AppSpacing.sm,
         ),
         decoration: BoxDecoration(
@@ -430,6 +437,8 @@ class _SpeedPresetChip extends StatelessWidget {
         ),
         child: Text(
           _label,
+          textAlign: TextAlign.center,
+          maxLines: 1,
           style: TextStyle(
             fontSize: AppText.rowSubtitle,
             fontWeight: FontWeight.w600,
