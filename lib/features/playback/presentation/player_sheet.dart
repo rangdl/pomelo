@@ -81,9 +81,14 @@ class _PlayerSheetBodyState extends State<_PlayerSheetBody> {
   Widget build(BuildContext context) {
     return GestureDetector(
       onVerticalDragUpdate: (d) {
-        if (d.delta.dy > 0 && _dragDy >= 0) {
-          setState(() => _dragDy += d.delta.dy);
-        }
+        // 双向都跟手：往上拖要把页面推回去。
+        //
+        // 之前只在向下时累加（`d.delta.dy > 0`），手指往回走位移却不变，
+        // 页面卡在原地，只能松手重来——「拖住之后不能再向上拖拽」。
+        // 上限 0：页面最多回到原位，不能被拖到顶部以上露出下方黑边。
+        setState(() {
+          _dragDy = (_dragDy + d.delta.dy).clamp(0.0, double.infinity);
+        });
       },
       onVerticalDragEnd: (d) {
         final shouldClose = _dragDy > 120 || (d.primaryVelocity ?? 0) > 700;
