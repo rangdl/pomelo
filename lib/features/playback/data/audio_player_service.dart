@@ -309,6 +309,12 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
   /// mpv 已缓存到的位置。>0 说明链路真的通了、拿到并写进了数据。
   Duration get buffered => _player.state.buffer;
   bool get playing => _player.state.playing;
+
+  /// 是否已播到结尾。
+  ///
+  /// `keep-open=yes` 下播完不会卸载媒体，位置停在末尾不再推进——这是
+  /// **正常状态**，不能和「卡死」混为一谈（错误探测据此放行）。
+  bool get completed => _player.state.completed;
   double get volume => _player.state.volume;
 
   dynamic _completedSub;

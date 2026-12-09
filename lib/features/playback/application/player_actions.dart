@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/logging/app_logger.dart';
@@ -693,12 +694,9 @@ class PlayerActions {
 
   /// 探测挂起时的播放代次。
   ///
-  /// 单曲循环重播的是**同一首**，只靠 `id` 去重挡不住：上一遍末尾挂的探测
-  /// 会在重播后照常触发，而此时位置已经回到开头，`nowPos < _errorProbePosition`
-  /// 必然成立，于是被判成「卡住」→ 停掉引擎。表现就是「单曲循环播到第二遍
-  /// 只播两秒就停」。用代次而不是 id 判断，重播（新代次）会让旧探测失效。
+  /// 单曲循环重播的是**同一首**，只靠 `id` 去重挡不住。用代次判断，重播
+  /// （新代次）会让上一轮挂的探测失效。
   int? _errorProbeGeneration;
-  Duration _errorProbePosition = Duration.zero;
 
   /// 顺序播放中连续几首取链失败就停止（用户手动点播不计入）。
   int _consecutiveResolveFailures = 0;
@@ -737,8 +735,15 @@ class PlayerActions {
   ///
   /// media_kit 的 error 流会把 mpv 日志里所有 error 行都发上来，其中大量是
   /// 可恢复的瞬时错误（如首次 open 的 "Failed to open"、分片重试），mpv 会
-  /// 自行恢复。所以这里**不立即判死**：收到错误后延迟采样，若届时曲目已正常
-  /// 推进/在播放，就忽略；只有确实卡住不动，才提示并自动跳下一首。
+  /// 自行恢复。所以这里**不立即判死**：收到错误后等一会儿，若曲目仍在推进
+  /// 就忽略；只有确实卡住不动，才提示并自动跳下一首。
+  ///
+  /// 判定方式是「现采两个样本」而不是「跟收到错误那一刻的位置比」。
+  /// 后者会被**迟到的错误**带偏：上一遍播完（EOF）时产生的 error 常常在
+  /// 单曲循环重播已经建立新代次之后才送达，此时引擎里记的还是上一遍结尾的
+  /// 位置（十几秒），新一遍从 0 开始，`nowPos > 基准` 永远不成立，于是正常
+  /// 播放被判成卡死、播到第 2 秒就被停掉。用两个当下样本比，只关心
+  /// 「现在还在不在推进」，与错误属于哪一遍无关。
   void _handlePlayError(Track? item, String message, {bool auto = false}) {
     final id = item?.id ?? '';
     // 同一代次内同一曲目只挂一个探测（mpv 会对一次失败连发多条 error）。
@@ -753,56 +758,107 @@ class PlayerActions {
     _errorProbeGeneration = generation;
     _errorProbeTimer?.cancel();
     final player = _ref.read(audioPlayerProvider);
-    _errorProbePosition = player.position;
 
-    _errorProbeTimer = Timer(const Duration(seconds: 3), () {
-      // 期间又发起过播放（切歌、单曲循环重播、手动点播）：这次探测已过期，
-      // 位置基准是上一轮的，拿来比较只会误判。
+    _errorProbeTimer = Timer(_errorProbeDelay, () {
+      // 期间又发起过播放（切歌、单曲循环重播、手动点播）：这次探测已过期。
       if (_gen.current != generation) return;
       final cur = _ref.read(nowPlayingProvider);
       if (cur?.id != id) return; // 已经切走了
-      final nowPos = player.position;
-      final playing = player.playing;
-      // 3 秒后仍在推进或处于播放态 → 说明 mpv 已自行恢复，忽略该错误。
-      if (playing && nowPos > _errorProbePosition) return;
-      if (nowPos > _errorProbePosition) return;
       // 用户主动暂停导致的「不推进」不是故障，不能据此跳歌。
       if (player.userPaused) return;
-      // 确实卡住：先提示，再等一段时间才跳下一首。
-      //
-      // 这里必须落日志：用户看到的是 toast，关掉就没了；日志是事后唯一线索。
-      final nowPlaying = _ref.read(nowPlayingProvider);
-      AppLogger.instance.error(
-        LogModule.playback,
-        '播放失败，稍后自动跳下一首',
-        fields: {
-          ..._resolver.trackFields(nowPlaying),
-          'plugin': nowPlaying?.pluginId ?? '未知',
-          'kind': describeError(message),
-          'reason': elide(message, max: 160),
-          'position': '${nowPos.inSeconds}s',
-          'retryAfter': '${_failSkipDelay.inSeconds}s',
-        },
-      );
-      // 确认失败：统一走失败收尾（回滚图标 + 停引擎）。
-      _markPlaybackFailed();
 
-      _toast('播放失败: $message，${_failSkipDelay.inSeconds} 秒后跳下一首');
-      final items = _ref.read(playQueueProvider);
-      if (items.length <= 1) return;
-      // 自动连播时把这次失败计入「连续失败」：代理路径（默认路径）的失败
-      // 只走这里，不经过直连分支，不计数的话插件全挂时会无限跳歌。
-      // 用户手动点播不计入（auto 为 false）。
-      if (auto) _onAutoPlayResolveFailed();
-      _skipAfterFailureTimer?.cancel();
-      _skipAfterFailureTimer = Timer(_failSkipDelay, () {
-        // 期间用户可能已手动切歌或暂停，确认仍是同一首再跳。
+      // 现采两个样本：相隔 [_errorProbeSampleGap] 看位置有没有变化。
+      final first = player.position;
+      _errorProbeTimer = Timer(_errorProbeSampleGap, () {
+        if (_gen.current != generation) return;
         final current = _ref.read(nowPlayingProvider);
         if (current?.id != id) return;
-        if (_ref.read(audioPlayerProvider).userPaused) return;
-        skip(next: true, auto: true);
+        if (player.userPaused) return;
+        final second = player.position;
+        // 位置在推进 → 播放正常，这条错误（多半是上一遍残留或可恢复的
+        // 瞬时错误）不应影响本次播放。
+        if (!isPlaybackStuck(
+          first: first,
+          second: second,
+          completed: player.completed,
+          playing: player.playing,
+          buffered: player.buffered,
+        )) {
+          return;
+        }
+        // 确实卡住：先提示，再等一段时间才跳下一首。
+        //
+        // 这里必须落日志：用户看到的是 toast，关掉就没了；日志是事后唯一线索。
+        _reportStuck(message, id: id, auto: auto, position: second);
       });
     });
+  }
+
+  /// 确认卡死后的收尾：落日志、提示、延迟跳下一首。
+  void _reportStuck(
+    String message, {
+    required String id,
+    required bool auto,
+    required Duration position,
+  }) {
+    final nowPlaying = _ref.read(nowPlayingProvider);
+    AppLogger.instance.error(
+      LogModule.playback,
+      '播放失败，稍后自动跳下一首',
+      fields: {
+        ..._resolver.trackFields(nowPlaying),
+        'plugin': nowPlaying?.pluginId ?? '未知',
+        'kind': describeError(message),
+        'reason': elide(message, max: 160),
+        'position': '${position.inSeconds}s',
+        'retryAfter': '${_failSkipDelay.inSeconds}s',
+      },
+    );
+    // 确认失败：统一走失败收尾（回滚图标 + 停引擎）。
+    _markPlaybackFailed();
+
+    _toast('播放失败: $message，${_failSkipDelay.inSeconds} 秒后跳下一首');
+    final items = _ref.read(playQueueProvider);
+    if (items.length <= 1) return;
+    // 自动连播时把这次失败计入「连续失败」：代理路径（默认路径）的失败
+    // 只走这里，不经过直连分支，不计数的话插件全挂时会无限跳歌。
+    // 用户手动点播不计入（auto 为 false）。
+    if (auto) _onAutoPlayResolveFailed();
+    _skipAfterFailureTimer?.cancel();
+    _skipAfterFailureTimer = Timer(_failSkipDelay, () {
+      // 期间用户可能已手动切歌或暂停，确认仍是同一首再跳。
+      final current = _ref.read(nowPlayingProvider);
+      if (current?.id != id) return;
+      if (_ref.read(audioPlayerProvider).userPaused) return;
+      skip(next: true, auto: true);
+    });
+  }
+
+  /// 收到错误后先等一会儿再判断，给 mpv 自行恢复的时间。
+  static const Duration _errorProbeDelay = Duration(seconds: 2);
+
+  /// 两次位置采样之间的间隔。
+  static const Duration _errorProbeSampleGap = Duration(seconds: 1);
+
+  /// 两个位置样本之间「是否卡死」的判定。
+  ///
+  /// 抽成纯函数是为了能单测：这套判据曾因拿「收到错误那一刻的位置」当基准，
+  /// 把上一遍结尾的位置和新一遍的开头相比，正常播放被判成卡死。
+  @visibleForTesting
+  static bool isPlaybackStuck({
+    required Duration first,
+    required Duration second,
+    required bool completed,
+    required bool playing,
+    required Duration buffered,
+  }) {
+    // 位置在推进：播放正常。
+    if (second > first) return false;
+    // 已播到结尾：位置停在末尾是正常状态（keep-open=yes 不会卸载媒体）。
+    if (completed) return false;
+    // 处于播放态且缓冲区还在前方：多半只是正在缓冲，再给一次机会。
+    if (playing && buffered > second) return false;
+    return true;
   }
 
   /// 播放失败后延迟多久才自动跳下一首。
