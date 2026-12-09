@@ -287,7 +287,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         // 空闲时那 16 的高度就是间距，不会多出一截空白。
         SizedBox(
           height: _stageLineHeight,
-          child: stage == PlaybackStage.idle
+          // preparing 的 label 为空：它只是进度通道占位，不该在界面上
+          // 留一个空的 Text 节点。
+          child: stage.label.isEmpty
               ? null
               : Align(
                   alignment: Alignment.centerLeft,

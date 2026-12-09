@@ -100,11 +100,30 @@ final audioPlayerProvider = Provider<AudioPlayerService>((ref) {
 // ---------------------------------------------------------------------------
 
 /// 当前播放所处的阶段，用于在播放控件上展示取链进度。
+///
+/// 全部阶段都来自**本地代理的进度回调**——播放器不知道命中缓存、链接缓存
+/// 还是现取链，不该自己猜。
+///
+/// 「引擎正在加载」不在这里：那是 mpv 的真实状态（`buffering`），由播放
+/// 按钮直接读 `AudioPlayerService.buffering`，不经过本状态机。
 sealed class PlaybackStage {
   const PlaybackStage();
 
   /// 空闲：没有进行中的取链流程。
   static const PlaybackStage idle = IdleStage();
+
+  /// 本轮播放已发起，还在等代理第一条进度。
+  ///
+  /// **不显示任何文案**——它不是人给界面编的状态，只是「进度通道已打开」
+  /// 的标记：代理的进度回调只在忙碌态才被采纳（见 [acceptProgress]），
+  /// 没有这个起点，第一条「命中缓存 / 开始取链」就会被当成迟到通知丢掉。
+  static const PlaybackStage preparing = PreparingStage();
+
+  /// 本地缓存命中：直接读盘，几乎瞬时。
+  static const PlaybackStage cacheFile = CacheFileStage();
+
+  /// 播放链接缓存命中：正在向上游请求音频。
+  static const PlaybackStage cacheLink = CacheLinkStage();
 
   /// 正在向来源插件获取播放链接。
   static const PlaybackStage resolving = ResolvingStage();
@@ -112,16 +131,16 @@ sealed class PlaybackStage {
   /// 缓存的播放链接已过期，正在重新获取。
   static const PlaybackStage linkExpired = LinkExpiredStage();
 
-  /// 正在加载本地缓存的音频文件。
-  static const PlaybackStage loadingCache = LoadingCacheStage();
-
   /// 取链失败（含兜底），本次播放已放弃。
   static const PlaybackStage failed = FailedStage();
 
   /// 展示在播放控件上的文案；[idle] 为空，表示不占用该行。
   String get label;
 
-  /// 是否处于「正在取链」的忙碌态（含缓存过期重取与兜底）。
+  /// 是否处于「引擎里还没有可播媒体」的过渡态。
+  ///
+  /// 用于播放按钮显示加载圈：这段里 mpv 还没拿到新媒体，`buffering` 帮不上忙
+  /// （open 的 stop 阶段会被重置为 false），只能靠代理这条链路的状态兜住。
   bool get isBusy => this is! IdleStage && this is! FailedStage;
 }
 
@@ -129,6 +148,25 @@ class IdleStage extends PlaybackStage {
   const IdleStage();
   @override
   String get label => '';
+}
+
+/// 见 [PlaybackStage.preparing]：只占位，不显示文案。
+class PreparingStage extends PlaybackStage {
+  const PreparingStage();
+  @override
+  String get label => '';
+}
+
+class CacheFileStage extends PlaybackStage {
+  const CacheFileStage();
+  @override
+  String get label => '正在加载缓存…';
+}
+
+class CacheLinkStage extends PlaybackStage {
+  const CacheLinkStage();
+  @override
+  String get label => '正在请求音频…';
 }
 
 class ResolvingStage extends PlaybackStage {
@@ -141,12 +179,6 @@ class LinkExpiredStage extends PlaybackStage {
   const LinkExpiredStage();
   @override
   String get label => '播放链接过期，正在重新获取…';
-}
-
-class LoadingCacheStage extends PlaybackStage {
-  const LoadingCacheStage();
-  @override
-  String get label => '正在加载缓存…';
 }
 
 class FailedStage extends PlaybackStage {

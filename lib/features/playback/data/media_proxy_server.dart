@@ -103,8 +103,22 @@ typedef MediaTrackResolver = Future<ProxiedSource?> Function(
 });
 
 /// 取链过程中的进度，供 UI 展示。
+///
+/// 这些进度**统一由代理上报**：播放器不知道一首歌是命中缓存、走链接缓存
+/// 还是现取链，也不该自己猜。代理是唯一知道「这一请求走到了哪一步」的层，
+/// 文案就由它给出。
 sealed class MediaResolveProgress {
   const MediaResolveProgress();
+}
+
+/// 命中本地完整缓存，直接读盘。
+class CacheFileProgress extends MediaResolveProgress {
+  const CacheFileProgress();
+}
+
+/// 命中播放链接缓存，正在向上游请求。
+class CacheLinkProgress extends MediaResolveProgress {
+  const CacheLinkProgress();
 }
 
 /// 上游判定链接过期，准备重新取链。
@@ -119,6 +133,11 @@ class ResolvingProgress extends MediaResolveProgress {
   final String? pluginName;
   final int? index;
   final int? total;
+}
+
+/// 取链彻底失败（兜底全走完仍拿不到地址）。
+class ResolveFailedProgress extends MediaResolveProgress {
+  const ResolveFailedProgress();
 }
 
 /// 本地媒体代理服务。
@@ -824,6 +843,7 @@ class MediaProxyServer {
     // 1) 已完整落盘的音频：直接读盘，不碰网络也不取链。
     if (await hasContent(file, minBytes: _minAudioBytes)) {
       onCacheHit?.call(cacheKey ?? '', MediaCacheHit.file);
+      _reportProgress(cacheKey, const CacheFileProgress());
       // 类型以磁盘边车为准：缓存里可能是 FLAC，按 MP3 报给播放器会解码失败。
       final contentType = await _localContentType(entry);
       AppLogger.instance.info(
@@ -849,6 +869,7 @@ class MediaProxyServer {
       if (await _waitForInflightDownload(cacheKey, entry.cacheId)) {
         if (await hasContent(file, minBytes: _minAudioBytes)) {
           onCacheHit?.call(cacheKey, MediaCacheHit.file);
+          _reportProgress(cacheKey, const CacheFileProgress());
           final contentType = await _localContentType(entry);
           AppLogger.instance.info(
             LogModule.proxy,
@@ -882,6 +903,7 @@ class MediaProxyServer {
       headers = cached.headers;
       if (cacheKey != null) {
         onCacheHit?.call(cacheKey, MediaCacheHit.link);
+        _reportProgress(cacheKey, const CacheLinkProgress());
       }
     }
 
@@ -904,6 +926,7 @@ class MediaProxyServer {
         },
       );
       if (resolved == null) {
+        _reportProgress(cacheKey, const ResolveFailedProgress());
         respondNotFound(request);
         return;
       }
@@ -1049,6 +1072,12 @@ class MediaProxyServer {
   /// 取链进度回调（UI 用它显示「正在取链 / 兜底」文案）。
   void Function(String cacheKey, MediaResolveProgress progress)?
   onResolveProgress;
+
+  /// 上报一次进度；[cacheKey] 为空（老式直连路径）时不上报。
+  void _reportProgress(String? cacheKey, MediaResolveProgress progress) {
+    if (cacheKey == null || cacheKey.isEmpty) return;
+    onResolveProgress?.call(cacheKey, progress);
+  }
 
   /// 把远端音频边转发给播放器边写盘。
   ///

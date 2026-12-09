@@ -153,8 +153,10 @@ class PlayerActions {
     final trace = AppLogger.instance.currentTrace;
     // 点击即切换图标：取链还没开始就把 UI 先置为「播放中」，避免不跟手。
     _ref.read(playbackIntentProvider.notifier).setOptimistic(true);
-    // 先显示「加载缓存」：代理会优先查本地文件，命中则这一句就是全部过程。
-    _ref.read(playbackStageProvider.notifier).set(PlaybackStage.loadingCache);
+    // 打开进度通道：代理第一条进度（命中缓存 / 开始取链）要能进来，
+    // 而 [_reportResolveProgress] 只在忙碌态才采纳。preparing 不显示文案，
+    // 真正的文案由代理回报——这里只是「本轮已开始」的占位，不是编状态。
+    _ref.read(playbackStageProvider.notifier).set(PlaybackStage.preparing);
     // 仓库初始化失败（目录不可写等）时不能把 UI 留在「加载中 + 乐观播放态」：
     // 那会一直等到兜底超时才恢复，用户看到的是「点了没反应」。
     final PluginRepository repo;
@@ -966,25 +968,27 @@ class PlayerActions {
     final stages = _ref.read(playbackStageProvider.notifier);
     if (!stages.acceptProgress()) return;
     switch (progress) {
+      case CacheFileProgress():
+        stages.set(PlaybackStage.cacheFile);
+      case CacheLinkProgress():
+        stages.set(PlaybackStage.cacheLink);
       case LinkExpiredProgress():
-        _ref
-            .read(playbackStageProvider.notifier)
-            .set(PlaybackStage.linkExpired);
+        stages.set(PlaybackStage.linkExpired);
+      case ResolveFailedProgress():
+        // 失败由播放器的确定失败路径统一收尾（它还要停引擎、回滚图标），
+        // 这里只把文案切过去，不重复做收尾动作。
+        stages.set(PlaybackStage.failed);
       case ResolvingProgress(:final pluginName, :final index, :final total):
         if (pluginName == null) {
-          _ref
-              .read(playbackStageProvider.notifier)
-              .set(PlaybackStage.resolving);
+          stages.set(PlaybackStage.resolving);
         } else {
-          _ref
-              .read(playbackStageProvider.notifier)
-              .set(
-                FallbackStage(
-                  pluginName: pluginName,
-                  index: index ?? 1,
-                  total: total ?? 1,
-                ),
-              );
+          stages.set(
+            FallbackStage(
+              pluginName: pluginName,
+              index: index ?? 1,
+              total: total ?? 1,
+            ),
+          );
         }
     }
   }
