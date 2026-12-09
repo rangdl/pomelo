@@ -174,22 +174,48 @@ class NowPlayingBar extends ConsumerWidget {
                         icon: const Icon(Icons.skip_previous_rounded),
                       ),
                       StreamBuilder<bool>(
-                        stream: player.playingStream,
-                        initialData: player.playing,
-                        builder: (context, snap) {
-                          final playing = intent ?? (snap.data ?? false);
-                          return IconButton(
-                            iconSize: 24,
-                            visualDensity: VisualDensity.compact,
-                            onPressed: () =>
-                                ref.read(playerActionsProvider).togglePlay(),
-                            icon: Icon(
-                              playing
-                                  ? Icons.pause_rounded
-                                  : Icons.play_arrow_rounded,
-                            ),
-                          );
-                        },
+                        stream: player.bufferingStream,
+                        initialData: player.buffering,
+                        builder: (context, bufferSnap) => StreamBuilder<bool>(
+                          stream: player.playingStream,
+                          initialData: player.playing,
+                          builder: (context, snap) {
+                            final playing = intent ?? (snap.data ?? false);
+                            // 加载态来自播放器真实缓冲状态 + 取链阶段，
+                            // 不靠点击时人为标记。
+                            final loading =
+                                (bufferSnap.data ?? false) || stage.isBusy;
+                            return IconButton(
+                              iconSize: 24,
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () =>
+                                  ref.read(playerActionsProvider).togglePlay(),
+                              // 加载中显示环形进度，与播放页按钮保持一致。
+                              icon: loading
+                                  ? SizedBox(
+                                      width: 24,
+                                      height: 24,
+                                      child: Center(
+                                        child: SizedBox(
+                                          width: 16,
+                                          height: 16,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            valueColor: AlwaysStoppedAnimation(
+                                              scheme.primary,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    )
+                                  : Icon(
+                                      playing
+                                          ? Icons.pause_rounded
+                                          : Icons.play_arrow_rounded,
+                                    ),
+                            );
+                          },
+                        ),
                       ),
                       IconButton(
                         iconSize: 20,

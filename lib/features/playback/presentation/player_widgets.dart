@@ -46,6 +46,11 @@ class PlayModeButton extends ConsumerWidget {
 }
 
 /// 播放/暂停按钮：点击后立即按用户意图显示，等播放器真实状态追上再交还。
+///
+/// 加载态取自**播放器的真实状态**（mpv 的 `buffering`），不是点击时人为标记：
+/// 取链中、open 之后等首帧，mpv 都报 buffering=true，出声后自动转 false。
+/// 另外取链阶段（代理还没把地址给引擎）引擎本身不缓冲，所以两处都要看：
+/// 代理明确在取链时同样显示环形进度。
 class PlayPauseButton extends ConsumerWidget {
   const PlayPauseButton({super.key, required this.player});
 
@@ -54,27 +59,53 @@ class PlayPauseButton extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final intent = ref.watch(playbackIntentProvider);
+    final stage = ref.watch(playbackStageProvider);
     return StreamBuilder<bool>(
-      stream: player.playingStream,
-      initialData: player.playing,
-      builder: (context, snap) {
-        final playing = intent ?? (snap.data ?? false);
-        return IconButton(
-          iconSize: 60,
-          color: Colors.white,
-          onPressed: () => ref.read(playerActionsProvider).togglePlay(),
-          // 播放/暂停切换时缩放过渡,替代生硬跳变。
-          icon: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 200),
-            transitionBuilder: (child, animation) =>
-                ScaleTransition(scale: animation, child: child),
-            child: Icon(
-              playing
-                  ? Icons.pause_circle_filled_rounded
-                  : Icons.play_circle_fill_rounded,
-              key: ValueKey(playing),
-            ),
-          ),
+      stream: player.bufferingStream,
+      initialData: player.buffering,
+      builder: (context, bufferSnap) {
+        final buffering = bufferSnap.data ?? false;
+        // 引擎在缓冲，或取链流程仍在进行（此时引擎里还没有新媒体）。
+        final loading = buffering || stage.isBusy;
+        return StreamBuilder<bool>(
+          stream: player.playingStream,
+          initialData: player.playing,
+          builder: (context, snap) {
+            final playing = intent ?? (snap.data ?? false);
+            return IconButton(
+              iconSize: 60,
+              color: Colors.white,
+              onPressed: () => ref.read(playerActionsProvider).togglePlay(),
+              // 加载中：显示与图标同尺寸的环形进度，既不跳动也说明「正在忙」。
+              icon: loading
+                  ? SizedBox(
+                      width: 60,
+                      height: 60,
+                      child: Center(
+                        child: SizedBox(
+                          width: 28,
+                          height: 28,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.4,
+                            valueColor: AlwaysStoppedAnimation(Colors.white),
+                          ),
+                        ),
+                      ),
+                    )
+                  // 播放/暂停切换时缩放过渡,替代生硬跳变。
+                  : AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 200),
+                      transitionBuilder: (child, animation) =>
+                          ScaleTransition(scale: animation, child: child),
+                      child: Icon(
+                        playing
+                            ? Icons.pause_circle_filled_rounded
+                            : Icons.play_circle_fill_rounded,
+                        key: ValueKey(playing),
+                      ),
+                    ),
+            );
+          },
         );
       },
     );

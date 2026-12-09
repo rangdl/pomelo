@@ -30,7 +30,10 @@ void main() {
           },
           // GestureDetector 默认只在有子绘制内容处命中；SizedBox 无绘制层，
           // 事件打不中，这里用整块铺满的 ColoredBox 提供命中的区域。
-          child: const ColoredBox(color: Colors.black, child: SizedBox.expand()),
+          child: const ColoredBox(
+            color: Colors.black,
+            child: SizedBox.expand(),
+          ),
         ),
       ),
     );

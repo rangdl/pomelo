@@ -269,6 +269,14 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
   Stream<bool> get completedStream => _player.stream.completed;
   Stream<double> get volumeStream => _player.stream.volume;
 
+  /// 播放速度流（倍速面板用）。
+  ///
+  /// 不直接暴露 mpv 的 rate 流：`setSpeed` 会把范围夹到 [minSpeed]–[maxSpeed]，
+  /// UI 侧拿到的必须是夹过之后的值，否则滑块与实际速率对不上。
+  Stream<double> get speedStream => _speedCtrl.stream;
+  final StreamController<double> _speedCtrl =
+      StreamController<double>.broadcast();
+
   /// 包一层：每次订阅先发射 [current]，再转发源流事件。
   ///
   /// [source] 必须是广播流（[positionStream] 的来源已是广播），否则多订阅者
@@ -304,6 +312,12 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
 
   Duration get position => _player.state.position;
   Duration get duration => _player.state.duration;
+
+  /// 引擎是否正在缓冲（mpv 的真实状态，非人为标记）。
+  ///
+  /// 播放按钮据此显示环形进度：取链中、以及 open 之后等首帧，mpv 都会报
+  /// buffering=true，出声后自动转 false。不需要上层再自己维护一个「加载中」。
+  bool get buffering => _player.state.buffering;
 
   /// mpv 已缓存到的位置。>0 说明链路真的通了、拿到并写进了数据。
   Duration get buffered => _player.state.buffer;
@@ -618,11 +632,20 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
 
   bool get muted => _player.state.volume <= 0;
 
+  /// 倍速的合法范围。
+  ///
+  /// 下界 0.1、上界 5.0 与播放页的倍速面板一致。mpv 本身只要求 `rate > 0`
+  /// （media_kit `setRate` 对 `<= 0` 抛 ArgumentError），这里收窄到这个区间
+  /// 只是为了和 UI 对齐：滑块能拨到的范围就是引擎真正会接受的范围。
+  static const double minSpeed = 0.1;
+  static const double maxSpeed = 5.0;
+
   /// 播放速度（1.0 为原速）；同步到通知栏的 playbackState。
   @override
   Future<void> setSpeed(double speed) async {
-    final clamped = speed.clamp(0.5, 2.0);
+    final clamped = speed.clamp(minSpeed, maxSpeed);
     await _player.setRate(clamped);
+    _speedCtrl.add(clamped);
     playbackState.add(playbackState.value.copyWith(speed: clamped));
   }
 
@@ -638,6 +661,7 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
     }
     await _positionCtrl.close();
     await _durationCtrl.close();
+    await _speedCtrl.close();
     await _player.dispose();
   }
 }
