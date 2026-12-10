@@ -7,6 +7,8 @@ import 'package:pomelo/features/backup/data/backup_repository.dart';
 import 'package:pomelo/features/backup/domain/backup_manifest.dart';
 import 'package:pomelo/features/library/data/database.dart';
 import 'package:pomelo/features/library/data/track_library_repository.dart';
+import 'package:pomelo/features/playback/data/playback_store.dart';
+import 'package:pomelo/features/playback/domain/play_mode.dart';
 import 'package:pomelo/shared/models/track.dart';
 import 'package:pomelo/shared/models/track_source.dart';
 
@@ -252,14 +254,24 @@ void main() {
   });
 
   test('播放快照从 SQLite 导出与导入', () async {
-    await db
-        .into(db.snapshots)
-        .insert(
-          SnapshotsCompanion.insert(
-            kind: 'playback',
-            payload: jsonEncode({'index': 0, 'mode': 'listLoop'}),
+    // 快照现在拆成 playback_queue / playback_cursors 两张表，
+    // 导出走 loadPlaybackSnapshot；这里直接写新表结构。
+    await savePlaybackSnapshot(
+      const PlaybackSnapshot(
+        queue: [
+          Track(
+            id: 'demo',
+            title: '演示曲目',
+            trackSources: [
+              TrackSource(id: 'demo', pluginId: 'pm:demo', sourceKey: 'kg'),
+            ],
           ),
-        );
+        ],
+        index: 0,
+        mode: PlayMode.listLoop,
+      ),
+      database: db,
+    );
 
     final bundle = await repo.export({'playback'});
     final playback = bundle.sections['playback'] as Map;
@@ -274,11 +286,25 @@ void main() {
         contains: ['playback'],
       ),
       sections: {
-        'playback': {'index': 3, 'mode': 'singleLoop'},
+        'playback': {
+          'index': 0,
+          'mode': 'singleLoop',
+          'queue': [
+            {
+              'id': 'demo',
+              'title': '演示曲目',
+              'artists': <String>[],
+              'trackSources': [
+                {'id': 'demo', 'pluginId': 'pm:demo', 'sourceKey': 'kg'},
+              ],
+            },
+          ],
+        },
       },
     );
     await repo.import(incoming);
-    final row = (await db.select(db.snapshots).get()).single;
-    expect(jsonDecode(row.payload)['mode'], 'singleLoop');
+    final restored = await loadPlaybackSnapshot(database: db);
+    expect(restored!.mode, PlayMode.singleLoop);
+    expect(restored.queue.single.id, 'demo');
   });
 }

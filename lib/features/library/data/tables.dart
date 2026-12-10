@@ -124,7 +124,15 @@ class LibraryEntries extends Table {
   Set<Column> get primaryKey => {kind, trackId};
 }
 
-/// 单行快照（播放队列 + 位置）。
+/// 单行快照（**旧格式**，v2 及之前）。
+///
+/// 播放队列与位置已拆到 [PlaybackQueue] / [PlaybackCursors]：
+/// 位置每秒变化一次，整份 JSON 重写太浪费。这张表只为两件事保留——
+/// 1. v2 → v3 的迁移源；
+/// 2. 回退旧版本 App 时还能读到播放上下文。
+///
+/// **运行时不再写它**；只有 `JsonToSqliteMigrator` 会在首次升级时写一行，
+/// 由 `loadPlaybackSnapshot` 读到后回填到新表。
 @DataClassName('SnapshotRow')
 class Snapshots extends Table {
   /// 目前只有 `playback`。
@@ -135,6 +143,47 @@ class Snapshots extends Table {
 
   @override
   Set<Column> get primaryKey => {kind};
+}
+
+/// 播放队列：一条记录一首，按 [position] 升序。
+///
+/// 只在**队列结构变化**（加歌、删歌、排序、清空）时整体重写；
+/// 播放位置的高频变化落在 [PlaybackCursors]，不碰这张表。
+@DataClassName('PlaybackQueueRow')
+class PlaybackQueue extends Table {
+  /// 队列下标，0 开始连续。
+  IntColumn get position => integer()();
+
+  /// 曲目 JSON（`trackToJson()`）。
+  TextColumn get trackJson => text()();
+
+  @override
+  Set<Column> get primaryKey => {position};
+}
+
+/// 播放游标：单行（[id] 恒为 1）。
+///
+/// 拆出来的唯一理由：它每秒变一次，而队列几乎不变。写它只动 4 个整数，
+/// 不序列化任何 JSON。
+@DataClassName('PlaybackCursorRow')
+class PlaybackCursors extends Table {
+  /// 单行表哨兵值，恒为 1。
+  IntColumn get id => integer()();
+
+  /// 当前曲目在队列中的下标。
+  IntColumn get queueIndex => integer()();
+
+  /// 当前播放位置（毫秒）。
+  IntColumn get positionMs => integer()();
+
+  /// 引擎解析出的总时长（毫秒）；未知为 null。
+  IntColumn get durationMs => integer().nullable()();
+
+  /// `PlayMode.name`。
+  TextColumn get mode => text()();
+
+  @override
+  Set<Column> get primaryKey => {id};
 }
 
 /// 插件记录，整条 JSON。

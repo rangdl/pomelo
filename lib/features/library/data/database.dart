@@ -22,6 +22,8 @@ part 'database.g.dart';
     TrackSearchKeys,
     LibraryEntries,
     Snapshots,
+    PlaybackQueue,
+    PlaybackCursors,
     Plugins,
     Meta,
   ],
@@ -48,7 +50,7 @@ class LibraryDatabase extends _$LibraryDatabase {
   }
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   /// 建表 + 索引。drift 的 `MigrationStrategy.onCreate` 默认按表定义建表，
   /// 这里额外补上手工索引（只在查询性能关键处建）。
@@ -67,6 +69,17 @@ class LibraryDatabase extends _$LibraryDatabase {
           'UPDATE plugins SET position = '
           '(SELECT COUNT(*) FROM plugins AS p2 WHERE p2.id < plugins.id)',
         );
+      }
+      // v2 → v3：播放快照拆表（位置每秒变一次，整份 JSON 重写太浪费）。
+      //
+      // 旧行**保留不删**：回退旧版本的用户仍能读到自己的播放上下文
+      // （与 docs/pitfalls.md §13 的教训一致——不要为了「干净」把旧数据
+      // 变成不可回退）。新表的首次回填由 `loadPlaybackSnapshot` 的懒迁移
+      // 负责，这里只建表：迁移里读 JSON 需要 Track 解析器，而数据库层
+      // 不该依赖插件兼容层。
+      if (from < 3) {
+        await m.createTable(playbackQueue);
+        await m.createTable(playbackCursors);
       }
     },
   );

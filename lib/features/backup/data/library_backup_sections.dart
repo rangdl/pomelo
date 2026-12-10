@@ -6,6 +6,7 @@ import '../../../shared/models/track.dart';
 import '../../../shared/models/track_source.dart';
 import '../../plugins/compat/track_adapter.dart';
 import '../../library/data/database.dart';
+import '../../playback/data/playback_store.dart';
 
 /// 备份用的「section ↔ SQLite」双向转换。
 ///
@@ -51,12 +52,14 @@ class LibraryBackupSections {
   }
 
   /// 播放快照导出：原样返回 `PlaybackSnapshot.toJson()` 的对象。
+  ///
+  /// 队列与位置在库里已拆成两张表（`playback_queue` / `playback_cursors`），
+  /// 但**备份包的 JSON 形状保持不变**——旧版本 App 仍能恢复，用户换版本
+  /// 不会丢播放上下文。运行时与备份共用同一个 `PlaybackSnapshot` 模型，
+  /// 不做两套读取（见 docs/pitfalls.md §13）。
   Future<Map<String, dynamic>?> exportPlayback() async {
-    final row = await (_db.select(
-      _db.snapshots,
-    )..where((s) => s.kind.equals('playback'))).getSingleOrNull();
-    if (row == null) return null;
-    return _decodeMap(row.payload);
+    final snapshot = await loadPlaybackSnapshot(database: _db);
+    return snapshot?.toJson();
   }
 
   // ---- 导入 ----
@@ -124,7 +127,14 @@ class LibraryBackupSections {
   }
 
   /// 覆盖播放快照。
+  ///
+  /// 走与运行时相同的 `PlaybackSnapshot` 模型写入拆表结构；同时保留旧
+  /// `snapshots` 行，回退旧版本时仍能读到。
   Future<void> importPlayback(Map<String, dynamic> payload) async {
+    final snapshot = PlaybackSnapshot.fromJson(payload);
+    if (snapshot == null) return;
+    await savePlaybackSnapshot(snapshot, database: _db);
+    // 旧版本读的是这一行；写上成本极低，只在恢复备份时发生。
     await _db
         .into(_db.snapshots)
         .insertOnConflictUpdate(

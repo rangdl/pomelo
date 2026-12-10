@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:drift/drift.dart';
+
 import '../../../shared/models/track.dart';
 import '../../library/data/database.dart';
 import '../../plugins/compat/track_adapter.dart';
@@ -16,6 +18,9 @@ import '../domain/play_mode.dart';
 /// [duration] 是上次**实际播放时**引擎解析出的总时长。有些插件（如酷狗）
 /// 返回的条目本身不带时长，重启后既没有引擎也没有元信息，总时长就会显示
 /// 00:00；把它一并存下来，冷启动恢复时才有可用值。
+///
+/// 落盘结构见 `PlaybackQueue` / `PlaybackCursors` 两张表；本类只作为
+/// **内存模型与备份交换格式**存在（备份包的 JSON 形状保持不变）。
 class PlaybackSnapshot {
   const PlaybackSnapshot({
     required this.queue,
@@ -55,7 +60,11 @@ class PlaybackSnapshot {
       final map = <String, dynamic>{
         for (final e in entry.entries) '${e.key}': e.value,
       };
-      queue.add(trackFromStored(map));
+      try {
+        queue.add(trackFromStored(map));
+      } catch (_) {
+        // 单条损坏跳过：一条坏数据不该让整份恢复失败。
+      }
     }
     if (queue.isEmpty) return null;
     final index = (json['index'] is int)
@@ -80,14 +89,173 @@ class PlaybackSnapshot {
   }
 }
 
+/// 单行游标的哨兵主键。
+const int _cursorId = 1;
+
 /// 读取上次的播放快照；不存在或损坏时返回 null。
 ///
-/// 数据在 `library.sqlite` 的 `snapshots` 表里（`kind='playback'`）。
-/// 曾经是 `playback_state.json` 文件，与备份各读各的，恢复后看不见。
+/// 数据在 `library.sqlite` 里，拆成两张表：
+/// - `playback_queue`：队列，按 `position` 排序；
+/// - `playback_cursors`：单行，索引 / 位置 / 时长 / 模式。
+///
+/// **兼容旧格式**：v2 及之前整份 JSON 存在 `snapshots(kind='playback')`。
+/// 新表没有游标时回落到旧行，读到后顺手回填到新表（懒迁移）。这样
+/// `JsonToSqliteMigrator` 在库升级**之后**才写入的旧快照也能被接住——
+/// 它写入时新表已经建好、但还没有数据。
 Future<PlaybackSnapshot?> loadPlaybackSnapshot({
   LibraryDatabase? database,
 }) async {
   final db = database ?? await LibraryDatabase.open();
+
+  final cursor = await (db.select(
+    db.playbackCursors,
+  )..where((c) => c.id.equals(_cursorId))).getSingleOrNull();
+  if (cursor != null) {
+    final rows = await (db.select(
+      db.playbackQueue,
+    )..orderBy([(r) => OrderingTerm.asc(r.position)])).get();
+    final queue = <Track>[];
+    for (final row in rows) {
+      try {
+        final decoded = jsonDecode(row.trackJson);
+        if (decoded is! Map) continue;
+        queue.add(
+          trackFromStored(<String, dynamic>{
+            for (final e in decoded.entries) '${e.key}': e.value,
+          }),
+        );
+      } catch (_) {
+        // 单条损坏跳过，不让整份恢复失败。
+      }
+    }
+    if (queue.isNotEmpty) {
+      return PlaybackSnapshot(
+        queue: queue,
+        index: cursor.queueIndex.clamp(0, queue.length - 1),
+        mode: PlayMode.values.firstWhere(
+          (m) => m.name == cursor.mode,
+          orElse: () => PlayMode.listLoop,
+        ),
+        position: Duration(
+          milliseconds: cursor.positionMs < 0 ? 0 : cursor.positionMs,
+        ),
+        duration: cursor.durationMs == null || cursor.durationMs! <= 0
+            ? null
+            : Duration(milliseconds: cursor.durationMs!),
+      );
+    }
+  }
+
+  // 新表没有数据：回落到旧格式，并回填。
+  final legacy = await _loadLegacySnapshot(db);
+  if (legacy == null) return null;
+  await _backfill(db, legacy);
+  return legacy;
+}
+
+/// 保存整份快照：队列 + 游标一次性写入。
+///
+/// 备份恢复等「低频、要求原子」的场合用它；运行期的高频位置变化请用
+/// [savePlaybackCursor]，不要整份重写。
+Future<void> savePlaybackSnapshot(
+  PlaybackSnapshot snapshot, {
+  LibraryDatabase? database,
+}) async {
+  final db = database ?? await LibraryDatabase.open();
+  await db.transaction(() async {
+    await _replaceQueue(db, snapshot.queue);
+    await _writeCursor(
+      db,
+      queueIndex: snapshot.index,
+      position: snapshot.position,
+      duration: snapshot.duration,
+      mode: snapshot.mode,
+    );
+  });
+}
+
+/// 只写队列结构（加歌 / 删歌 / 排序 / 清空）。
+///
+/// 用事务「先删后插」：中途失败不会留下半新半旧的队列。
+Future<void> savePlaybackQueue(
+  List<Track> queue, {
+  LibraryDatabase? database,
+}) async {
+  final db = database ?? await LibraryDatabase.open();
+  await db.transaction(() => _replaceQueue(db, queue));
+}
+
+/// 只写播放游标（索引 / 位置 / 时长 / 模式）。
+///
+/// 每次只动一行整数，不序列化任何 JSON——这是拆表的核心收益。
+Future<void> savePlaybackCursor({
+  required int queueIndex,
+  required Duration position,
+  Duration? duration,
+  required PlayMode mode,
+  LibraryDatabase? database,
+}) async {
+  final db = database ?? await LibraryDatabase.open();
+  await _writeCursor(
+    db,
+    queueIndex: queueIndex,
+    position: position,
+    duration: duration,
+    mode: mode,
+  );
+}
+
+/// 清空播放上下文（用户主动清空队列）。
+Future<void> clearPlaybackSnapshot({LibraryDatabase? database}) async {
+  final db = database ?? await LibraryDatabase.open();
+  await db.transaction(() async {
+    await db.delete(db.playbackQueue).go();
+    await db.delete(db.playbackCursors).go();
+    await (db.delete(
+      db.snapshots,
+    )..where((s) => s.kind.equals('playback'))).go();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 内部
+// ---------------------------------------------------------------------------
+
+Future<void> _replaceQueue(LibraryDatabase db, List<Track> queue) async {
+  await db.delete(db.playbackQueue).go();
+  if (queue.isEmpty) return;
+  await db.batch((batch) {
+    batch.insertAll(db.playbackQueue, [
+      for (var i = 0; i < queue.length; i++)
+        PlaybackQueueCompanion.insert(
+          position: Value(i),
+          trackJson: jsonEncode(trackToJson(queue[i])),
+        ),
+    ]);
+  });
+}
+
+Future<void> _writeCursor(
+  LibraryDatabase db, {
+  required int queueIndex,
+  required Duration position,
+  required Duration? duration,
+  required PlayMode mode,
+}) {
+  return db
+      .into(db.playbackCursors)
+      .insertOnConflictUpdate(
+        PlaybackCursorsCompanion.insert(
+          id: const Value(_cursorId),
+          queueIndex: queueIndex,
+          positionMs: position.inMilliseconds,
+          durationMs: Value(duration?.inMilliseconds),
+          mode: mode.name,
+        ),
+      );
+}
+
+Future<PlaybackSnapshot?> _loadLegacySnapshot(LibraryDatabase db) async {
   final row = await (db.select(
     db.snapshots,
   )..where((s) => s.kind.equals('playback'))).getSingleOrNull();
@@ -97,18 +265,20 @@ Future<PlaybackSnapshot?> loadPlaybackSnapshot({
   return PlaybackSnapshot.fromJson(Map<String, dynamic>.from(decoded));
 }
 
-/// 保存播放快照（失败静默，不影响本次会话）。
-Future<void> savePlaybackSnapshot(
-  PlaybackSnapshot snapshot, {
-  LibraryDatabase? database,
-}) async {
-  final db = database ?? await LibraryDatabase.open();
-  await db
-      .into(db.snapshots)
-      .insertOnConflictUpdate(
-        SnapshotsCompanion.insert(
-          kind: 'playback',
-          payload: jsonEncode(snapshot.toJson()),
-        ),
+/// 把旧格式快照回填到新表；失败不影响本次读取。
+Future<void> _backfill(LibraryDatabase db, PlaybackSnapshot snapshot) async {
+  try {
+    await db.transaction(() async {
+      await _replaceQueue(db, snapshot.queue);
+      await _writeCursor(
+        db,
+        queueIndex: snapshot.index,
+        position: snapshot.position,
+        duration: snapshot.duration,
+        mode: snapshot.mode,
       );
+    });
+  } catch (_) {
+    // 回填是优化项：失败时下次读取仍会走旧行。
+  }
 }

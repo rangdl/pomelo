@@ -2671,6 +2671,577 @@ class SnapshotsCompanion extends UpdateCompanion<SnapshotRow> {
   }
 }
 
+class $PlaybackQueueTable extends PlaybackQueue
+    with TableInfo<$PlaybackQueueTable, PlaybackQueueRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $PlaybackQueueTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _positionMeta = const VerificationMeta(
+    'position',
+  );
+  @override
+  late final GeneratedColumn<int> position = GeneratedColumn<int>(
+    'position',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _trackJsonMeta = const VerificationMeta(
+    'trackJson',
+  );
+  @override
+  late final GeneratedColumn<String> trackJson = GeneratedColumn<String>(
+    'track_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [position, trackJson];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'playback_queue';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<PlaybackQueueRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('position')) {
+      context.handle(
+        _positionMeta,
+        position.isAcceptableOrUnknown(data['position']!, _positionMeta),
+      );
+    }
+    if (data.containsKey('track_json')) {
+      context.handle(
+        _trackJsonMeta,
+        trackJson.isAcceptableOrUnknown(data['track_json']!, _trackJsonMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_trackJsonMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {position};
+  @override
+  PlaybackQueueRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return PlaybackQueueRow(
+      position: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}position'],
+      )!,
+      trackJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}track_json'],
+      )!,
+    );
+  }
+
+  @override
+  $PlaybackQueueTable createAlias(String alias) {
+    return $PlaybackQueueTable(attachedDatabase, alias);
+  }
+}
+
+class PlaybackQueueRow extends DataClass
+    implements Insertable<PlaybackQueueRow> {
+  /// 队列下标，0 开始连续。
+  final int position;
+
+  /// 曲目 JSON（`trackToJson()`）。
+  final String trackJson;
+  const PlaybackQueueRow({required this.position, required this.trackJson});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['position'] = Variable<int>(position);
+    map['track_json'] = Variable<String>(trackJson);
+    return map;
+  }
+
+  PlaybackQueueCompanion toCompanion(bool nullToAbsent) {
+    return PlaybackQueueCompanion(
+      position: Value(position),
+      trackJson: Value(trackJson),
+    );
+  }
+
+  factory PlaybackQueueRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return PlaybackQueueRow(
+      position: serializer.fromJson<int>(json['position']),
+      trackJson: serializer.fromJson<String>(json['trackJson']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'position': serializer.toJson<int>(position),
+      'trackJson': serializer.toJson<String>(trackJson),
+    };
+  }
+
+  PlaybackQueueRow copyWith({int? position, String? trackJson}) =>
+      PlaybackQueueRow(
+        position: position ?? this.position,
+        trackJson: trackJson ?? this.trackJson,
+      );
+  PlaybackQueueRow copyWithCompanion(PlaybackQueueCompanion data) {
+    return PlaybackQueueRow(
+      position: data.position.present ? data.position.value : this.position,
+      trackJson: data.trackJson.present ? data.trackJson.value : this.trackJson,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PlaybackQueueRow(')
+          ..write('position: $position, ')
+          ..write('trackJson: $trackJson')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(position, trackJson);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is PlaybackQueueRow &&
+          other.position == this.position &&
+          other.trackJson == this.trackJson);
+}
+
+class PlaybackQueueCompanion extends UpdateCompanion<PlaybackQueueRow> {
+  final Value<int> position;
+  final Value<String> trackJson;
+  const PlaybackQueueCompanion({
+    this.position = const Value.absent(),
+    this.trackJson = const Value.absent(),
+  });
+  PlaybackQueueCompanion.insert({
+    this.position = const Value.absent(),
+    required String trackJson,
+  }) : trackJson = Value(trackJson);
+  static Insertable<PlaybackQueueRow> custom({
+    Expression<int>? position,
+    Expression<String>? trackJson,
+  }) {
+    return RawValuesInsertable({
+      if (position != null) 'position': position,
+      if (trackJson != null) 'track_json': trackJson,
+    });
+  }
+
+  PlaybackQueueCompanion copyWith({
+    Value<int>? position,
+    Value<String>? trackJson,
+  }) {
+    return PlaybackQueueCompanion(
+      position: position ?? this.position,
+      trackJson: trackJson ?? this.trackJson,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (position.present) {
+      map['position'] = Variable<int>(position.value);
+    }
+    if (trackJson.present) {
+      map['track_json'] = Variable<String>(trackJson.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PlaybackQueueCompanion(')
+          ..write('position: $position, ')
+          ..write('trackJson: $trackJson')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $PlaybackCursorsTable extends PlaybackCursors
+    with TableInfo<$PlaybackCursorsTable, PlaybackCursorRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $PlaybackCursorsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _queueIndexMeta = const VerificationMeta(
+    'queueIndex',
+  );
+  @override
+  late final GeneratedColumn<int> queueIndex = GeneratedColumn<int>(
+    'queue_index',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _positionMsMeta = const VerificationMeta(
+    'positionMs',
+  );
+  @override
+  late final GeneratedColumn<int> positionMs = GeneratedColumn<int>(
+    'position_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _durationMsMeta = const VerificationMeta(
+    'durationMs',
+  );
+  @override
+  late final GeneratedColumn<int> durationMs = GeneratedColumn<int>(
+    'duration_ms',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _modeMeta = const VerificationMeta('mode');
+  @override
+  late final GeneratedColumn<String> mode = GeneratedColumn<String>(
+    'mode',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    queueIndex,
+    positionMs,
+    durationMs,
+    mode,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'playback_cursors';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<PlaybackCursorRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('queue_index')) {
+      context.handle(
+        _queueIndexMeta,
+        queueIndex.isAcceptableOrUnknown(data['queue_index']!, _queueIndexMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_queueIndexMeta);
+    }
+    if (data.containsKey('position_ms')) {
+      context.handle(
+        _positionMsMeta,
+        positionMs.isAcceptableOrUnknown(data['position_ms']!, _positionMsMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_positionMsMeta);
+    }
+    if (data.containsKey('duration_ms')) {
+      context.handle(
+        _durationMsMeta,
+        durationMs.isAcceptableOrUnknown(data['duration_ms']!, _durationMsMeta),
+      );
+    }
+    if (data.containsKey('mode')) {
+      context.handle(
+        _modeMeta,
+        mode.isAcceptableOrUnknown(data['mode']!, _modeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_modeMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  PlaybackCursorRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return PlaybackCursorRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      queueIndex: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}queue_index'],
+      )!,
+      positionMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}position_ms'],
+      )!,
+      durationMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}duration_ms'],
+      ),
+      mode: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}mode'],
+      )!,
+    );
+  }
+
+  @override
+  $PlaybackCursorsTable createAlias(String alias) {
+    return $PlaybackCursorsTable(attachedDatabase, alias);
+  }
+}
+
+class PlaybackCursorRow extends DataClass
+    implements Insertable<PlaybackCursorRow> {
+  /// 单行表哨兵值，恒为 1。
+  final int id;
+
+  /// 当前曲目在队列中的下标。
+  final int queueIndex;
+
+  /// 当前播放位置（毫秒）。
+  final int positionMs;
+
+  /// 引擎解析出的总时长（毫秒）；未知为 null。
+  final int? durationMs;
+
+  /// `PlayMode.name`。
+  final String mode;
+  const PlaybackCursorRow({
+    required this.id,
+    required this.queueIndex,
+    required this.positionMs,
+    this.durationMs,
+    required this.mode,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['queue_index'] = Variable<int>(queueIndex);
+    map['position_ms'] = Variable<int>(positionMs);
+    if (!nullToAbsent || durationMs != null) {
+      map['duration_ms'] = Variable<int>(durationMs);
+    }
+    map['mode'] = Variable<String>(mode);
+    return map;
+  }
+
+  PlaybackCursorsCompanion toCompanion(bool nullToAbsent) {
+    return PlaybackCursorsCompanion(
+      id: Value(id),
+      queueIndex: Value(queueIndex),
+      positionMs: Value(positionMs),
+      durationMs: durationMs == null && nullToAbsent
+          ? const Value.absent()
+          : Value(durationMs),
+      mode: Value(mode),
+    );
+  }
+
+  factory PlaybackCursorRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return PlaybackCursorRow(
+      id: serializer.fromJson<int>(json['id']),
+      queueIndex: serializer.fromJson<int>(json['queueIndex']),
+      positionMs: serializer.fromJson<int>(json['positionMs']),
+      durationMs: serializer.fromJson<int?>(json['durationMs']),
+      mode: serializer.fromJson<String>(json['mode']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'queueIndex': serializer.toJson<int>(queueIndex),
+      'positionMs': serializer.toJson<int>(positionMs),
+      'durationMs': serializer.toJson<int?>(durationMs),
+      'mode': serializer.toJson<String>(mode),
+    };
+  }
+
+  PlaybackCursorRow copyWith({
+    int? id,
+    int? queueIndex,
+    int? positionMs,
+    Value<int?> durationMs = const Value.absent(),
+    String? mode,
+  }) => PlaybackCursorRow(
+    id: id ?? this.id,
+    queueIndex: queueIndex ?? this.queueIndex,
+    positionMs: positionMs ?? this.positionMs,
+    durationMs: durationMs.present ? durationMs.value : this.durationMs,
+    mode: mode ?? this.mode,
+  );
+  PlaybackCursorRow copyWithCompanion(PlaybackCursorsCompanion data) {
+    return PlaybackCursorRow(
+      id: data.id.present ? data.id.value : this.id,
+      queueIndex: data.queueIndex.present
+          ? data.queueIndex.value
+          : this.queueIndex,
+      positionMs: data.positionMs.present
+          ? data.positionMs.value
+          : this.positionMs,
+      durationMs: data.durationMs.present
+          ? data.durationMs.value
+          : this.durationMs,
+      mode: data.mode.present ? data.mode.value : this.mode,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PlaybackCursorRow(')
+          ..write('id: $id, ')
+          ..write('queueIndex: $queueIndex, ')
+          ..write('positionMs: $positionMs, ')
+          ..write('durationMs: $durationMs, ')
+          ..write('mode: $mode')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(id, queueIndex, positionMs, durationMs, mode);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is PlaybackCursorRow &&
+          other.id == this.id &&
+          other.queueIndex == this.queueIndex &&
+          other.positionMs == this.positionMs &&
+          other.durationMs == this.durationMs &&
+          other.mode == this.mode);
+}
+
+class PlaybackCursorsCompanion extends UpdateCompanion<PlaybackCursorRow> {
+  final Value<int> id;
+  final Value<int> queueIndex;
+  final Value<int> positionMs;
+  final Value<int?> durationMs;
+  final Value<String> mode;
+  const PlaybackCursorsCompanion({
+    this.id = const Value.absent(),
+    this.queueIndex = const Value.absent(),
+    this.positionMs = const Value.absent(),
+    this.durationMs = const Value.absent(),
+    this.mode = const Value.absent(),
+  });
+  PlaybackCursorsCompanion.insert({
+    this.id = const Value.absent(),
+    required int queueIndex,
+    required int positionMs,
+    this.durationMs = const Value.absent(),
+    required String mode,
+  }) : queueIndex = Value(queueIndex),
+       positionMs = Value(positionMs),
+       mode = Value(mode);
+  static Insertable<PlaybackCursorRow> custom({
+    Expression<int>? id,
+    Expression<int>? queueIndex,
+    Expression<int>? positionMs,
+    Expression<int>? durationMs,
+    Expression<String>? mode,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (queueIndex != null) 'queue_index': queueIndex,
+      if (positionMs != null) 'position_ms': positionMs,
+      if (durationMs != null) 'duration_ms': durationMs,
+      if (mode != null) 'mode': mode,
+    });
+  }
+
+  PlaybackCursorsCompanion copyWith({
+    Value<int>? id,
+    Value<int>? queueIndex,
+    Value<int>? positionMs,
+    Value<int?>? durationMs,
+    Value<String>? mode,
+  }) {
+    return PlaybackCursorsCompanion(
+      id: id ?? this.id,
+      queueIndex: queueIndex ?? this.queueIndex,
+      positionMs: positionMs ?? this.positionMs,
+      durationMs: durationMs ?? this.durationMs,
+      mode: mode ?? this.mode,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (queueIndex.present) {
+      map['queue_index'] = Variable<int>(queueIndex.value);
+    }
+    if (positionMs.present) {
+      map['position_ms'] = Variable<int>(positionMs.value);
+    }
+    if (durationMs.present) {
+      map['duration_ms'] = Variable<int>(durationMs.value);
+    }
+    if (mode.present) {
+      map['mode'] = Variable<String>(mode.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PlaybackCursorsCompanion(')
+          ..write('id: $id, ')
+          ..write('queueIndex: $queueIndex, ')
+          ..write('positionMs: $positionMs, ')
+          ..write('durationMs: $durationMs, ')
+          ..write('mode: $mode')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $PluginsTable extends Plugins with TableInfo<$PluginsTable, PluginRow> {
   @override
   final GeneratedDatabase attachedDatabase;
@@ -3199,6 +3770,10 @@ abstract class _$LibraryDatabase extends GeneratedDatabase {
   );
   late final $LibraryEntriesTable libraryEntries = $LibraryEntriesTable(this);
   late final $SnapshotsTable snapshots = $SnapshotsTable(this);
+  late final $PlaybackQueueTable playbackQueue = $PlaybackQueueTable(this);
+  late final $PlaybackCursorsTable playbackCursors = $PlaybackCursorsTable(
+    this,
+  );
   late final $PluginsTable plugins = $PluginsTable(this);
   late final $MetaTable meta = $MetaTable(this);
   @override
@@ -3212,6 +3787,8 @@ abstract class _$LibraryDatabase extends GeneratedDatabase {
     trackSearchKeys,
     libraryEntries,
     snapshots,
+    playbackQueue,
+    playbackCursors,
     plugins,
     meta,
   ];
@@ -5519,6 +6096,381 @@ typedef $$SnapshotsTableProcessedTableManager =
       SnapshotRow,
       PrefetchHooks Function()
     >;
+typedef $$PlaybackQueueTableCreateCompanionBuilder =
+    PlaybackQueueCompanion Function({
+      Value<int> position,
+      required String trackJson,
+    });
+typedef $$PlaybackQueueTableUpdateCompanionBuilder =
+    PlaybackQueueCompanion Function({
+      Value<int> position,
+      Value<String> trackJson,
+    });
+
+class $$PlaybackQueueTableFilterComposer
+    extends Composer<_$LibraryDatabase, $PlaybackQueueTable> {
+  $$PlaybackQueueTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get position => $composableBuilder(
+    column: $table.position,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get trackJson => $composableBuilder(
+    column: $table.trackJson,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$PlaybackQueueTableOrderingComposer
+    extends Composer<_$LibraryDatabase, $PlaybackQueueTable> {
+  $$PlaybackQueueTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get position => $composableBuilder(
+    column: $table.position,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get trackJson => $composableBuilder(
+    column: $table.trackJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$PlaybackQueueTableAnnotationComposer
+    extends Composer<_$LibraryDatabase, $PlaybackQueueTable> {
+  $$PlaybackQueueTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get position =>
+      $composableBuilder(column: $table.position, builder: (column) => column);
+
+  GeneratedColumn<String> get trackJson =>
+      $composableBuilder(column: $table.trackJson, builder: (column) => column);
+}
+
+class $$PlaybackQueueTableTableManager
+    extends
+        RootTableManager<
+          _$LibraryDatabase,
+          $PlaybackQueueTable,
+          PlaybackQueueRow,
+          $$PlaybackQueueTableFilterComposer,
+          $$PlaybackQueueTableOrderingComposer,
+          $$PlaybackQueueTableAnnotationComposer,
+          $$PlaybackQueueTableCreateCompanionBuilder,
+          $$PlaybackQueueTableUpdateCompanionBuilder,
+          (
+            PlaybackQueueRow,
+            BaseReferences<
+              _$LibraryDatabase,
+              $PlaybackQueueTable,
+              PlaybackQueueRow
+            >,
+          ),
+          PlaybackQueueRow,
+          PrefetchHooks Function()
+        > {
+  $$PlaybackQueueTableTableManager(
+    _$LibraryDatabase db,
+    $PlaybackQueueTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$PlaybackQueueTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$PlaybackQueueTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$PlaybackQueueTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> position = const Value.absent(),
+                Value<String> trackJson = const Value.absent(),
+              }) => PlaybackQueueCompanion(
+                position: position,
+                trackJson: trackJson,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> position = const Value.absent(),
+                required String trackJson,
+              }) => PlaybackQueueCompanion.insert(
+                position: position,
+                trackJson: trackJson,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$PlaybackQueueTable, PlaybackQueueRow>(table),
+                  BaseReferences<
+                    _$LibraryDatabase,
+                    $PlaybackQueueTable,
+                    PlaybackQueueRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$PlaybackQueueTableProcessedTableManager =
+    ProcessedTableManager<
+      _$LibraryDatabase,
+      $PlaybackQueueTable,
+      PlaybackQueueRow,
+      $$PlaybackQueueTableFilterComposer,
+      $$PlaybackQueueTableOrderingComposer,
+      $$PlaybackQueueTableAnnotationComposer,
+      $$PlaybackQueueTableCreateCompanionBuilder,
+      $$PlaybackQueueTableUpdateCompanionBuilder,
+      (
+        PlaybackQueueRow,
+        BaseReferences<
+          _$LibraryDatabase,
+          $PlaybackQueueTable,
+          PlaybackQueueRow
+        >,
+      ),
+      PlaybackQueueRow,
+      PrefetchHooks Function()
+    >;
+typedef $$PlaybackCursorsTableCreateCompanionBuilder =
+    PlaybackCursorsCompanion Function({
+      Value<int> id,
+      required int queueIndex,
+      required int positionMs,
+      Value<int?> durationMs,
+      required String mode,
+    });
+typedef $$PlaybackCursorsTableUpdateCompanionBuilder =
+    PlaybackCursorsCompanion Function({
+      Value<int> id,
+      Value<int> queueIndex,
+      Value<int> positionMs,
+      Value<int?> durationMs,
+      Value<String> mode,
+    });
+
+class $$PlaybackCursorsTableFilterComposer
+    extends Composer<_$LibraryDatabase, $PlaybackCursorsTable> {
+  $$PlaybackCursorsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get queueIndex => $composableBuilder(
+    column: $table.queueIndex,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get positionMs => $composableBuilder(
+    column: $table.positionMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get durationMs => $composableBuilder(
+    column: $table.durationMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get mode => $composableBuilder(
+    column: $table.mode,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$PlaybackCursorsTableOrderingComposer
+    extends Composer<_$LibraryDatabase, $PlaybackCursorsTable> {
+  $$PlaybackCursorsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get queueIndex => $composableBuilder(
+    column: $table.queueIndex,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get positionMs => $composableBuilder(
+    column: $table.positionMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get durationMs => $composableBuilder(
+    column: $table.durationMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get mode => $composableBuilder(
+    column: $table.mode,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$PlaybackCursorsTableAnnotationComposer
+    extends Composer<_$LibraryDatabase, $PlaybackCursorsTable> {
+  $$PlaybackCursorsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<int> get queueIndex => $composableBuilder(
+    column: $table.queueIndex,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get positionMs => $composableBuilder(
+    column: $table.positionMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get durationMs => $composableBuilder(
+    column: $table.durationMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get mode =>
+      $composableBuilder(column: $table.mode, builder: (column) => column);
+}
+
+class $$PlaybackCursorsTableTableManager
+    extends
+        RootTableManager<
+          _$LibraryDatabase,
+          $PlaybackCursorsTable,
+          PlaybackCursorRow,
+          $$PlaybackCursorsTableFilterComposer,
+          $$PlaybackCursorsTableOrderingComposer,
+          $$PlaybackCursorsTableAnnotationComposer,
+          $$PlaybackCursorsTableCreateCompanionBuilder,
+          $$PlaybackCursorsTableUpdateCompanionBuilder,
+          (
+            PlaybackCursorRow,
+            BaseReferences<
+              _$LibraryDatabase,
+              $PlaybackCursorsTable,
+              PlaybackCursorRow
+            >,
+          ),
+          PlaybackCursorRow,
+          PrefetchHooks Function()
+        > {
+  $$PlaybackCursorsTableTableManager(
+    _$LibraryDatabase db,
+    $PlaybackCursorsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$PlaybackCursorsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$PlaybackCursorsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$PlaybackCursorsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<int> queueIndex = const Value.absent(),
+                Value<int> positionMs = const Value.absent(),
+                Value<int?> durationMs = const Value.absent(),
+                Value<String> mode = const Value.absent(),
+              }) => PlaybackCursorsCompanion(
+                id: id,
+                queueIndex: queueIndex,
+                positionMs: positionMs,
+                durationMs: durationMs,
+                mode: mode,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required int queueIndex,
+                required int positionMs,
+                Value<int?> durationMs = const Value.absent(),
+                required String mode,
+              }) => PlaybackCursorsCompanion.insert(
+                id: id,
+                queueIndex: queueIndex,
+                positionMs: positionMs,
+                durationMs: durationMs,
+                mode: mode,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$PlaybackCursorsTable, PlaybackCursorRow>(table),
+                  BaseReferences<
+                    _$LibraryDatabase,
+                    $PlaybackCursorsTable,
+                    PlaybackCursorRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$PlaybackCursorsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$LibraryDatabase,
+      $PlaybackCursorsTable,
+      PlaybackCursorRow,
+      $$PlaybackCursorsTableFilterComposer,
+      $$PlaybackCursorsTableOrderingComposer,
+      $$PlaybackCursorsTableAnnotationComposer,
+      $$PlaybackCursorsTableCreateCompanionBuilder,
+      $$PlaybackCursorsTableUpdateCompanionBuilder,
+      (
+        PlaybackCursorRow,
+        BaseReferences<
+          _$LibraryDatabase,
+          $PlaybackCursorsTable,
+          PlaybackCursorRow
+        >,
+      ),
+      PlaybackCursorRow,
+      PrefetchHooks Function()
+    >;
 typedef $$PluginsTableCreateCompanionBuilder = PluginsCompanion Function({
   required String id,
   required String payload,
@@ -5854,6 +6806,10 @@ class $LibraryDatabaseManager {
       $$LibraryEntriesTableTableManager(_db, _db.libraryEntries);
   $$SnapshotsTableTableManager get snapshots =>
       $$SnapshotsTableTableManager(_db, _db.snapshots);
+  $$PlaybackQueueTableTableManager get playbackQueue =>
+      $$PlaybackQueueTableTableManager(_db, _db.playbackQueue);
+  $$PlaybackCursorsTableTableManager get playbackCursors =>
+      $$PlaybackCursorsTableTableManager(_db, _db.playbackCursors);
   $$PluginsTableTableManager get plugins =>
       $$PluginsTableTableManager(_db, _db.plugins);
   $$MetaTableTableManager get meta => $$MetaTableTableManager(_db, _db.meta);
