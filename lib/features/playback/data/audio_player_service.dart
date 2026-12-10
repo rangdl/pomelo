@@ -11,6 +11,7 @@ import 'package:media_kit/media_kit.dart';
 
 import '../../../shared/logging/app_logger.dart';
 import '../../../shared/settings/lock_screen_lyric.dart';
+import '../domain/media_item_duration_sync.dart';
 import '../domain/playback_progress_gate.dart';
 import 'duck_volume_controller.dart';
 import 'equalizer_backend.dart';
@@ -411,6 +412,7 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
     _subs.add(
       _player.stream.duration.listen((v) {
         _durationCtrl.add(v);
+        _syncMediaItemDuration();
         _broadcastState();
       }),
     );
@@ -545,6 +547,9 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
       _loadedId = meta?.id;
       // 引擎里已有真实媒体：恢复进度不再需要兜底。
       clearResumeState();
+      // 时长事件可能早于 _loadedId 就位（被上面那道闸挡掉了），这里补一次：
+      // 系统媒体控制的时间轴端点依赖 MediaItem.duration，缺了进度条就拖不动。
+      _syncMediaItemDuration();
     } catch (e) {
       _loadedId = null;
       AppLogger.instance.error(
@@ -588,6 +593,39 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
   /// [mode] 为 off 时恢复原始「歌名 / 歌手」；[title] 把歌词放歌名位置、
   /// 歌手位置显示「歌名 - 歌手」；[artist] 反之。歌词行未变化时不更新。
   /// 仅 iOS 有实际效果（Android 通知栏布局由系统决定）。
+  /// 把 mpv 解析出的真实时长补回 [mediaItem]。
+  ///
+  /// 系统媒体控制（Windows SMTC、Android 通知、iOS 锁屏）的时间轴端点
+  /// 只认 `MediaItem.duration`，不看播放器内部的 `effectiveDuration`。
+  /// 网络流的插件元数据经常不带时长（`Track.duration` 为空），此时
+  /// `MediaItem.duration` 是 null，系统收到的 `EndTime` 就是 0——表现
+  /// 为**媒体卡片上的进度条可见但拖不动**，因为可拖范围是 [0, 0]。
+  ///
+  /// 只在时长确实变化时重发，避免每次 duration 事件都重建 MediaItem
+  /// （部分流会反复发射同一值）。
+  ///
+  /// 只认引擎自报的时长，**不**走 [effectiveDuration] 的 `_resumeDuration`
+  /// 兜底：那个值是「重启后还没播放」时给 UI 用的旧曲目时长，把它写进
+  /// 新曲目的 MediaItem 会让系统时间轴显示上一首的长度。
+  ///
+  /// 另外要求 `_loadedId` 与当前 MediaItem 对应：换曲瞬间引擎里可能还
+  /// 残留上一首的时长，此时新曲目的 MediaItem 已经就位，不设这道闸就会
+  /// 把旧时长钉到新曲目上（时间轴端点错、进度条比例全错）。
+  void _syncMediaItemDuration() {
+    final current = mediaItem.value;
+    if (current == null) return;
+    final total = _player.state.duration;
+    if (!MediaItemDurationSync.shouldApply(
+      engineDuration: total,
+      currentDuration: current.duration,
+      loadedId: _loadedId,
+      mediaItemId: current.id,
+    )) {
+      return;
+    }
+    mediaItem.add(current.copyWith(duration: total));
+  }
+
   void applyLockScreenLyric(LockScreenLyricMode mode, String? lyric) {
     final base = _baseMeta;
     if (base == null) return;
