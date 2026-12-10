@@ -109,6 +109,11 @@ flutter test test/architecture   # 只跑分层规则
 | 任务栏 / 开始菜单身份一致 | 固定到任务栏后看图标与媒体卡片是否同名同图标 |
 | Windows N 版降级 | 无媒体组件的系统上不应崩溃，播放照常（SMTC 静默不可用） |
 
+**已验证**（2026-12-10）：媒体键、控制中心、任务栏媒体卡片、封面均正常，
+切歌不闪。验证中发现进度条不可拖拽，根因是 `MediaItem.duration` 从未回填
+引擎解析出的真实时长（见 `docs/optimization-backlog.md` A6）；已修复，
+**修复后尚未再上真机确认拖拽**——下次在 Windows 上跑时优先验这条。
+
 `packages/audio_service_win/windows/CMakeLists.txt` 刻意**没有**用
 `apply_standard_settings`：Flutter 模板会给它加 `_HAS_EXCEPTIONS=0`，
 而该插件的 SMTC 实现依赖 `try/catch` 捕获 `winrt::hresult_error`。

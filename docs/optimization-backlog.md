@@ -253,12 +253,23 @@ md3Music 的价值不在架构，而在**功能密度**与**大量真实踩坑�
 3. **CMake 不用 `apply_standard_settings`**：它注入的 `_HAS_EXCEPTIONS=0`
    会让插件的 `try/catch`（捕获 `winrt::hresult_error`）编不过。
 
-**验证状态**：
+**验证状态**（2026-12-10 更新）：
 
-- ✅ `flutter analyze` 通过；Dart 侧接线有单元测试覆盖不可行（依赖真机）。
-- ⚠️ **Windows 原生构建与真机行为未验证**：当前开发机是 Linux，
-  `flutter build windows` 无法执行。必须在 Windows 上跑一次
-  `flutter build windows` 并实测媒体键、控制中心拖进度、切歌封面不闪。
+- ✅ `flutter analyze` 通过；Dart 侧判定逻辑抽成
+  `MediaItemDurationSync` 并有 6 条单测。
+- ✅ **Windows 真机已验证**（2026-12-10）：媒体键（播放/暂停/上一首/
+  下一首）、系统控制中心、任务栏媒体卡片、封面显示均正常，切换曲目
+  封面不闪。
+- ⚠️ 真机验证时发现**控制中心进度条不可拖拽**，已修复（见下）。
+
+**真机验证发现的缺陷：进度条不可拖拽**
+
+| 项 | 内容 |
+|---|---|
+| 现象 | 媒体卡片上进度条可见，但拖动无反应 |
+| 根因 | 时间轴端点只认 `MediaItem.duration`。网络音源插件常不提供时长，`MediaItem.duration` 为 null → 系统收到 `EndTime=0` → 可拖范围是 `[0, 0]`。mpv 解析出真实时长后**从未回写** `MediaItem`，只有播放器内部的 `effectiveDuration` 拿到了值 |
+| 修复 | 时长事件与 `open()` 成功后各同步一次；判定抽成 `MediaItemDurationSync.shouldApply`，四道闸：引擎时长为 0 不写、无变化不重发（防封面闪烁）、引擎未加载不写、`loadedId` 与 `MediaItem.id` 不符不写（防换曲瞬间把上一首时长钉到新曲目） |
+| 位置 | `audio_player_service.dart` `_syncMediaItemDuration`、`domain/media_item_duration_sync.dart` |
 
 **未做**：托盘 + 关闭到托盘、任务栏进度条/缩略图按钮（原计划的第 2、3 步）。
 
