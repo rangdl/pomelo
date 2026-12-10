@@ -7,6 +7,7 @@ import '../../../shared/models/comment.dart';
 import '../../../shared/models/lyric_doc.dart';
 import '../../../shared/models/media_item.dart';
 import '../../../shared/media/media_contract.dart';
+import '../../../shared/network/network_status.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/settings/playback_resilience.dart';
 import '../../../shared/settings/theme_mode.dart';
@@ -19,6 +20,7 @@ import '../../search/presentation/search_providers.dart';
 import '../data/audio_player_service.dart';
 import '../data/media_proxy_server.dart';
 import '../domain/play_mode.dart';
+import '../domain/playback_recovery.dart';
 import 'playback_generation.dart';
 import 'source_resolver.dart';
 import '../presentation/playback_providers.dart';
@@ -220,6 +222,7 @@ class PlayerActions {
         if (_gen.isStale(generation)) return;
         _ref.read(playbackStageProvider.notifier).reset();
         _recordHistory(item);
+        _onPlaybackSucceeded(item);
         // 真的出声了才清零连续失败计数（代理只见过取链，见不到这一步）。
         proxy.notePlaybackSucceeded(cacheKey, auto: auto);
         AppLogger.instance.info(
@@ -253,6 +256,7 @@ class PlayerActions {
           if (_gen.isStale(generation)) return;
           _ref.read(playbackStageProvider.notifier).reset();
           _recordHistory(item);
+          _onPlaybackSucceeded(item);
           unawaited(prefetchNext());
           return;
         } catch (e2) {
@@ -320,6 +324,7 @@ class PlayerActions {
       if (_gen.isStale(generation)) return;
       _ref.read(playbackStageProvider.notifier).reset();
       _recordHistory(item);
+      _onPlaybackSucceeded(item);
       MediaProxyServer.instance?.notePlaybackSucceeded(cacheKey, auto: auto);
       unawaited(prefetchNext());
     } catch (e) {
@@ -341,12 +346,25 @@ class PlayerActions {
         if (_gen.isStale(generation)) return;
         _ref.read(playbackStageProvider.notifier).reset();
         _recordHistory(item);
+        _onPlaybackSucceeded(item);
         unawaited(prefetchNext());
       } catch (e2) {
         if (_gen.isStale(generation)) return;
         _reportPlayFailure(item, '$e2', auto: auto);
       }
     }
+  }
+
+  /// 真的出声了：清掉自愈状态与失败跳歌定时器。
+  ///
+  /// 放在所有「播放成功」的出口，而不只是其中一个分支：代理路径、直连路径、
+  /// 失败重试路径都可能成功，漏掉任何一条都会让上一首的退避定时器继续跑，
+  /// 把已经开始的新播放又跳走。
+  void _onPlaybackSucceeded(Track item) {
+    _skipAfterFailureTimer?.cancel();
+    _skipAfterFailureTimer = null;
+    _cancelRecovery();
+    _networkWaitTrackId = null;
   }
 
   /// 日志用的曲目字段：音源、歌名、歌手、曲目 id。
@@ -696,6 +714,54 @@ class PlayerActions {
 
   Future<void> _playNextOnComplete() => skip(next: true, auto: true);
 
+  /// 播放完成（引擎事件或位置兜底）：先判「是否真的播完」，再决定切歌。
+  ///
+  /// **为什么不能直接切歌**：mpv 用 `eof-reached` 判完成，CDN 把流提前截断
+  /// （HTTP 200 但内容不完整）时同样会认为 EOF 到达，与正常播完无法区分。
+  /// 不判比例就切歌，用户看到的是「歌没放完直接跳了」，而且不会去换链重试。
+  ///
+  /// 判据（[PlaybackCompleted.looksTruncated]）：
+  /// - 时长已知且已播不足 [kTruncatedPlayRatio] → 视为流中断，走失败恢复；
+  /// - 时长未知 → 当作正常播完（没有依据就不要拦，误伤正常播放更贵）。
+  void _onPlaybackCompleted(PlaybackCompleted event) {
+    final item = _ref.read(nowPlayingProvider);
+    if (item != null && event.looksTruncated) {
+      AppLogger.instance.warn(
+        LogModule.playback,
+        '播放提前结束，按流中断处理',
+        fields: {
+          ..._resolver.trackFields(item),
+          'position': event.position.toString(),
+          'duration': event.duration.toString(),
+          'ratio': event.playedRatio?.toStringAsFixed(2) ?? '未知',
+          'viaFallback': '${event.viaFallback}',
+        },
+      );
+      // 不进自动连播：交给失败恢复换链重试，并保留「这首没播完」的事实。
+      _reportPlayFailure(
+        item,
+        '播放流提前结束（${_percent(event.playedRatio)}）',
+        auto: true,
+      );
+      return;
+    }
+    // 正常播完：先看睡眠定时器是否在等「播完当前曲」。
+    //
+    // 放在切歌之前：消费后应停在这里，而不是又开下一首。
+    if (_ref.read(sleepTimerProvider.notifier).consumeEndOfTrackWait()) {
+      AppLogger.instance.info(
+        LogModule.playback,
+        '睡眠定时器：当前曲已播完，暂停',
+        fields: item == null ? const {} : _resolver.trackFields(item),
+      );
+      return;
+    }
+    unawaited(_playNextOnComplete());
+  }
+
+  static String _percent(double? ratio) =>
+      ratio == null ? '未知进度' : '${(ratio * 100).round()}%';
+
   /// 代理报「连续取链失败已达上限」后停止播放。
   ///
   /// **计数不在播放器上**：取链（含兜底）整体在本地代理里完成，播放器拿到
@@ -713,16 +779,43 @@ class PlayerActions {
     );
   }
 
-  /// 播放失败后延迟多久才自动跳下一首。
+  /// 播放失败后延迟多久才自动跳下一首（自愈预算用尽后）。
   static const Duration _failSkipDelay = Duration(seconds: 5);
   Timer? _skipAfterFailureTimer;
 
-  /// 确定的播放失败：open 抛异常、取链彻底失败等。
+  /// 自愈会话：只保留最近一次失败的曲目，切歌或成功后作废。
+  ///
+  /// 用一个 token 而不是「比较 item.id」防重入：同一首失败后用户手动重播，
+  /// 旧定时器不该把新的一次播放当成自己的。token 不同即代表会话已换代。
+  Timer? _recoveryTimer;
+  Object? _recoveryToken;
+  final PlaybackRecoveryBudget _recoveryBudget = PlaybackRecoveryBudget();
+
+  /// 取消进行中的自愈（切歌、成功播放、用户主动暂停时调用）。
+  void _cancelRecovery() {
+    _recoveryTimer?.cancel();
+    _recoveryTimer = null;
+    _recoveryToken = null;
+    _recoveryBudget.reset();
+  }
+
+  /// 确定的播放失败：open 抛异常、取链彻底失败、流提前截断等。
   ///
   /// **只处理确定失败**。mpv 的 error 日志流不参与判定——它把大量可恢复的
   /// 瞬时错误（首次 open 的 "Failed to open"、分片重试、上一遍播完的残留）
   /// 都按 error 报上来，据此停引擎会误伤正常播放。
-  void _reportPlayFailure(Track item, String message, {bool auto = false}) {
+  ///
+  /// 失败按类型分流（见 [PlaybackFailureKind]）：
+  /// - 断网：不跳歌、不消耗预算，等网络恢复事件再续播；
+  /// - 瞬时失败：静默退避自愈（前台 1/2/4/8s，后台 30/60/120s）；
+  /// - 鉴权/付费/不支持：保留常驻提示，**不**自动重试（换一百次也没用）；
+  /// - 预算用尽：回到原来的「5 秒后跳下一首」。
+  void _reportPlayFailure(
+    Track item,
+    String message, {
+    bool auto = false,
+    Object? error,
+  }) {
     _markPlaybackFailed();
     // 代理负责连续失败计数（取链与兜底都在它那一层），这里只上报「这首
     // 确定没播出来」这个事实。计数到上限时由代理回调 [_onResolveFailuresExhausted]。
@@ -732,13 +825,108 @@ class PlayerActions {
         auto: true,
       );
     }
+
+    final online = _ref.read(networkStatusProvider).online;
+    final kind = classifyPlaybackFailure(
+      error: error ?? message,
+      hasNetwork: online,
+    );
+
+    // 用户自己切走了：什么都不做（旧定时器也要清掉，别把新播放跳了）。
+    if (kind == PlaybackFailureKind.userCanceled) {
+      _cancelRecovery();
+      return;
+    }
+
+    // 断网：不跳歌、不消耗预算，等网络恢复再续播同一首。
+    if (kind == PlaybackFailureKind.networkUnavailable) {
+      _awaitNetworkAndRetry(item);
+      return;
+    }
+
+    // 鉴权 / 付费 / 不支持：保留常驻提示，不自动重试。
+    if (kind.needsPersistentNotice) {
+      _cancelRecovery();
+      AppLogger.instance.error(
+        LogModule.playback,
+        '播放失败（不可自愈）',
+        fields: {
+          ..._resolver.trackFields(item),
+          'plugin': item.pluginId ?? '未知',
+          'kind': kind.name,
+          'reason': elide(message, max: 160),
+        },
+        exception: error,
+      );
+      _toast(_failureHint(kind, message));
+      return;
+    }
+
+    // 瞬时失败：先退避自愈同一首，预算用尽后才跳下一首。
+    if (_recoveryBudget.exhausted) {
+      _fallThroughToSkip(item, message, kind: kind);
+      return;
+    }
+
+    if (kind.consumesBudget) _recoveryBudget.consume();
+    final foreground = _ref.read(playbackForegroundProvider);
+    final delay = _recoveryBudget.nextDelay(foreground: foreground);
+    if (delay == null) {
+      _fallThroughToSkip(item, message, kind: kind);
+      return;
+    }
+
+    final token = Object();
+    _recoveryToken = token;
+    _recoveryTimer?.cancel();
+    _recoveryTimer = Timer(delay, () {
+      if (!identical(_recoveryToken, token)) return;
+      _recoveryToken = null;
+      // 用户已经切歌或暂停：不再续播旧曲。
+      if (_ref.read(nowPlayingProvider)?.id != item.id) return;
+      if (_ref.read(audioPlayerProvider).userPaused) return;
+      AppLogger.instance.info(
+        LogModule.playback,
+        '失败自愈：重试同一首',
+        fields: {
+          ..._resolver.trackFields(item),
+          'kind': kind.name,
+          'attempt': '${_recoveryBudget.attempts}',
+          'delayMs': '${delay.inMilliseconds}',
+          'foreground': '$foreground',
+        },
+      );
+      unawaited(safePlay(item, auto: auto));
+    });
+
+    AppLogger.instance.warn(
+      LogModule.playback,
+      '播放失败，进入自愈退避',
+      fields: {
+        ..._resolver.trackFields(item),
+        'plugin': item.pluginId ?? '未知',
+        'kind': kind.name,
+        'reason': elide(message, max: 160),
+        'retryAfterMs': '${delay.inMilliseconds}',
+        'attempt': '${_recoveryBudget.attempts}',
+      },
+    );
+  }
+
+  /// 预算用尽或不可自愈：回到「提示 + 延迟跳下一首」。
+  void _fallThroughToSkip(
+    Track item,
+    String message, {
+    required PlaybackFailureKind kind,
+  }) {
+    _cancelRecovery();
     AppLogger.instance.error(
       LogModule.playback,
       '播放失败，稍后自动跳下一首',
       fields: {
         ..._resolver.trackFields(item),
         'plugin': item.pluginId ?? '未知',
-        'kind': describeError(message),
+        'kind': kind.name,
         'reason': elide(message, max: 160),
         'retryAfter': '${_failSkipDelay.inSeconds}s',
       },
@@ -753,6 +941,60 @@ class PlayerActions {
       if (_ref.read(audioPlayerProvider).userPaused) return;
       skip(next: true, auto: true);
     });
+  }
+
+  /// 断网：只提示一次，等网络恢复事件再续播同一首。
+  ///
+  /// 不用定时器轮询：`connectivity_plus` 的恢复事件比任何轮询都及时，
+  /// 且断网期间不该消耗任何预算。
+  void _awaitNetworkAndRetry(Track item) {
+    _cancelRecovery();
+    _networkWaitTrackId = item.id;
+    _toast('网络已断开，恢复后自动继续播放');
+    AppLogger.instance.warn(
+      LogModule.playback,
+      '断网导致播放失败，等待网络恢复',
+      fields: {..._resolver.trackFields(item)},
+    );
+    // 订阅只建一次；恢复时的续播由 [_onNetworkRecovered] 处理。
+    _networkRecoverySub ??= _ref.listen(networkRecoveredProvider, (
+      previous,
+      next,
+    ) {
+      if (!next.hasValue) return;
+      _onNetworkRecovered();
+    });
+  }
+
+  /// 正在等网络恢复的曲目 id；null 表示不在等待。
+  String? _networkWaitTrackId;
+
+  ProviderSubscription<AsyncValue<void>>? _networkRecoverySub;
+
+  /// 网络恢复：若确实在等待且用户没切走，续播同一首。
+  void _onNetworkRecovered() {
+    final waitingId = _networkWaitTrackId;
+    if (waitingId == null) return;
+    _networkWaitTrackId = null;
+    final current = _ref.read(nowPlayingProvider);
+    if (current == null || current.id != waitingId) return;
+    if (_ref.read(audioPlayerProvider).userPaused) return;
+    AppLogger.instance.info(
+      LogModule.playback,
+      '网络恢复，续播',
+      fields: {..._resolver.trackFields(current)},
+    );
+    unawaited(safePlay(current, auto: true));
+  }
+
+  /// 不可自愈失败的用户可读提示。
+  static String _failureHint(PlaybackFailureKind kind, String message) {
+    return switch (kind) {
+      PlaybackFailureKind.authRequired => '需要登录或登录已过期，请到插件设置里重新登录',
+      PlaybackFailureKind.paidContent => '这首歌需要付费或会员，无法播放',
+      PlaybackFailureKind.unsupported => '当前插件不支持播放这首歌',
+      _ => '播放失败: $message',
+    };
   }
 
   /// 本次播放确定失败：回滚乐观播放态，并在控件上展示失败文案。
@@ -893,20 +1135,28 @@ class PlayerActions {
     }
 
     try {
+      // 刷新 = open（位置归零）→ seek 回原位置。中间那段零位置采样必须拦：
+      // 提前开启抑制，避免进度条闪回 0:00、歌词滚回开头。
+      final willResume = position > Duration.zero;
+      if (willResume) player.expectSeekTo(position);
       await _openSource(item, source);
       if (_gen.isStale(generation)) return false;
       // 尽量回到刷新前的位置；接近结尾则从头开始。
       final total = item.duration;
-      if (position > Duration.zero &&
+      if (willResume &&
           total != null &&
           position < total - const Duration(seconds: 2)) {
         await player.seek(position);
+      } else if (willResume) {
+        // 接近结尾：确实要从头开始，解除抑制让位置正常发布。
+        player.clearSeekExpectation();
       }
       _ref.read(playbackStageProvider.notifier).reset();
       _toast('已刷新播放链接');
       return true;
     } catch (e) {
       if (_gen.isStale(generation)) return false;
+      player.clearSeekExpectation();
       // 手动刷新不是自动连播，不计入连续失败。
       _reportPlayFailure(item, '$e');
       return false;
@@ -1022,10 +1272,10 @@ class PlayerActions {
 final playerActionsProvider = Provider<PlayerActions>((ref) {
   final actions = PlayerActions(ref);
   final player = ref.read(audioPlayerProvider);
-  // 播放完成后按播放模式自动切歌
-  player.onCompleted(() {
-    actions._playNextOnComplete();
-  });
+  // 播放完成后按播放模式自动切歌。先判断是否「流被截断」——
+  // CDN 提前关闭连接时 mpv 也会认为 EOF 到达（eof-reached），把它当正常
+  // 播完会表现为「歌没放完就跳下一首」，且不触发换链重试。
+  player.onPlaybackCompleted = actions._onPlaybackCompleted;
   // 解码/网络错误**不订阅**：mpv 的 error 日志里混着大量可恢复的瞬时错误
   // （首次 open 的 "Failed to open"、分片重试、上一遍播完的残留），据此停
   // 引擎会误伤正常播放（单曲循环第二遍播 2 秒被停就是这个原因）。

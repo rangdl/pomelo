@@ -12,11 +12,30 @@ import '../../../shared/models/lyric_doc.dart';
 import '../../../shared/models/media_item.dart';
 import '../../../shared/models/track.dart';
 import '../compat/lyric_adapter.dart';
+import '../domain/lyric_request.dart';
 import '../domain/plugin_record.dart';
 import '../presentation/plugin_providers.dart';
 
-/// 向插件索取内容：歌词、单曲详情、评论、分享链接导入、歌单/专辑/歌手。
+/// 一次歌词请求的结果。
 ///
+/// 必须区分「插件正常返回（可能是空）」与「最终失败」：只有前者才允许写
+/// 「确认无歌词」的负缓存，否则一次网络抖动会让这首歌本会话再也取不到歌词。
+sealed class LyricFetchOutcome {
+  const LyricFetchOutcome();
+}
+
+/// 插件正常返回（[doc] 可能为 null 或空）。
+class LyricFetchOk extends LyricFetchOutcome {
+  const LyricFetchOk(this.doc);
+  final LyricDoc? doc;
+}
+
+/// 插件抛错且重试后仍失败。
+class LyricFetchFailed extends LyricFetchOutcome {
+  const LyricFetchFailed();
+}
+
+/// 向插件索取内容：歌词、单曲详情、评论、分享链接导入、歌单/专辑/歌手。///
 /// 从 `PlayerActions` 拆出。这些操作与「播放」无关——它们只负责把请求
 /// 转给插件运行时并把结果归一成宿主模型，任何页面都可以单独用它们。
 ///
@@ -27,24 +46,50 @@ class PluginContentService {
 
   final Ref _ref;
 
-  /// 歌词缓存（曲目 id → 歌词，null 表示「确认无歌词」避免重复拉取）。
-  final Map<String, LyricDoc?> _lyricCache = {};
+  /// 歌词正向缓存（有歌词时长期保留，歌词不会变）。
+  final Map<String, LyricDoc> _lyricCache = {};
+
+  /// 「确认无歌词」的短时负缓存。
+  ///
+  /// 与正向缓存分开：正向可以一直留着，负向必须过期——用户可能刚在别处
+  /// 补了歌词，永久缓存会让本会话再也看不到。也避免「一次插件抖动」被
+  /// 记成永久无歌词（写入条件见 [_loadLyric] 的 `hadError`）。
+  final LyricNotFoundCache _lyricMissing = LyricNotFoundCache();
+
+  /// 并发去重：同一首歌的多次并发请求共享一次执行。
+  final LyricRequestDeduplicator _lyricRequests = LyricRequestDeduplicator();
+
+  /// 失败重试策略（网络类退避重试，鉴权/不支持类不重试）。
+  static const LyricRetryPolicy _lyricRetry = LyricRetryPolicy();
 
   /// 获取歌词（原文 + 翻译）。
   ///
   /// 顺序与 MusicFree 官方一致：**条目自带歌词** → 来源插件的 `getLyric` →
   /// 按音源 key 找其它声明了 `getLyric` 的插件兜底。拿不到返回 null。
-  Future<LyricDoc?> fetchLyric(Track item) async {
-    final cacheKey =
-        '${item.pluginId ?? ''}:${item.id.isNotEmpty ? item.id : item.title}';
-    if (_lyricCache.containsKey(cacheKey)) return _lyricCache[cacheKey];
+  ///
+  /// 三层保护（见 [LyricRequestDeduplicator] / [LyricNotFoundCache] /
+  /// [LyricRetryPolicy]）：
+  /// 1. 相同曲目并发请求只发一次（来回切歌很容易在几秒内重复请求同一首）；
+  /// 2. 「确认无歌词」短时缓存，避免每次切回来都重新问一遍；
+  /// 3. 网络类失败按指数退避重试，鉴权/不支持类不重试。
+  Future<LyricDoc?> fetchLyric(Track item) {
+    final cacheKey = _lyricKeyOf(item);
+    final cached = _lyricCache[cacheKey];
+    if (cached != null) return Future.value(cached);
+    if (_lyricMissing.isMissing(cacheKey)) return Future.value(null);
+    return _lyricRequests.run(cacheKey, () => _loadLyric(item, cacheKey));
+  }
 
+  /// 歌词缓存键：插件 id + 曲目 id（没有 id 时退回歌名）。
+  static String _lyricKeyOf(Track item) =>
+      '${item.pluginId ?? ''}:${item.id.isNotEmpty ? item.id : item.title}';
+
+  Future<LyricDoc?> _loadLyric(Track item, String cacheKey) async {
     // 条目自带的歌词优先（歌词搜索类型在搜索阶段就带回了歌词）。
     final embedded = embeddedLyricOfTrack(item);
     if (embedded != null && !embedded.isEmpty) {
       final materialized = await _materializeLyric(embedded);
-      _lyricCache[cacheKey] = materialized;
-      return materialized;
+      return _rememberLyric(cacheKey, materialized);
     }
 
     final repo = await _ref.read(pluginRepositoryProvider.future);
@@ -72,6 +117,47 @@ class PluginContentService {
     // 否则这次失败会被记成「这首歌没有歌词」，本会话内再也不会重试。
     var hadError = false;
     for (final plugin in candidates) {
+      final outcome = await _getLyricWithRetry(
+        plugin,
+        item,
+        sourceKey: sourceKey,
+      );
+      switch (outcome) {
+        case LyricFetchOk(:final doc):
+          if (doc == null || doc.isEmpty) continue; // 正常返回空：继续试下一个候选
+          final materialized = await _materializeLyric(doc);
+          if (materialized != null) {
+            return _rememberLyric(cacheKey, materialized);
+          }
+        case LyricFetchFailed():
+          hadError = true;
+      }
+    }
+
+    // 失败不写负缓存：下次播放会再试一次。
+    if (!hadError) _lyricMissing.markMissing(cacheKey);
+    return null;
+  }
+
+  /// 记入正向缓存并清掉负缓存。
+  LyricDoc? _rememberLyric(String cacheKey, LyricDoc? doc) {
+    if (doc == null) return null;
+    _lyricCache[cacheKey] = doc;
+    _lyricMissing.markFound(cacheKey);
+    return doc;
+  }
+
+  /// 调插件取歌词，网络类失败按 [LyricRetryPolicy] 退避重试。
+  ///
+  /// 必须区分「正常返回（可能是空）」与「最终失败」：前者才允许写负缓存。
+  /// 用一个显式结果类型而不是 null 表示，否则会把失败误记成「确认无歌词」，
+  /// 本会话内这首歌就再也取不到歌词了。
+  Future<LyricFetchOutcome> _getLyricWithRetry(
+    PluginRecord plugin,
+    Track item, {
+    String? sourceKey,
+  }) async {
+    for (var attempt = 0; ; attempt++) {
       try {
         final rt = await _ref.read(pluginRuntimeProvider(plugin.id).future);
         final doc = await rt.getLyric(
@@ -79,27 +165,26 @@ class PluginContentService {
           sourceKey: sourceKey,
           timeout: const Duration(seconds: 30),
         );
-        if (doc != null && !doc.isEmpty) {
-          final materialized = await _materializeLyric(doc);
-          if (materialized != null) {
-            _lyricCache[cacheKey] = materialized;
-            return materialized;
-          }
-        }
+        return LyricFetchOk(doc);
       } catch (e) {
-        hadError = true;
+        final delay = _lyricRetry.delayAfter(attempt);
+        final retryable = LyricRetryPolicy.isRetryable(e);
         AppLogger.instance.warn(
           LogModule.lyric,
-          '插件获取歌词失败',
-          fields: {'plugin': plugin.id, 'kind': describeError(e)},
+          retryable && delay != null ? '插件获取歌词失败，稍后重试' : '插件获取歌词失败',
+          fields: {
+            'plugin': plugin.id,
+            'kind': describeError(e),
+            'attempt': '${attempt + 1}',
+            if (retryable && delay != null)
+              'retryAfterMs': '${delay.inMilliseconds}',
+          },
           exception: e,
         );
+        if (!retryable || delay == null) return const LyricFetchFailed();
+        await Future<void>.delayed(delay);
       }
     }
-
-    // 失败不写负缓存：下次播放会再试一次。
-    if (!hadError) _lyricCache[cacheKey] = null;
-    return null;
   }
 
   /// 单曲详情（来源插件实现了 getMusicInfo 才有值）。

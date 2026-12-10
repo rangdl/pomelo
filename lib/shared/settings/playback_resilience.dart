@@ -45,6 +45,18 @@ class CircuitBreakerConfigNotifier extends Notifier<CircuitBreakerConfig> {
   @override
   CircuitBreakerConfig build() => ref.watch(circuitBreakerInitializerProvider);
 
+  /// 恢复默认值并清掉持久化键（一键还原用）。
+  ///
+  /// 与 [set] 的区别：这里**删除**磁盘上的键，而不是写入默认值——
+  /// 配置文件里不出现这个键，等价于用户从未改过它。
+  Future<void> resetToDefault() async {
+    state = const CircuitBreakerConfig();
+    await ref.read(settingsStoreProvider).removeKeys([
+      'breakerThreshold',
+      'breakerCooldownMinutes',
+    ]);
+  }
+
   Future<void> set(CircuitBreakerConfig config) async {
     state = config;
     await ref.read(settingsStoreProvider).patch({
@@ -86,6 +98,14 @@ class ConsecutiveFailureLimitNotifier
   @override
   ConsecutiveFailureLimit build() =>
       ref.watch(consecutiveFailureLimitInitializerProvider);
+
+  /// 恢复默认值并清掉持久化键（一键还原用）。
+  Future<void> resetToDefault() async {
+    state = const ConsecutiveFailureLimit(3);
+    await ref.read(settingsStoreProvider).removeKeys([
+      'consecutiveFailureLimit',
+    ]);
+  }
 
   Future<void> set(int value) async {
     final next = ConsecutiveFailureLimit(value.clamp(0, 10));

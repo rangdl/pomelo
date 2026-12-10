@@ -97,11 +97,23 @@ class _PlaybackSettingsScreenState
                   subtitle: _equalizerLabel(equalizer),
                   onTap: () => context.push('/settings/playback/equalizer'),
                 ),
-                SettingsItem(
-                  icon: Icons.bedtime_rounded,
-                  title: '睡眠定时器',
-                  subtitle: _sleepLabel(sleepAt),
-                  onTap: _pickSleep,
+                // 剩余时间每秒走字：用独立的 ValueNotifier，不走 provider
+                // 重建——每秒 notifyListeners 会让整页重建。
+                ValueListenableBuilder<Duration>(
+                  valueListenable: ref
+                      .read(sleepTimerProvider.notifier)
+                      .remaining,
+                  builder: (context, remaining, _) {
+                    final waiting = ref
+                        .read(sleepTimerProvider.notifier)
+                        .waitingForTrackEnd;
+                    return SettingsItem(
+                      icon: Icons.bedtime_rounded,
+                      title: '睡眠定时器',
+                      subtitle: _sleepLabel(sleepAt, remaining, waiting),
+                      onTap: _pickSleep,
+                    );
+                  },
                 ),
                 SettingsItem(
                   icon: Icons.open_in_full_rounded,
@@ -187,15 +199,6 @@ class _PlaybackSettingsScreenState
     return '自定义';
   }
 
-  /// 睡眠定时器副标题：显示剩余时间。
-  String _sleepLabel(DateTime? at) {
-    if (at == null) return '未开启';
-    final left = at.difference(DateTime.now());
-    if (left.isNegative) return '未开启';
-    final minutes = (left.inSeconds / 60).ceil();
-    return '约 $minutes 分钟后暂停';
-  }
-
   Future<void> _pickVolume() async {
     final player = ref.read(audioPlayerProvider);
     var value = _volume;
@@ -254,23 +257,71 @@ class _PlaybackSettingsScreenState
   }
 
   Future<void> _pickSleep() async {
-    final active = ref.read(sleepTimerProvider) != null;
-    final minutes = await showSelectionSheet<int>(
+    final notifier = ref.read(sleepTimerProvider.notifier);
+    final active =
+        ref.read(sleepTimerProvider) != null || notifier.waitingForTrackEnd;
+    final picked = await showSelectionSheet<_SleepChoice>(
       context: context,
       title: '睡眠定时器',
       current: null,
       options: [
         for (final m in const [15, 30, 45, 60, 90])
-          SelectionOption(value: m, label: '$m 分钟后暂停'),
-        if (active) const SelectionOption(value: 0, label: '关闭定时器'),
+          SelectionOption(
+            value: _SleepChoice(m, SleepTimerMode.countdown),
+            label: '$m 分钟后暂停',
+          ),
+        for (final m in const [15, 30, 45, 60, 90])
+          SelectionOption(
+            value: _SleepChoice(m, SleepTimerMode.endOfTrack),
+            label: '$m 分钟后，播完当前曲暂停',
+          ),
+        if (active)
+          const SelectionOption(value: _SleepChoice(0, null), label: '关闭定时器'),
       ],
     );
-    if (minutes == null) return;
-    final notifier = ref.read(sleepTimerProvider.notifier);
-    if (minutes == 0) {
+    if (picked == null) return;
+    if (picked.minutes == 0) {
       notifier.cancel();
-    } else {
-      notifier.start(Duration(minutes: minutes));
+      return;
     }
+    notifier.start(
+      Duration(minutes: picked.minutes),
+      mode: picked.mode ?? SleepTimerMode.countdown,
+    );
   }
+
+  /// 睡眠定时的选择项：分钟数 + 模式（0 分钟表示关闭）。
+  ///
+  /// 用一个组合值而不是两个独立参数：`showSelectionSheet` 的选项是单一
+  /// 值列表，把「15 分钟倒计时」与「15 分钟播完暂停」做成两个选项最直观。
+  static String _sleepLabel(DateTime? at, Duration remaining, bool waiting) {
+    if (waiting) return '当前曲播完后暂停';
+    if (at == null) return '未开启';
+    if (remaining <= Duration.zero) return '未开启';
+    final minutes = (remaining.inSeconds / 60).ceil();
+    final seconds = remaining.inSeconds % 60;
+    // 不足 1 分钟时显示秒，否则显示「约 N 分钟」——用户设 15 分钟时不需要
+    // 看秒数跳动，但最后 1 分钟需要知道还剩多久。
+    if (minutes <= 1) return '约 $seconds 秒后暂停';
+    return '约 $minutes 分钟后暂停';
+  }
+}
+
+/// 睡眠定时器的一项选择：分钟数 + 模式。
+///
+/// [showSelectionSheet] 的选项是单一值列表，而这里需要同时表达「多久」与
+/// 「怎么停」。把小组合成一条值，比让用户点两次（先选时长再选模式）少一步。
+/// `minutes == 0` 表示关闭定时器，[mode] 忽略。
+class _SleepChoice {
+  const _SleepChoice(this.minutes, this.mode);
+
+  final int minutes;
+  final SleepTimerMode? mode;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _SleepChoice && other.minutes == minutes && other.mode == mode;
+
+  @override
+  int get hashCode => Object.hash(minutes, mode);
 }

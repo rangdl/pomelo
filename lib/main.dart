@@ -29,6 +29,7 @@ import 'features/library/data/track_library_repository.dart';
 import 'features/plugins/presentation/library_providers.dart';
 import 'shared/logging/app_logger.dart';
 import 'shared/media/media_contract.dart';
+import 'shared/ui/error_placeholder.dart';
 import 'shared/ui/page_bottom_inset.dart';
 import 'shared/settings/app_font.dart';
 import 'shared/settings/cache_limit.dart';
@@ -67,6 +68,9 @@ Future<void> main() async {
       WidgetsFlutterBinding.ensureInitialized();
       // 日志最先初始化：之后所有模块的 AppLogger 调用都能落盘。
       await AppLogger.instance.init();
+      // release 下 widget 报错不能只显示灰块：换成可读占位并记日志。
+      // debug 下保留 Flutter 自带红屏，方便看堆栈。
+      installErrorWidgetBuilder();
       mark('日志初始化');
       // 同一时间只允许一个播放器实例，避免两个进程抢音频设备与缓存文件。
       if (!await _acquireSingleInstance()) {

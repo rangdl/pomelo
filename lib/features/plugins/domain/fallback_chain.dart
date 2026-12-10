@@ -116,6 +116,12 @@ class FallbackChainsNotifier extends Notifier<FallbackChains> {
     });
   }
 
+  /// 恢复默认（无自定义兜底链）并清掉持久化键（一键还原用）。
+  Future<void> resetToDefault() async {
+    state = const FallbackChains({});
+    await ref.read(settingsStoreProvider).removeKeys(['fallbackChains']);
+  }
+
   Future<void> removeChain(String key) async {
     state = state.removeKey(key);
     await ref.read(settingsStoreProvider).patch({

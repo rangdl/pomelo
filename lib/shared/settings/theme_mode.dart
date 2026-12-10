@@ -36,6 +36,15 @@ class ThemeModeOptionNotifier extends Notifier<ThemeModeOption> {
   @override
   ThemeModeOption build() => ref.watch(themeModeInitializerProvider);
 
+  /// 恢复默认值并清掉持久化键（一键还原用）。
+  ///
+  /// 与 [set] 的区别：这里**删除**磁盘上的键，而不是写入默认值——
+  /// 配置文件里不出现这个键，等价于用户从未改过它。
+  Future<void> resetToDefault() async {
+    state = ThemeModeOption.system;
+    await ref.read(settingsStoreProvider).removeKeys(['themeMode']);
+  }
+
   Future<void> set(ThemeModeOption mode) async {
     if (mode == state) return;
     state = mode;
@@ -56,6 +65,12 @@ final audioQualityProvider =
 class AudioQualityNotifier extends Notifier<AudioQuality> {
   @override
   AudioQuality build() => ref.watch(audioQualityInitializerProvider);
+
+  /// 恢复默认音质并清掉持久化键（一键还原用）。
+  Future<void> resetToDefault() async {
+    state = AudioQuality.high;
+    await ref.read(settingsStoreProvider).removeKeys(['audioQuality']);
+  }
 
   Future<void> set(AudioQuality quality) async {
     if (quality == state) return;

@@ -297,30 +297,127 @@ final playbackIntentProvider = NotifierProvider<PlaybackIntentNotifier, bool?>(
 // 播放状态持久化
 // ---------------------------------------------------------------------------
 
+/// 睡眠定时的两种模式。
+enum SleepTimerMode {
+  /// 到点直接暂停（不管当前曲播到哪）。
+  countdown('倒计时'),
+
+  /// 到点不打断，等当前曲**正常播完**再暂停。
+  ///
+  /// 「正常播完」指走完成事件（引擎事件或位置兜底），不含失败/截断——
+  /// 那些情况不该消费这个等待态，否则用户会发现「设了定时但歌被跳走了」。
+  endOfTrack('播完当前曲');
+
+  const SleepTimerMode(this.label);
+
+  final String label;
+}
+
 /// 睡眠定时器：到点自动暂停播放，并清空状态。
+///
+/// 两种模式见 [SleepTimerMode]：
+/// - 倒计时：到点立即 `pause()`；
+/// - 播完当前曲：到点只置一个「等这首结束」的标记，由完成回调消费。
+///
+/// 剩余时间用独立的 [ValueNotifier] 每秒走字，不走 provider 重建——
+/// 每秒 `notifyListeners` 会让整棵播放页重建。
 class SleepTimerNotifier extends Notifier<DateTime?> {
   Timer? _timer;
+  Timer? _ticker;
+
+  /// 剩余时间（每秒刷新），供 UI 用 `ValueListenableBuilder` 订阅。
+  final ValueNotifier<Duration> remaining = ValueNotifier(Duration.zero);
+
+  /// 当前模式；未开启时是 [SleepTimerMode.countdown]。
+  SleepTimerMode _mode = SleepTimerMode.countdown;
+  SleepTimerMode get mode => _mode;
+
+  /// 「等当前曲播完」的等待态。到点时若模式是 endOfTrack，置为 true。
+  bool _waitingForTrackEnd = false;
+
+  /// 是否处于「等当前曲播完」的等待态。
+  bool get waitingForTrackEnd => _waitingForTrackEnd;
 
   @override
   DateTime? build() {
-    ref.onDispose(() => _timer?.cancel());
+    ref.onDispose(() {
+      _timer?.cancel();
+      _ticker?.cancel();
+      remaining.dispose();
+    });
     return null;
   }
 
   /// 从现在起 [duration] 后暂停。
-  void start(Duration duration) {
+  void start(
+    Duration duration, {
+    SleepTimerMode mode = SleepTimerMode.countdown,
+  }) {
     _timer?.cancel();
+    _ticker?.cancel();
+    _mode = mode;
+    _waitingForTrackEnd = false;
     state = DateTime.now().add(duration);
-    _timer = Timer(duration, () {
-      ref.read(audioPlayerProvider).pause();
-      state = null;
+    _startTicker();
+    _timer = Timer(duration, _fire);
+  }
+
+  void _startTicker() {
+    _updateRemaining();
+    _ticker?.cancel();
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      _updateRemaining();
     });
+  }
+
+  void _updateRemaining() {
+    final at = state;
+    if (at == null) {
+      remaining.value = Duration.zero;
+      return;
+    }
+    final left = at.difference(DateTime.now());
+    remaining.value = left.isNegative ? Duration.zero : left;
+  }
+
+  void _fire() {
+    _ticker?.cancel();
+    _ticker = null;
+    if (_mode == SleepTimerMode.endOfTrack) {
+      // 不暂停：置等待态，等完成回调来消费。
+      _waitingForTrackEnd = true;
+      state = null;
+      remaining.value = Duration.zero;
+      return;
+    }
+    _pauseNow();
+  }
+
+  /// 消费「等播完」的等待态：若在等待中则暂停并返回 true。
+  ///
+  /// 由播放完成回调调用。**失败/截断不调用它**——那是异常结束，
+  /// 不该被当成「播完了」。
+  bool consumeEndOfTrackWait() {
+    if (!_waitingForTrackEnd) return false;
+    _waitingForTrackEnd = false;
+    _pauseNow();
+    return true;
+  }
+
+  void _pauseNow() {
+    ref.read(audioPlayerProvider).pause();
+    state = null;
+    remaining.value = Duration.zero;
   }
 
   void cancel() {
     _timer?.cancel();
     _timer = null;
+    _ticker?.cancel();
+    _ticker = null;
+    _waitingForTrackEnd = false;
     state = null;
+    remaining.value = Duration.zero;
   }
 }
 
@@ -328,18 +425,81 @@ final sleepTimerProvider = NotifierProvider<SleepTimerNotifier, DateTime?>(
   SleepTimerNotifier.new,
 );
 
-/// 监听队列 / 索引 / 当前曲 / 播放模式的变化，节流写盘到 playback_state.json。
+// ---------------------------------------------------------------------------
+// 前后台状态
+// ---------------------------------------------------------------------------
+
+/// App 是否在前台。
+///
+/// 失败自愈用两档退避：前台 1/2/4/8s（用户在看屏幕，等太久会以为卡死），
+/// 后台 30/60/120s（没人看屏幕，频繁重试只会耗电与打爆音源接口）。
+///
+/// 用 Notifier 而不是每次失败时现读 `WidgetsBinding`：`ref.read` 是同步的，
+/// 而生命周期状态只能通过回调维护。
+class PlaybackForegroundNotifier extends Notifier<bool> {
+  @override
+  bool build() {
+    final observer = _ForegroundObserver((foreground) {
+      if (ref.mounted) state = foreground;
+    });
+    WidgetsBinding.instance.addObserver(observer);
+    ref.onDispose(() => WidgetsBinding.instance.removeObserver(observer));
+    // 初始值取当前状态：冷启动时前台。
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    return lifecycle == null || lifecycle == AppLifecycleState.resumed;
+  }
+}
+
+class _ForegroundObserver with WidgetsBindingObserver {
+  _ForegroundObserver(this.onChanged);
+
+  final void Function(bool foreground) onChanged;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    onChanged(state == AppLifecycleState.resumed);
+  }
+}
+
+final playbackForegroundProvider =
+    NotifierProvider<PlaybackForegroundNotifier, bool>(
+      PlaybackForegroundNotifier.new,
+    );
+
+/// 监听队列 / 索引 / 当前曲 / 播放模式的变化，落盘到 `library.sqlite`。
 ///
 /// 在 App 顶层 `ref.watch` 一次即可长期生效（keepAlive）。
-/// 变化先累积 500ms 再写，避免拖动队列/连续切歌时频繁落盘；窗口关闭或应用
-/// 退到后台时立即 flush，保证最后一次变更不丢。
+///
+/// 拆成两条通道（见 [PlaybackSnapshot] 与 `PlaybackQueue` / `PlaybackCursors`）：
+///
+/// | 触发源 | 写什么 |
+/// |---|---|
+/// | 队列增删 / 排序 / 切歌单 | 队列（`playback_queue`，整体重写） |
+/// | 切歌 / 模式变化 | 游标（`playback_cursors`，一行） |
+/// | 位置流（约 1s 一次） | 游标，**5s 节流** |
+///
+/// 位置变化不用防抖：mpv 的 `time-pos` 约 1s 一条，500ms 防抖在连续播放时
+/// 反而每次都会触发（1s > 500ms），等于每秒写一次。改成节流——距上次写盘
+/// 满 [positionFlushInterval] 立即写，否则挂一个**不重置**的尾随定时器，
+/// 保证最后一段进度一定落盘（杀后台不丢）。
 final playbackPersistenceProvider = Provider<void>((ref) {
-  Timer? timer;
+  /// 位置落盘的最小间隔。
+  const positionFlushInterval = Duration(seconds: 5);
+
+  Timer? debounce;
+  Timer? trailing;
+  DateTime? lastPositionWrite;
 
   /// 最后一次已知的播放位置（来自位置流）。
   Duration? lastPosition;
 
-  PlaybackSnapshot? buildSnapshot(Duration? position) {
+  /// 队列内容是否待写。
+  bool queueDirty = false;
+
+  /// 游标是否待写。
+  bool cursorDirty = false;
+
+  Duration? resolveDuration() {
     final queue = ref.read(playQueueProvider);
     if (queue.isEmpty) return null;
     final player = ref.read(audioPlayerProvider);
@@ -347,46 +507,116 @@ final playbackPersistenceProvider = Provider<void>((ref) {
     // 后者可能是空的（酷狗等插件不返回时长），所以必须把前者存下来，
     // 否则冷启动恢复后总时长只能显示 00:00。
     final engineDuration = player.duration;
-    final fallback = queue[ref.read(playQueueProvider.notifier).index].duration;
+    final index = ref.read(playQueueProvider.notifier).index;
+    final fallback = index >= 0 && index < queue.length
+        ? queue[index].duration
+        : null;
     final duration = engineDuration > Duration.zero ? engineDuration : fallback;
-    return PlaybackSnapshot(
-      queue: queue,
-      index: ref.read(playQueueProvider.notifier).index,
-      mode: ref.read(playModeProvider),
-      // 优先用位置流给出的值：暂停瞬间引擎的 state.position 可能滞后为 0。
-      position: position ?? player.displayPosition,
-      duration: duration != null && duration > Duration.zero ? duration : null,
+    return duration != null && duration > Duration.zero ? duration : null;
+  }
+
+  /// 写游标（索引 / 位置 / 时长 / 模式）。
+  void writeCursor() {
+    final queue = ref.read(playQueueProvider);
+    if (queue.isEmpty) return;
+    final index = ref.read(playQueueProvider.notifier).index;
+    if (index < 0 || index >= queue.length) return;
+    cursorDirty = false;
+    lastPositionWrite = DateTime.now();
+    trailing?.cancel();
+    trailing = null;
+    final player = ref.read(audioPlayerProvider);
+    unawaited(
+      savePlaybackCursor(
+        queueIndex: index,
+        // 优先用位置流给出的值：暂停瞬间引擎的 state.position 可能滞后为 0。
+        position: lastPosition ?? player.displayPosition,
+        duration: resolveDuration(),
+        mode: ref.read(playModeProvider),
+        database: ref.read(libraryDatabaseProvider),
+      ),
     );
   }
 
-  void flush() {
-    timer?.cancel();
-    timer = null;
-    final snapshot = buildSnapshot(lastPosition);
-    if (snapshot != null) {
-      // 用启动时注入的库实例：另开一条连接会和插件仓库抢写锁。
-      unawaited(
-        savePlaybackSnapshot(
-          snapshot,
-          database: ref.read(libraryDatabaseProvider),
-        ),
-      );
+  /// 写队列结构。用启动时注入的库实例：另开一条连接会和插件仓库抢写锁。
+  void flushQueue() {
+    final queue = ref.read(playQueueProvider);
+    final db = ref.read(libraryDatabaseProvider);
+    if (queue.isEmpty) {
+      cursorDirty = false;
+      unawaited(clearPlaybackSnapshot(database: db));
+      return;
     }
+    queueDirty = false;
+    unawaited(savePlaybackQueue(queue, database: db));
+    // 队列变了索引也可能变，游标一并刷新。
+    writeCursor();
+  }
+
+  /// 位置变化：满 5s 立即写，否则挂不重置的尾随定时器。
+  void schedulePositionWrite() {
+    final now = DateTime.now();
+    final last = lastPositionWrite;
+    if (last == null || now.difference(last) >= positionFlushInterval) {
+      writeCursor();
+      return;
+    }
+    trailing ??= Timer(positionFlushInterval - now.difference(last), () {
+      trailing = null;
+      if (cursorDirty) writeCursor();
+    });
+  }
+
+  /// 立即落盘所有待写内容（生命周期事件 / 销毁时）。
+  void flushAll() {
+    debounce?.cancel();
+    debounce = null;
+    trailing?.cancel();
+    trailing = null;
+    if (queueDirty) flushQueue();
+    if (cursorDirty) writeCursor();
     // 链接缓存的 2s 写盘防抖窗口内的最后一次变更也别丢。
     unawaited(MediaLinkCache.instance?.flushNow() ?? Future<void>.value());
   }
 
-  void schedule() {
-    timer?.cancel();
-    timer = Timer(const Duration(milliseconds: 500), flush);
+  /// 结构类变化（队列 / 模式 / 切歌）合并 500ms，避免拖动队列时连续落盘。
+  void scheduleStructural({required bool queue}) {
+    if (queue) queueDirty = true;
+    cursorDirty = true;
+    debounce?.cancel();
+    debounce = Timer(const Duration(milliseconds: 500), () {
+      debounce = null;
+      if (queueDirty) flushQueue();
+      if (cursorDirty) writeCursor();
+    });
   }
 
-  ref.listen(playQueueProvider, (previous, next) => schedule());
-  ref.listen(playModeProvider, (previous, next) => schedule());
+  ref.listen(playQueueProvider, (previous, next) {
+    // 队列为空是「用户清空了」，立即处理，不参与合并。
+    if (next.isEmpty) {
+      debounce?.cancel();
+      debounce = null;
+      trailing?.cancel();
+      trailing = null;
+      queueDirty = false;
+      cursorDirty = false;
+      unawaited(
+        clearPlaybackSnapshot(database: ref.read(libraryDatabaseProvider)),
+      );
+      return;
+    }
+    // 只增删/重排：曲目列表变了才是队列变化；jumpTo 也复制了列表，
+    // 但那种情况队列内容相同，写队列没有意义——这里按内容长度与引用判断。
+    final queueChanged = previous == null || !_sameTracks(previous, next);
+    scheduleStructural(queue: queueChanged);
+  });
+  ref.listen(playModeProvider, (previous, next) {
+    scheduleStructural(queue: false);
+  });
   ref.listen(nowPlayingProvider, (previous, next) {
     // 切歌后旧位置不再适用，先清掉，等新曲的位置事件补上。
     lastPosition = null;
-    schedule();
+    scheduleStructural(queue: false);
   });
 
   // 播放位置变化不会改任何 provider，必须单独监听：否则暂停在 01:09 时
@@ -395,17 +625,29 @@ final playbackPersistenceProvider = Provider<void>((ref) {
   final posSub = player.positionStream.listen((pos) {
     if (pos < Duration.zero || pos == lastPosition) return;
     lastPosition = pos;
-    schedule();
+    cursorDirty = true;
+    schedulePositionWrite();
   });
   ref.onDispose(posSub.cancel);
 
-  final observer = _PlaybackLifecycleObserver(onFlush: flush);
+  final observer = _PlaybackLifecycleObserver(onFlush: flushAll);
   WidgetsBinding.instance.addObserver(observer);
   ref.onDispose(() {
     WidgetsBinding.instance.removeObserver(observer);
-    flush();
+    flushAll();
   });
 });
+
+/// 队列内容是否一致（按 identity 逐个比较，不比较 Track 对象本身）。
+///
+/// `jumpTo` 会复制一份列表来触发监听，内容其实没变——那种情况不该重写队列。
+bool _sameTracks(List<Track> a, List<Track> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (!identical(a[i], b[i]) && a[i].identity != b[i].identity) return false;
+  }
+  return true;
+}
 
 /// 应用生命周期观察者：退后台 / 被系统回收前把待写快照落盘。
 class _PlaybackLifecycleObserver with WidgetsBindingObserver {

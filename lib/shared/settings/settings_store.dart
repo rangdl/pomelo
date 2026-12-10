@@ -86,7 +86,14 @@ class SettingsStore {
     _suspended = false;
     await reload();
     if (_pendingChanges.isEmpty) return;
-    _data.addAll(_pendingChanges);
+    // null 表示「暂停期间删掉了这个键」，其余是改值。
+    _pendingChanges.forEach((key, value) {
+      if (value == null) {
+        _data.remove(key);
+      } else {
+        _data[key] = value;
+      }
+    });
     _pendingChanges.clear();
     final ok = await _store.write(_data);
     if (!ok) _scheduleRetry();
@@ -113,5 +120,30 @@ class SettingsStore {
     _data
       ..clear()
       ..addAll(data);
+  }
+
+  /// 当前所有键（只读快照）。用于判断哪些设置实际存在。
+  Set<String> get keys => Set.unmodifiable(_data.keys);
+
+  /// 删除若干键并落盘，返回**实际删掉**的键。
+  ///
+  /// 供「设置一键还原」使用。调用方必须传白名单筛过的键——这里不做保护，
+  /// 以免把「哪些能删」的判断散落两处（见 `reset_defaults.dart`）。
+  Future<List<String>> removeKeys(Iterable<String> keys) async {
+    final removed = <String>[];
+    for (final key in keys) {
+      if (_data.remove(key) != null) removed.add(key);
+    }
+    if (removed.isEmpty) return removed;
+    if (_suspended) {
+      // 恢复期间不落盘；把删除也记进待写改动（null 表示删除）。
+      for (final key in removed) {
+        _pendingChanges[key] = null;
+      }
+      return removed;
+    }
+    final ok = await _store.write(_data);
+    if (!ok) _scheduleRetry();
+    return removed;
   }
 }

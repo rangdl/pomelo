@@ -3,9 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
+import '../application/settings_reset_service.dart';
 import '../../../shared/layout/window_class.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
+import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
 
 /// 设置页:分组卡片列表(iOS 设置风格)。
@@ -46,6 +48,12 @@ class SettingsScreen extends ConsumerWidget {
                 title: '播放设置',
                 subtitle: '音质、音量、播放速度与定时器',
                 onTap: () => context.push('/settings/playback'),
+              ),
+              SettingsItem(
+                icon: Icons.settings_backup_restore_rounded,
+                title: '还原默认设置',
+                subtitle: '只重置外观与播放偏好，不动账号与备份配置',
+                onTap: () => _confirmReset(context, ref),
               ),
             ],
           ),
@@ -106,6 +114,28 @@ class SettingsScreen extends ConsumerWidget {
         ],
       ),
     );
+  }
+
+  /// 一键还原：二次确认后重置**界面偏好类**设置。
+  ///
+  /// 用 `danger: true` 的强确认：这个动作会让用户的主题、字体、音质、
+  /// 均衡器等偏好全部回到默认，误触代价不小。
+  /// 文案里明确写出「不动账号与备份」——用户最担心的是还原把它填过的
+  /// WebDAV 地址与插件登录清掉，而那恰好是白名单保护的部分。
+  Future<void> _confirmReset(BuildContext context, WidgetRef ref) async {
+    final ok = await showAppConfirm(
+      context: context,
+      title: '还原默认设置？',
+      message:
+          '将把外观、播放、均衡器、导航栏等偏好恢复为默认值。\n\n'
+          '插件登录、WebDAV 备份配置、收藏与播放历史**不会**被清除。',
+      confirmLabel: '还原',
+      danger: true,
+    );
+    if (!ok || !context.mounted) return;
+    await ref.read(settingsResetServiceProvider).resetToDefaults();
+    if (!context.mounted) return;
+    TopToast.show('已还原默认设置');
   }
 }
 

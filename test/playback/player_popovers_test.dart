@@ -134,7 +134,14 @@ void main() {
     // 1.0x 在顶部标题里也出现一次，所以不能用 find.text 直接定位档位——
     // 用 .last 取档位那一处（Row 在标题下方，遍历顺序在后）。
     final ys = <double>[
-      for (final label in const ['0.5x', '0.75x', '1.25x', '1.5x', '2.0x', '3.0x'])
+      for (final label in const [
+        '0.5x',
+        '0.75x',
+        '1.25x',
+        '1.5x',
+        '2.0x',
+        '3.0x',
+      ])
         tester.getCenter(find.text(label)).dy,
       tester.getCenter(find.text('1.0x').last).dy,
     ];

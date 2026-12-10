@@ -78,6 +78,9 @@ class NavBarMetrics {
     'iconTopPadding': 'navIconTopPadding',
   };
 
+  /// 全部持久化键（一键还原时逐个删除）。
+  static List<String> get keysForReset => _keys.values.toList(growable: false);
+
   /// 只写出与默认值不同的字段，避免 settings.json 里堆冗余。
   Map<String, dynamic> diffToJson() {
     const base = NavBarMetrics();
@@ -135,6 +138,14 @@ final navBarMetricsInitializerProvider = Provider<NavBarMetrics>(
 class NavBarMetricsNotifier extends Notifier<NavBarMetrics> {
   @override
   NavBarMetrics build() => ref.watch(navBarMetricsInitializerProvider);
+
+  /// 恢复默认尺寸并清掉全部 7 个持久化键（一键还原用）。
+  Future<void> resetToDefault() async {
+    state = const NavBarMetrics();
+    await ref
+        .read(settingsStoreProvider)
+        .removeKeys(NavBarMetrics.keysForReset);
+  }
 
   Future<void> set(NavBarMetrics metrics) async {
     state = metrics;

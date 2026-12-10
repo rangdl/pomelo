@@ -95,3 +95,21 @@ flutter test test/architecture   # 只跑分层规则
   不依赖外网与真实播放器。
 - 依赖 QuickJS 原生库的测试（`PomeloPluginRuntime` / `QuickJsRuntime`）必须能
   在 CI 通过：`analyze.yml` 会在测试前编译 `packages/quickjs_engine/native/build/`。
+
+## 需要 Windows 真机验证的项目
+
+以下几项依赖 Windows 原生接口，**在 Linux/macOS 上跑不通也无法自动测**。
+改动相关代码后必须在 Windows 主机上手工回归一次，并在提交信息里写明
+「已真机验证」或「未验证」：
+
+| 项目 | 怎么验 |
+|---|---|
+| Windows 媒体控制（`packages/audio_service_win`） | 播放一首歌 → 按键盘媒体键（播放/暂停/上一首/下一首）→ 打开系统音量浮层看媒体卡片 → 在卡片上拖进度条 |
+| 切歌时封面不闪烁 | 连续切 5 首，观察媒体卡片封面是否每秒闪一次 |
+| 任务栏 / 开始菜单身份一致 | 固定到任务栏后看图标与媒体卡片是否同名同图标 |
+| Windows N 版降级 | 无媒体组件的系统上不应崩溃，播放照常（SMTC 静默不可用） |
+
+`packages/audio_service_win/windows/CMakeLists.txt` 刻意**没有**用
+`apply_standard_settings`：Flutter 模板会给它加 `_HAS_EXCEPTIONS=0`，
+而该插件的 SMTC 实现依赖 `try/catch` 捕获 `winrt::hresult_error`。
+改这块之前先读 `packages/audio_service_win/README.md`。

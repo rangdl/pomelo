@@ -7,8 +7,10 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'log_record.dart';
+import 'log_sanitizer.dart';
 
 export 'log_record.dart';
+export 'log_sanitizer.dart';
 
 /// 应用运行日志：把错误与关键事件结构化落盘，出问题时能快速定位方向。
 ///
@@ -42,6 +44,16 @@ class AppLogger {
 
   /// 低于该级别不落盘。Release 默认 info，Debug 默认 debug。
   LogLevel minLevel = kDebugMode ? LogLevel.debug : LogLevel.info;
+
+  /// 是否对落盘 / 导出的日志做脱敏。
+  ///
+  /// **Debug 构建关闭**：开发时就是要看完整 URL 排查签名与重定向；
+  /// 而且 debug 日志不外发。Release / Profile 一律开启——日志会经
+  /// 「导出」被分享出去，播放地址里带着 CDN 签名与时效参数。
+  ///
+  /// 保留成可写字段（而不是直接读 [kReleaseMode]），是为了让测试能验证
+  /// 「开启后确实抹掉」与「关闭后原样保留」两条路径。
+  bool sanitize = !kDebugMode;
 
   /// 运行期环境快照：导出日志时附带，用户报问题时不用再追问版本。
   final Map<String, String> _environment = {};
@@ -315,8 +327,10 @@ class AppLogger {
         );
     }
     final line = '${buffer.toString().replaceAll('\r\n', '\n')}\n';
-    final bytes = utf8.encode(line).length;
-    _queue = _queue.then((_) => _writeNow(file, line, bytes));
+    // 脱敏在**写盘这一处**统一做：调用点不用各自记得抹 URL。
+    final text = sanitize ? sanitizeLogLine(line) : line;
+    final bytes = utf8.encode(text).length;
+    _queue = _queue.then((_) => _writeNow(file, text, bytes));
   }
 
   /// 写入内存环形缓冲；同键合并计数。
@@ -482,7 +496,13 @@ class AppLogger {
       ..writeln('【日志】')
       ..writeln(lines.join('\n'));
     await target.parent.create(recursive: true);
-    await target.writeAsString(buffer.toString(), flush: true);
+    // 导出再脱敏一次：磁盘上可能是旧版本（未脱敏）写下的行。
+    // 幂等——已脱敏的内容不含 query / 敏感值，再跑一遍不会变化。
+    final text = buffer.toString();
+    await target.writeAsString(
+      sanitize ? sanitizeLogLine(text) : text,
+      flush: true,
+    );
     return lines.length;
   }
 

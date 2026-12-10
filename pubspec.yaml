@@ -10,6 +10,7 @@ dependencies:
   audio_service: ^0.18.19
   audio_session: ^0.2.4
   charset: ^2.0.1
+  connectivity_plus: ^7.3.2
   crypto: ^3.0.8
   drift: ^2.35.4
   drift_flutter: ^0.3.1

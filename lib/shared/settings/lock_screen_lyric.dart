@@ -35,6 +35,15 @@ class LockScreenLyricModeNotifier extends Notifier<LockScreenLyricMode> {
     ref.watch(settingsStoreProvider).read<String>(_key),
   );
 
+  /// 恢复默认值并清掉持久化键（一键还原用）。
+  ///
+  /// 与 [set] 的区别：这里**删除**磁盘上的键，而不是写入默认值——
+  /// 配置文件里不出现这个键，等价于用户从未改过它。
+  Future<void> resetToDefault() async {
+    state = LockScreenLyricMode.off;
+    await ref.read(settingsStoreProvider).removeKeys(['lockScreenLyricMode']);
+  }
+
   Future<void> set(LockScreenLyricMode mode) async {
     if (mode == state) return;
     state = mode;

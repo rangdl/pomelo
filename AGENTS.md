@@ -35,6 +35,7 @@ Isolate 里的 QuickJS 引擎中，支持自有的 PM 格式以及 MusicFree、�
 | 写测试 / 跑测试 | [docs/testing.md](docs/testing.md) |
 | 曲目模型 / 多音源 / 本地媒体库 | [docs/local-library-plan.md](docs/local-library-plan.md) |
 | 修 bug 之前 | [docs/pitfalls.md](docs/pitfalls.md)（已经踩过的坑，别踩第二次） |
+| 挑活 / 排期 / 补功能 | [docs/optimization-backlog.md](docs/optimization-backlog.md)（按优先级排好的缺口清单） |
 
 ## 架构硬规则
 
@@ -95,7 +96,10 @@ flutter run -d windows   # 桌面跑起来看效果
 
 - `lib/` 按 `app/`（装配）、`shared/`（跨 feature）、`features/`（纵向切分）分层。
 - `packages/` 放本地包与 vendored 依赖：`quickjs_engine`（含原生桥接源码）、
-  `pomelo-plugin`（插件模板，**独立 git 仓库**，主仓库 `.gitignore` 已排除）。
+  `pomelo-plugin`（插件模板，**独立 git 仓库**，主仓库 `.gitignore` 已排除）、
+  `audio_service_win`（Windows 媒体控制，MIT，vendored 自 0.1.0）。
+- **vendored 包的本地改动必须打 `Pomelo:` 注释**，并在包内 README 记「改了什么、
+  为什么、怎么升级上游」。升级时按 README 的清单重新应用改动。
 - 曾经叫 `modules/`，已整体迁移到 `packages/`，看到旧路径就是过时文档。
 
 ## 发版

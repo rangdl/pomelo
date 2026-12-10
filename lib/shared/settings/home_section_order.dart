@@ -38,6 +38,15 @@ class HomeSectionOrderNotifier extends Notifier<HomeSectionOrder> {
     );
   }
 
+  /// 恢复默认值并清掉持久化键（一键还原用）。
+  ///
+  /// 与 [set] 的区别：这里**删除**磁盘上的键，而不是写入默认值——
+  /// 配置文件里不出现这个键，等价于用户从未改过它。
+  Future<void> resetToDefault() async {
+    state = HomeSectionOrder.sheetsFirst;
+    await ref.read(settingsStoreProvider).removeKeys(['homeSectionOrder']);
+  }
+
   Future<void> set(HomeSectionOrder order) async {
     if (order == state) return;
     state = order;

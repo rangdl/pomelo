@@ -7,6 +7,7 @@ import 'package:media_kit/media_kit.dart';
 
 import '../../../shared/logging/app_logger.dart';
 import '../../../shared/settings/lock_screen_lyric.dart';
+import '../domain/playback_progress_gate.dart';
 import 'duck_volume_controller.dart';
 import 'equalizer_backend.dart';
 
@@ -330,16 +331,55 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
   /// 当前曲目在队列中的位置（由上层通过 [updateQueueIndex] 同步）。
   int _queueIndex = 0;
 
+  /// 播放进度闸门：位置兜底触发完成 + 装载期回退抑制。
+  final PlaybackProgressGate _progressGate = PlaybackProgressGate();
+
+  /// 最后一次有效的位置采样（仅在真正播放时更新）。
+  ///
+  /// `completed` 到达时 mpv 的 `time-pos` 可能已被清零或停在曲尾，直接读
+  /// 实时值不可靠。这里缓存「最后一次推进中的位置」，供上层判断是否
+  /// 「提前结束」（见 [PlaybackCompleted]）。
+  Duration _lastProgressPosition = Duration.zero;
+
+  /// 本曲是否已由引擎报过 completed（避免兜底重复触发）。
+  bool _engineReportedCompleted = false;
+
   /// 播放完成回调（上层据此按播放模式自动切歌）。
-  void Function()? onPlaybackCompleted;
+  ///
+  /// 回调带上本次完成的事实快照：引擎报的位置、时长、最后一次推进到的位置。
+  /// 上层据此区分「正常播完」与「流被截断」——后者不该当作播完跳下一首。
+  void Function(PlaybackCompleted event)? onPlaybackCompleted;
 
   void _wireStreams() {
     // mpv 的位置/时长流是单订阅的，整个应用只能 listen 一次：
     // 这里统一订阅，既广播给系统状态栏，也转发给 UI 用的广播流。
     _subs.add(
       _player.stream.position.listen((v) {
+        // 装载期的假回退（open 后位置从 0 重新计数、刷新链接后尚未 seek 到位）
+        // 不往外发：否则进度条闪回 0:00、歌词滚回开头。
+        if (_progressGate.shouldSuppressRewind(v)) return;
+        if (_player.state.playing && v > _lastProgressPosition) {
+          _lastProgressPosition = v;
+        }
         _positionCtrl.add(v);
         _broadcastPositionOnly();
+        // 位置兜底：completed 事件偶发丢失时，靠位置到达曲尾补一次完成。
+        if (_progressGate.shouldFireCompletion(
+          playing: _player.state.playing,
+          position: v,
+          duration: effectiveDuration,
+          engineReportedCompleted: _engineReportedCompleted,
+        )) {
+          AppLogger.instance.warn(
+            LogModule.playback,
+            '位置已到曲尾但未收到 completed，按完成处理',
+            fields: {
+              'position': v.toString(),
+              'duration': effectiveDuration.toString(),
+            },
+          );
+          _emitCompleted(position: v, viaFallback: true);
+        }
       }),
     );
     _subs.add(
@@ -354,11 +394,27 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
 
     _completedSub = _player.stream.completed.listen((done) {
       if (!done) return;
+      _engineReportedCompleted = true;
       _broadcastState();
-      onPlaybackCompleted?.call();
+      _emitCompleted(position: _lastProgressPosition, viaFallback: false);
     });
     // 不订阅 stream.error：mpv 的 error 日志混着大量可恢复的瞬时错误，
     // 据此停引擎会误伤正常播放。确定的失败由 open() 抛异常处理。
+  }
+
+  /// 向上层发出一次「播放完成」。
+  ///
+  /// [position] 是本次完成时的有效播放位置：事件路径用缓存值（mpv 的实时
+  /// 位置在 completed 时可能已被清零），兜底路径用触发它的那次采样。
+  void _emitCompleted({required Duration position, required bool viaFallback}) {
+    final total = effectiveDuration;
+    onPlaybackCompleted?.call(
+      PlaybackCompleted(
+        position: position,
+        duration: total,
+        viaFallback: viaFallback,
+      ),
+    );
   }
 
   /// 仅位置/缓冲变化时的轻量广播。
@@ -418,7 +474,11 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
   }
 
   /// 收到播放完成事件（用于自动下一首）。保留旧接口以兼容调用点。
-  void onCompleted(void Function() callback) => onPlaybackCompleted = callback;
+  ///
+  /// 新代码应直接用 [onPlaybackCompleted]：它会带上完成事实快照，
+  /// 便于区分「正常播完」与「流被截断」。
+  void onCompleted(void Function() callback) =>
+      onPlaybackCompleted = (_) => callback();
 
   /// 上限：目前直接用原始 String 流，保留给上层按需去抖。
 
@@ -448,6 +508,10 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
     }
     try {
       _userPaused = false;
+      // 换曲：复位进度闸门与「提前结束」判定所依赖的快照。
+      _progressGate.beginTrack();
+      _lastProgressPosition = Duration.zero;
+      _engineReportedCompleted = false;
       // 播放前申请音频焦点（同时把 AudioAttributes 落成 music）。
       await _requestFocus();
       await _player.open(Media(url, httpHeaders: headers), play: true);
@@ -567,7 +631,23 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
   }
 
   @override
-  Future<void> seek(Duration position) => _player.seek(position);
+  Future<void> seek(Duration position) async {
+    // seek 目标较大时（刷新链接后续播、用户拖到中后段），装载/定位期间
+    // 位置可能短暂回落到目标之前。开启抑制，避免 UI 闪回。
+    _progressGate.expectSeekTo(position);
+    // seek 后位置可能前跳，兜底判定不能沿用旧的位置缓存。
+    if (position > _lastProgressPosition) _lastProgressPosition = position;
+    await _player.seek(position);
+  }
+
+  /// 记录「上层即将 seek 到 [target]」，在真正 seek 之前就抑制假回退。
+  ///
+  /// 刷新链接的场景是：先 open（位置归零）→ 再 seek 回原位置。中间那段
+  /// 零位置采样会外发，必须提前拦。上层在 `open` 之后、`seek` 之前调用。
+  void expectSeekTo(Duration target) => _progressGate.expectSeekTo(target);
+
+  /// 解除回退抑制（上层决定不再续播时调用）。
+  void clearSeekExpectation() => _progressGate.clearRewindSuppression();
 
   /// 等到「链路确实已经流出数据」再返回。
   ///
@@ -665,6 +745,54 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
     await _player.dispose();
   }
 }
+
+/// 一次「播放完成」的事实快照。
+///
+/// 引擎报 `completed` 与位置兜底两条路径都会产出它。上层用它区分：
+///
+/// - **正常播完**：已播位置接近总时长；
+/// - **流被截断**：CDN 提前关闭连接时 mpv 也会认为 EOF 到达
+///   （`eof-reached`），此时已播位置远小于总时长。这种「完成」不该当作
+///   播完去跳下一首，而应交给失败恢复去换链重试。
+class PlaybackCompleted {
+  const PlaybackCompleted({
+    required this.position,
+    required this.duration,
+    this.viaFallback = false,
+  });
+
+  /// 本次完成时的有效播放位置。
+  ///
+  /// 事件路径取「最后一次推进中的位置」——mpv 在 completed 时的实时
+  /// `time-pos` 可能已被清零，直接读会得到 0，从而把正常播完误判为截断。
+  final Duration position;
+
+  /// 引擎（或元信息兜底）给出的总时长；未知时为 0。
+  final Duration duration;
+
+  /// 是否由位置兜底触发（引擎的 completed 事件没有到达）。
+  final bool viaFallback;
+
+  /// 已播比例；时长未知时返回 null（调用方应视为「无法判断」）。
+  double? get playedRatio {
+    if (duration <= Duration.zero) return null;
+    final ratio = position.inMilliseconds / duration.inMilliseconds;
+    if (ratio.isNaN || ratio.isInfinite) return null;
+    return ratio.clamp(0.0, 1.0);
+  }
+
+  /// 是否应当视为「提前结束」（流被截断）而非正常播完。
+  ///
+  /// 时长未知时一律当作正常播完——没有依据就不要拦，误伤正常播放的
+  /// 代价比漏判更高（与 [docs/pitfalls.md] §15 的取舍一致）。
+  bool get looksTruncated {
+    final ratio = playedRatio;
+    return ratio != null && ratio < kTruncatedPlayRatio;
+  }
+}
+
+/// 低于该已播比例即视为「流被截断」而非正常播完。
+const double kTruncatedPlayRatio = 0.8;
 
 /// 轻量元信息，避免播放层依赖 UI 数据结构。
 class MediaMeta {

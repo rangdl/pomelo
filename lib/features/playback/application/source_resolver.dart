@@ -16,6 +16,8 @@ import '../../plugins/domain/source_keys.dart';
 import '../../plugins/presentation/plugin_providers.dart';
 import '../../plugins/runtime/plugin_worker.dart' show PluginCallException;
 import '../data/media_link_cache.dart';
+import '../domain/quality_downgrade.dart';
+import '../domain/resolve_budget.dart';
 import '../presentation/playback_providers.dart';
 import 'player_actions.dart' show ResolvedSource;
 
@@ -47,6 +49,10 @@ class SourceResolver {
     final quality = _ref.read(audioQualityProvider);
     final owner = repo.plugins.where((p) => p.id == ownerId).firstOrNull;
 
+    // 整条兜底链的总预算：单插件单次调用可等 45s，串行 N 个插件最坏会
+    // 让用户干等数分钟。每轮迭代前检查一次，耗尽就放弃剩余候选。
+    final budget = ResolveBudget(total: resolveTotalBudget)..start();
+
     // 命中链接缓存（10 分钟内）直接复用，避免每次切歌都请求音源。
     // 播放失败后的重试传 forceRefresh，跳过缓存重新向音源要地址。
     // 插件声明 cacheControl: "no-store" 时链接可复用性差，整条缓存链路都跳过。
@@ -72,6 +78,7 @@ class SourceResolver {
     Object? primaryError;
     // 认证/设置类错误不参与跨插件兜底：换插件也不会替用户填 Token。
     var allowFallback = true;
+    var attempts = 0;
 
     // 1) 按曲目已记录的来源逐个尝试。
     //
@@ -89,6 +96,25 @@ class SourceResolver {
       if (!sourcePlugin.enabled) continue;
       if (sourcePlugin.disableResolve) continue;
       if (!sourcePlugin.canProvideMediaSource) continue;
+
+      // 预算耗尽就停：继续试只会让用户多等几十秒。
+      if (!budget.canContinue) {
+        AppLogger.instance.warn(
+          LogModule.resolve,
+          '取链总预算耗尽，放弃剩余来源',
+          fields: {
+            ...trackFields(item),
+            'budgetSeconds': '${budget.total.inSeconds}',
+            'attempts': '$attempts',
+            'remaining': '${sources.length - attempts}',
+          },
+        );
+        primaryError ??= ResolveBudgetExhausted(
+          budget.total,
+          attempts: attempts,
+        );
+        break;
+      }
 
       final breakerKey = BreakerKey(
         sourcePlugin.id,
@@ -108,6 +134,7 @@ class SourceResolver {
         continue;
       }
       onStage?.call(PlaybackStage.resolving);
+      attempts++;
       try {
         final source = await resolveWith(
           sourcePlugin,
@@ -125,6 +152,7 @@ class SourceResolver {
             'plugin': sourcePlugin.id,
             'identity': candidateSource.identity,
             'quality': quality.musicFreeValue,
+            if (source.quality != null) 'actualQuality': source.quality!,
             'host': hostOf(source.url),
             // 完整地址：排查「上游给的文件本身有问题」时，需要把它拿到浏览器
             // 或 curl 里直接验。签名有时效，只在当次日志里有效。
@@ -207,7 +235,26 @@ class SourceResolver {
         // 主插件已失败（或被禁用），接下来换插件兜底：同步进度文案。
         onStage?.call(const FallbackStage(pluginName: ''));
         for (final (i, candidate) in candidates.indexed) {
+          // 跨插件兜底同样受总预算约束。
+          if (!budget.canContinue) {
+            AppLogger.instance.warn(
+              LogModule.resolve,
+              '取链总预算耗尽，放弃剩余兜底插件',
+              fields: {
+                ...trackFields(item),
+                'budgetSeconds': '${budget.total.inSeconds}',
+                'attempts': '$attempts',
+                'remaining': '${candidates.length - i}',
+              },
+            );
+            primaryError ??= ResolveBudgetExhausted(
+              budget.total,
+              attempts: attempts,
+            );
+            break;
+          }
           onPlugin?.call(candidate.displayName, i + 1, candidates.length);
+          attempts++;
           try {
             final source = await resolveWith(
               candidate,
@@ -223,6 +270,7 @@ class SourceResolver {
                 ...trackFields(item),
                 'plugin': candidate.id,
                 'sourceKey': key,
+                if (source.quality != null) 'actualQuality': source.quality!,
                 'host': hostOf(source.url),
                 // 完整地址：排查「上游给的文件本身有问题」时，需要把它拿到
                 // 浏览器或 curl 里直接验。签名有时效，只在当次日志里有效。
@@ -258,12 +306,24 @@ class SourceResolver {
         'plugin': owner?.id ?? '未知',
         'sourceKey': sourceKeyForBreaker ?? '无',
         'kind': describeError(primaryError),
+        'elapsedMs': '${budget.elapsed.inMilliseconds}',
+        'attempts': '$attempts',
       },
       exception: primaryError,
     );
     final ownerDisabled = owner != null && owner.disableResolve;
+    // 预算耗尽时给一句能解释「为什么没试完」的提示。
+    if (primaryError is ResolveBudgetExhausted) {
+      throw StateError('取链等待超过 ${budget.total.inSeconds} 秒，已放弃剩余来源');
+    }
     throw StateError(ownerDisabled ? '来源插件已禁用取链，且没有可用的兜底插件' : '无法获取有效的播放链接');
   }
+
+  /// 整条兜底链的总预算。
+  ///
+  /// 取 60s：单插件单次最长 45s，留出「主插件超时后还能再试一个兜底」
+  /// 的余量；再长用户就会以为卡死。
+  static const Duration resolveTotalBudget = Duration(seconds: 60);
 
   /// 日志用的曲目字段：音源、歌名、歌手、曲目 id。
   ///
@@ -337,6 +397,20 @@ class SourceResolver {
         error.code == 'UNSUPPORTED';
   }
 
+  /// 用指定插件取链，**按档位逐级降级**。
+  ///
+  /// 为什么需要降级：上游在请求音质不可用时常**静默返回更低音质**
+  /// （拿 320k 的地址冒充 flac），有时直接报错。「拿到链接」不等于
+  /// 「拿到请求的音质」。所以：
+  ///
+  /// 1. 按 [qualityFallbackOrder] 逐档请求；
+  /// 2. 插件**回填了** `quality` 时核对：一致就接受，更低就继续降档
+  ///    （用户明确想要无损，不能默默给 128k 就算成功）；
+  /// 3. 插件**没回填** `quality`（多数 MusicFree / LX 插件）时无法校验，
+  ///    接受——否则会平白多请求三次。
+  ///
+  /// 只在档位确实比请求低时才继续降；降到最低仍拿不到更高档，就返回
+  /// 最后拿到的那条（有总比没有好，日志里能看出实际档位）。
   Future<ResolvedSource> resolveWith(
     PluginRecord plugin,
     Track track,
@@ -345,26 +419,72 @@ class SourceResolver {
     TrackSource? trackSource,
   }) async {
     final rt = await _ref.read(pluginRuntimeProvider(plugin.id).future);
-    // 与官方一致：失败后隔 150ms 再试一次。不少平台的取链接口有瞬时抖动，
-    // 单次失败就切兜底会白白换掉一个本来可用的插件。
-    final source = await getMediaSourceWithRetry(
-      () => rt.getMediaSource(
-        track,
-        // PM 插件用规范档位名，MusicFree/LX 走各自的历史取值。
-        plugin.isPm ? quality.pmValue : quality.musicFreeValue,
-        sourceKey: sourceKey,
-        trackSource: trackSource,
-      ),
-    );
-    if (source == null || source.url.trim().isEmpty) {
-      throw StateError('插件未返回可播放地址');
+    final plan = QualityDowngradePlan(quality.pmValue);
+
+    ResolvedSource? lastAcceptable;
+    Object? lastError;
+
+    for (var i = 0; i < plan.tiers.length; i++) {
+      final tier = plan.tiers[i];
+      final MediaSource? source;
+      try {
+        source = await getMediaSourceWithRetry(
+          () => rt.getMediaSource(
+            track,
+            // 降级时把统一档位名换回该插件格式的写法。
+            plan.valueFor(tier, isPm: plugin.isPm),
+            sourceKey: sourceKey,
+            trackSource: trackSource,
+          ),
+        );
+      } catch (e) {
+        // 某一档报错（常见：该档位不可用）→ 继续降档；全部失败才抛。
+        lastError = e;
+        final next = plan.next(i);
+        if (next != null) {
+          AppLogger.instance.debug(
+            LogModule.resolve,
+            '该档位取链失败，降档重试',
+            fields: {
+              'plugin': plugin.id,
+              'tier': tier,
+              'next': next,
+              'kind': describeError(e),
+            },
+          );
+        }
+        continue;
+      }
+      if (source == null || source.url.trim().isEmpty) {
+        lastError = StateError('插件未返回可播放地址');
+        continue;
+      }
+
+      final resolved = ResolvedSource(
+        source.url.trim(),
+        source.headers.isEmpty ? null : source.headers,
+        headerValue(source.headers, 'user-agent'),
+        source.quality,
+      );
+      if (plan.verdict(source.quality, i) == QualityVerdict.accept) {
+        return resolved;
+      }
+      // 上游静默给了更低档：记下来作为兜底，继续往下降。
+      lastAcceptable = resolved;
+      AppLogger.instance.debug(
+        LogModule.resolve,
+        '上游返回的音质低于请求，继续降档',
+        fields: {
+          'plugin': plugin.id,
+          'requested': tier,
+          'actual': qualityKeyOf(source.quality) ?? '未知',
+        },
+      );
     }
-    return ResolvedSource(
-      source.url.trim(),
-      source.headers.isEmpty ? null : source.headers,
-      headerValue(source.headers, 'user-agent'),
-      source.quality,
-    );
+
+    if (lastAcceptable != null) return lastAcceptable;
+    if (lastError != null) throw lastError;
+    throw StateError('插件未返回可播放地址');
   }
 
   /// 取链失败后重试一次（官方 `getMediaSource` 的 `retryCount = 1`）。
