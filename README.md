@@ -70,12 +70,15 @@ debug 模式下 `flutter run` 支持热重载：终端按 `r` 热重载、`R` �
 
 `.github/workflows/releases.yml` 负责三平台构建：
 
-- **Android**：release APK（debug 签名，可直接安装）
+- **Android**：release APK（debug 签名，可直接安装）。按 ABI 拆成两个包：
+  `arm64-v8a`（现代手机，绝大多数设备选这个）与 `armeabi-v7a`（老设备、
+  部分电视盒子）。不再出三 ABI 合一的胖包——那会让每个用户多下 60 MB。
 - **iOS**：`flutter build ios --no-codesign` 后打包成未签名 IPA
 - **Windows**：release 目录压缩包
 
 打 `v*` tag 时额外创建 GitHub Release，产物为固定文件名
-（`pomelo-android.apk` / `pomelo-ios-unsigned.ipa` / `pomelo-windows.zip`），
+（`pomelo-android-arm64-v8a.apk` / `pomelo-android-armeabi-v7a.apk` /
+`pomelo-ios-unsigned.ipa` / `pomelo-windows.zip`），
 发布后自动通知巨魔源（`rangdl/trollstore-source`）刷新。
 
 通知巨魔源需要仓库 secret `TROLLSTORE_DISPATCH_TOKEN`：一个对

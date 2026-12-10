@@ -63,13 +63,32 @@ jobs:
       - name: Pub get
         run: flutter pub get
 
+      # 产物是**按 ABI 拆分**的两个包，不是 universal 胖包：
+      # 胖包含 arm64 + v7a + x86_64 三份 so，实测 90 MB；拆开后每个约 18 MB。
+      # x86_64 只对模拟器有用，真机用不到，不再产出。
+      #
+      # --obfuscate 让 libapp.so 再小 ~1.6 MB，顺带混淆 Dart 符号；
+      # 符号表单独上传，崩溃栈用 `flutter symbolize` 还原。
       - name: Build APK (release, debug-signed)
-        run: flutter build apk --release
+        run: |
+          flutter build apk --release \
+            --split-per-abi \
+            --target-platform android-arm64,android-arm \
+            --obfuscate --split-debug-info=build/symbols
 
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: |
+            build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+            build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
+          if-no-files-found: error
+
+      # 混淆后的符号表：解析 Dart 崩溃栈必需，跟安装包一起留档。
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-symbols
+          path: build/symbols/*.symbols
           if-no-files-found: error
 
   ios:
@@ -163,7 +182,14 @@ jobs:
           set -e
           mkdir -p dist
           # 固定文件名（不带版本号），方便下载链接稳定引用。
-          cp artifacts/android-apk/app-release.apk "dist/pomelo-android.apk"
+          #
+          # Android 拆成两个 ABI 包，文件名带 ABI 后缀区分：现代手机几乎都是
+          # arm64（64 位），老设备与部分电视盒子用 v7a。让用户按设备选，
+          # 而不是塞一个 90 MB 的胖包。
+          cp artifacts/android-apk/app-arm64-v8a-release.apk \
+            "dist/pomelo-android-arm64-v8a.apk"
+          cp artifacts/android-apk/app-armeabi-v7a-release.apk \
+            "dist/pomelo-android-armeabi-v7a.apk"
           cp artifacts/ios-unsigned-ipa/unsigned.ipa "dist/pomelo-ios-unsigned.ipa"
           cp artifacts/windows-release/windows-release.zip "dist/pomelo-windows.zip"
           ls -lh dist
@@ -181,6 +207,8 @@ jobs:
             echo "多平台构建产物："
             echo ""
             echo "- Android：debug 签名 APK（可直接安装）"
+            echo "  - \`pomelo-android-arm64-v8a.apk\` —— **绝大多数设备选这个**（64 位 ARM）"
+            echo "  - \`pomelo-android-armeabi-v7a.apk\` —— 老设备 / 部分电视盒子（32 位 ARM）"
             echo "- iOS：未签名 IPA（需自行签名后安装）"
             echo "- Windows：release 目录压缩包"
             echo ""

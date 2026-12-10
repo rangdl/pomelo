@@ -105,7 +105,9 @@ gh release view "v${NEXT}" --json name,assets --jq '{name, assets: [.assets[].na
 必须全部满足：
 - android / ios / windows 三个 job **全绿**（任一红 → 把失败日志贴给用户，不要宣布发版成功）。
 - Publish Release job 绿。
-- Release 资产齐全：`pomelo-android.apk`、`pomelo-ios-unsigned.ipa`、`pomelo-windows.zip`。
+- Release 资产齐全：`pomelo-android-arm64-v8a.apk`、`pomelo-android-armeabi-v7a.apk`、
+  `pomelo-ios-unsigned.ipa`、`pomelo-windows.zip`（Android 两个 ABI 包都要在；
+  少了 v7a 说明 `--target-platform` 参数漏了 `android-arm`）。
 
 构建失败时按日志定位；常见坑：
 - `GeneratedPluginRegistrant.java` 被本地跑测试污染，多注册了 `integration_test` → 编辑该文件删掉那几行（`rm` 会被安全策略拦）。

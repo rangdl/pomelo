@@ -36,6 +36,16 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+
+    // 压缩原生库：Flutter release 默认用 Stored（不压缩）存放 .so，以便从 APK
+    // 直接页对齐加载。代价是体积——本项目 7 个 so 合计 31.4 MB，占单 ABI 包
+    // 85%。开启后实测 arm64 包 36.9 → 18.6 MB。
+    //
+    // 代价：安装时把 so 解压到应用私有目录，安装后占用比不压缩多 12~16 MB。
+    // 这是「下载体积优先」的取舍，与参考项目 md3Music 的口径一致。
+    packaging {
+        jniLibs.useLegacyPackaging = true
+    }
 }
 
 kotlin {
