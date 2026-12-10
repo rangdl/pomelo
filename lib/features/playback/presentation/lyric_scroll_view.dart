@@ -4,10 +4,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/settings/lyric_alignment.dart';
+import '../../../shared/settings/lyric_offset.dart';
 import '../data/lrc_parser.dart';
+import '../domain/lyric_wrap_plan.dart';
 import 'playback_providers.dart';
 
-/// 歌词滚动视图:整首歌词连续滚动,当前行始终停在中间并放大高亮。
+/// 歌词滚动视图：整首歌词连续滚动，当前行始终停在中间并放大高亮。
+///
+/// 支持长句自动折行：原来的 `maxLines: 1` + ellipsis 会把中文长句硬截断，
+/// 用户看不到完整歌词。折行后每行高度不同，滚动定位改用
+/// [LyricRowGeometry] 累加前缀高度，不再用固定 `itemExtent`。
 class LyricScrollView extends ConsumerStatefulWidget {
   const LyricScrollView({
     super.key,
@@ -29,12 +35,15 @@ class LyricScrollView extends ConsumerStatefulWidget {
 }
 
 class LyricScrollViewState extends ConsumerState<LyricScrollView> {
-  /// 单行歌词高度；带翻译时改为两行高度。
+  /// 单个**视觉行**的高度（折行后可能一行逻辑歌词占多个视觉行）。
   static const double _lineHeight = 34;
-  static const double _translatedLineHeight = 48;
 
-  /// 当前列表实际使用的行高（有翻译时更高）。
-  double _rowHeight = _lineHeight;
+  /// 当前行放大后的字号；非当前行用小字号。
+  static const double _activeFontSize = 20;
+  static const double _idleFontSize = 15;
+
+  /// 翻译文字的字号（主歌词与翻译同用一套）。
+  static const double _translationFontSize = 13;
 
   final ScrollController _controller = ScrollController();
   int _lastActive = -1;
@@ -51,6 +60,11 @@ class LyricScrollViewState extends ConsumerState<LyricScrollView> {
   bool get _autoPaused =>
       _autoPauseUntil != null && DateTime.now().isBefore(_autoPauseUntil!);
 
+  /// 上次构建用的几何信息，用于判断是否需要重算滚动。
+  ///
+  /// 折行结果随窗口宽度/字号变化，几何变了就得重新定位。
+  LyricRowGeometry? _geometry;
+
   @override
   void dispose() {
     _controller.dispose();
@@ -66,9 +80,10 @@ class LyricScrollViewState extends ConsumerState<LyricScrollView> {
     return false;
   }
 
-  /// 让第 [active] 行停在视口中间（列表上下留白 = 半个视口）。
-  void _scrollToActive(int active) {
-    if (active < 0) return;
+  /// 让第 [active] 行停在视口中间。
+  void _scrollToActive(int active, double viewportHeight) {
+    final geometry = _geometry;
+    if (active < 0 || geometry == null || geometry.length == 0) return;
     final first = !_positioned;
     if (!first && active == _lastActive) return;
     // 首次定位无条件执行：之前在 hasClients 之前调用时被丢弃的定位要补上。
@@ -83,10 +98,13 @@ class LyricScrollViewState extends ConsumerState<LyricScrollView> {
         return;
       }
       _positioned = true;
-      final target = (active * _rowHeight).clamp(
-        0.0,
-        _controller.position.maxScrollExtent,
-      );
+      final target = geometry
+          .centerOffsetFor(
+            active,
+            viewportHeight: viewportHeight,
+            paddingTop: _paddingFor(viewportHeight),
+          )
+          .clamp(0.0, _controller.position.maxScrollExtent);
       if (first) {
         // 进入页面直接落位到当前行，不要从头滚一遍。
         _controller.jumpTo(target);
@@ -100,9 +118,18 @@ class LyricScrollViewState extends ConsumerState<LyricScrollView> {
     });
   }
 
+  /// 列表上下留白：半个视口减去半个单行高。
+  ///
+  /// 减半行高是为了让首行与末行也能滚到正中——只留半个视口的话，
+  /// 首行会卡在视口中心偏下一点。
+  static double _paddingFor(double viewportHeight) =>
+      math.max(0.0, (viewportHeight - _lineHeight) / 2);
+
   @override
   Widget build(BuildContext context) {
     final asyncLyrics = ref.watch(lyricLinesProvider);
+    final offsetMs = ref.watch(lyricOffsetProvider);
+    final align = ref.watch(lyricAlignmentProvider);
     return asyncLyrics.when(
       // 加载中留空即可：歌词区本来就居中对齐，突然冒出一个转圈的圆圈
       // 比什么都不显示更打断注意力，而且通常几百毫秒就过去了。
@@ -116,22 +143,26 @@ class LyricScrollViewState extends ConsumerState<LyricScrollView> {
             child: Text('暂无歌词', style: TextStyle(color: Colors.white38)),
           );
         }
-        final hasTranslation = lines.any(
-          (l) => l.translation != null && l.translation!.isNotEmpty,
-        );
-        _rowHeight = hasTranslation ? _translatedLineHeight : _lineHeight;
         return StreamBuilder<Duration>(
           stream: widget.positionStream,
           builder: (context, snap) {
             final pos = snap.data ?? Duration.zero;
-            final active = LrcParser.activeIndex(lines, pos);
-            _scrollToActive(active);
+            final active = LrcParser.activeIndex(
+              lines,
+              pos,
+              offset: Duration(milliseconds: offsetMs),
+            );
             return LayoutBuilder(
               builder: (context, constraints) {
-                final pad = math.max(
-                  0.0,
-                  (constraints.maxHeight - _rowHeight) / 2,
+                final viewportHeight = constraints.maxHeight;
+                final geometry = _buildGeometry(
+                  lines,
+                  constraints.maxWidth,
+                  active,
                 );
+                _geometry = geometry;
+                _scrollToActive(active, viewportHeight);
+                final pad = _paddingFor(viewportHeight);
                 return NotificationListener<ScrollNotification>(
                   onNotification: _onScroll,
                   child: ListView.builder(
@@ -142,79 +173,17 @@ class LyricScrollViewState extends ConsumerState<LyricScrollView> {
                         ? const ClampingScrollPhysics()
                         : const NeverScrollableScrollPhysics(),
                     padding: EdgeInsets.symmetric(vertical: pad),
-                    itemExtent: _rowHeight,
                     itemCount: lines.length,
+                    // 折行后每行高度不同，必须用 builder 给出各自高度；
+                    // 固定 itemExtent 会让长句被压扁或撑破。
+                    itemExtentBuilder: (index, _) => geometry.heightAt(index),
                     itemBuilder: (context, i) {
-                      final isActive = i == active;
-                      final line = lines[i];
-                      final translation = line.translation;
-                      final hasTrans =
-                          translation != null && translation.isNotEmpty;
-                      // 对齐方式由设置决定，默认居中（与改动前一致）。
-                      // 左/右对齐时不能用 Center 包住——那会让整行按内容宽度
-                      // 居中，文字再按 TextAlign 对齐等于没变。改成整行铺满。
-                      final align = ref.watch(lyricAlignmentProvider);
-                      return Align(
-                        alignment: align == LyricAlignment.left
-                            ? Alignment.centerLeft
-                            : align == LyricAlignment.right
-                            ? Alignment.centerRight
-                            : Alignment.center,
-                        child: AnimatedDefaultTextStyle(
-                          duration: const Duration(milliseconds: 220),
-                          curve: Curves.easeOutCubic,
-                          style:
-                              (Theme.of(context).textTheme.bodyMedium ??
-                                      const TextStyle())
-                                  .copyWith(
-                                    fontSize: isActive ? 20 : 15,
-                                    fontWeight: isActive
-                                        ? FontWeight.w700
-                                        : FontWeight.w400,
-                                    color: isActive
-                                        ? Colors.white
-                                        : Colors.white54,
-                                  ),
-                          // 歌词行不再响应点击：整块歌词区统一交给外层
-                          // 处理「点一下切换封面/歌词全屏」，单行 seek 会抢走
-                          // 这个手势，导致点在文字上时切换不生效。
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 2,
-                            ),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: align == LyricAlignment.left
-                                  ? CrossAxisAlignment.start
-                                  : align == LyricAlignment.right
-                                  ? CrossAxisAlignment.end
-                                  : CrossAxisAlignment.center,
-                              children: [
-                                Text(
-                                  line.text.isEmpty ? '♪' : line.text,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  textAlign: align.textAlign,
-                                ),
-                                if (hasTrans)
-                                  Text(
-                                    translation,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    textAlign: align.textAlign,
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w400,
-                                      color: isActive
-                                          ? Colors.white70
-                                          : Colors.white38,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ),
+                      return _LyricRow(
+                        line: lines[i],
+                        active: i == active,
+                        align: align,
+                        geometry: geometry,
+                        index: i,
                       );
                     },
                   ),
@@ -224,6 +193,133 @@ class LyricScrollViewState extends ConsumerState<LyricScrollView> {
           },
         );
       },
+    );
+  }
+
+  /// 按当前可用宽度与**每行实际字号**算出折行数与几何。
+  ///
+  /// 关键：预算必须跟着该行真实渲染的字号走。若全部按当前行的 20sp 预算，
+  /// 非当前行（15sp）的实际内容只有预算的 ~3/4，列表里会出现大片空白——
+  /// 实测一句 2 视觉行的长句，20sp 预算给 3 行共 102px，15sp 实际只占 40px。
+  ///
+  /// 代价是当前行变化时两行高度会互换（20sp 那行变高、15sp 那行变矮）。
+  /// 这是可接受的：同一时刻本来就有 `AnimatedDefaultTextStyle` 在改字号，
+  /// 高度必然在动；每次 active 变化都会重新定位，位移会被动画吸收。
+  LyricRowGeometry _buildGeometry(
+    List<LyricLine> lines,
+    double maxWidth,
+    int active,
+  ) {
+    return LyricRowGeometry(
+      rowCounts: [
+        for (var i = 0; i < lines.length; i++)
+          _rowCountOf(lines[i], maxWidth, active: i == active),
+      ],
+      lineHeight: _lineHeight,
+    );
+  }
+
+  /// 一行歌词占几个视觉行（原文与翻译相加）。
+  ///
+  /// [maxWidth] 是这一行可用的物理宽度，按该行字号换算成「半角单位数」：
+  /// 中文一个字约等于字号宽度，所以单位数 ≈ `maxWidth / (字号 / 2)`。
+  int _rowCountOf(LyricLine line, double maxWidth, {required bool active}) {
+    final textSize = active ? _activeFontSize : _idleFontSize;
+    final textUnits = maxWidth <= 0
+        ? LyricWrapPlan.maxUnitsPerRow
+        : math.max(4, (maxWidth / (textSize / 2)).floor());
+    final text = line.text.isEmpty ? '♪' : line.text;
+    final textRows = LyricWrapPlan.rowCount(text, maxUnits: textUnits);
+
+    final trans = line.translation;
+    if (trans == null || trans.isEmpty) return textRows;
+    final transUnits = maxWidth <= 0
+        ? LyricWrapPlan.maxUnitsPerRow
+        : math.max(4, (maxWidth / (_translationFontSize / 2)).floor());
+    return textRows + LyricWrapPlan.rowCount(trans, maxUnits: transUnits);
+  }
+}
+
+/// 单行歌词（可能折成多个视觉行）。
+class _LyricRow extends StatelessWidget {
+  const _LyricRow({
+    required this.line,
+    required this.active,
+    required this.align,
+    required this.geometry,
+    required this.index,
+  });
+
+  final LyricLine line;
+  final bool active;
+  final LyricAlignment align;
+  final LyricRowGeometry geometry;
+  final int index;
+
+  @override
+  Widget build(BuildContext context) {
+    final translation = line.translation;
+    final hasTrans = translation != null && translation.isNotEmpty;
+    final alignment = align == LyricAlignment.left
+        ? Alignment.centerLeft
+        : align == LyricAlignment.right
+        ? Alignment.centerRight
+        : Alignment.center;
+    final crossAxis = align == LyricAlignment.left
+        ? CrossAxisAlignment.start
+        : align == LyricAlignment.right
+        ? CrossAxisAlignment.end
+        : CrossAxisAlignment.center;
+
+    // 与 _LyricScrollViewState 里算行数时保持一致：原文用当前行字号对应的
+    // 单位数，翻译用小字号放宽后的单位数。这里不重算宽度，直接用几何里
+    // 记录的行高来分配空间，保证「预算」与「实际」不会错位。
+    return SizedBox(
+      height: geometry.heightAt(index),
+      child: Align(
+        alignment: alignment,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: crossAxis,
+          children: [
+            AnimatedDefaultTextStyle(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              style:
+                  (Theme.of(context).textTheme.bodyMedium ?? const TextStyle())
+                      .copyWith(
+                        fontSize: active
+                            ? LyricScrollViewState._activeFontSize
+                            : LyricScrollViewState._idleFontSize,
+                        fontWeight: active ? FontWeight.w700 : FontWeight.w400,
+                        color: active ? Colors.white : Colors.white54,
+                        height: 1.3,
+                      ),
+              child: Text(
+                line.text.isEmpty ? '♪' : line.text,
+                // 折行交给 Text 自己按可用宽度处理；几何只负责给足高度。
+                softWrap: true,
+                textAlign: align.textAlign,
+              ),
+            ),
+            if (hasTrans)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  translation,
+                  softWrap: true,
+                  textAlign: align.textAlign,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w400,
+                    height: 1.3,
+                    color: active ? Colors.white70 : Colors.white38,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
+import '../../../shared/settings/lyric_offset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../application/player_actions.dart';
@@ -305,11 +306,16 @@ class _MiniSubtitleLine extends ConsumerWidget {
     if (busy) return _plain(stage.label);
     final lines = ref.watch(lyricLinesProvider).value ?? const <LyricLine>[];
     if (lines.isEmpty) return _plain(stage.label);
+    final offsetMs = ref.watch(lyricOffsetProvider);
     return StreamBuilder<Duration>(
       stream: positionStream,
       builder: (context, posSnap) {
         final pos = posSnap.data ?? Duration.zero;
-        final active = LrcParser.activeIndex(lines, pos);
+        final active = LrcParser.activeIndex(
+          lines,
+          pos,
+          offset: Duration(milliseconds: offsetMs),
+        );
         // 暂停时保留当前这一句：进度已冻结，歌词跟着停在同一行更有连续感。
         final line = active >= 0 && active < lines.length
             ? lines[active]

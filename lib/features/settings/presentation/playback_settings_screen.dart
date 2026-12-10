@@ -8,6 +8,7 @@ import '../../../shared/layout/window_class.dart';
 import '../../../shared/settings/audio_quality.dart';
 import '../../../shared/settings/lock_screen_lyric.dart';
 import '../../../shared/settings/lyric_alignment.dart';
+import '../../../shared/settings/lyric_offset.dart';
 import '../../../shared/settings/open_player_on_play.dart';
 import '../../../shared/settings/playback_resilience.dart';
 import '../../../shared/settings/theme_mode.dart';
@@ -49,6 +50,7 @@ class _PlaybackSettingsScreenState
     final openPlayerOnPlay = ref.watch(openPlayerOnPlayProvider);
     final lockLyricMode = ref.watch(lockScreenLyricModeProvider);
     final lyricAlign = ref.watch(lyricAlignmentProvider);
+    final lyricOffset = ref.watch(lyricOffsetProvider);
     final failureLimit = ref.watch(consecutiveFailureLimitProvider);
     final tlsPolicy = ref.watch(tlsPolicyProvider);
     final equalizer = ref.watch(equalizerControllerProvider);
@@ -155,6 +157,13 @@ class _PlaybackSettingsScreenState
                   onChanged: (v) =>
                       ref.read(lyricAlignmentProvider.notifier).set(v),
                 ),
+                // 201 档 → 滑杆弹层，不能做成选项列表。
+                SettingsItem(
+                  icon: Icons.av_timer_rounded,
+                  title: '歌词时间偏移',
+                  subtitle: LyricOffset.label(lyricOffset),
+                  onTap: _pickLyricOffset,
+                ),
                 // 仅 iOS：控制中心 / 锁屏媒体卡是否显示歌词及所在位置。
                 // 3 个选项 → 点击轮询，不再弹层。
                 if (Platform.isIOS)
@@ -236,6 +245,68 @@ class _PlaybackSettingsScreenState
     if (!mounted) return;
     setState(() => _volume = player.volume);
     await ref.read(settingsStoreProvider).patch({'volume': player.volume});
+  }
+
+  /// 歌词时间偏移：±10 秒、0.1 秒步进，用滑杆而非选项列表（共 201 档）。
+  ///
+  /// 与音量一样在弹层里实时生效：用户在播放页就能听到/看到歌词跟着动，
+  /// 关掉弹层即完成。不在这里做「预览」，因为歌词本来就在播放页上跑着。
+  Future<void> _pickLyricOffset() async {
+    await showAppModal<void>(
+      context: context,
+      title: '歌词时间偏移',
+      body: (ctx) => Consumer(
+        builder: (ctx, innerRef, _) {
+          final value = innerRef.watch(lyricOffsetProvider);
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                LyricOffset.label(value),
+                style: Theme.of(ctx).textTheme.headlineSmall,
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              Slider(
+                value: value.toDouble(),
+                min: LyricOffset.minMs.toDouble(),
+                max: LyricOffset.maxMs.toDouble(),
+                divisions:
+                    (LyricOffset.maxMs - LyricOffset.minMs) ~/
+                    LyricOffset.stepMs,
+                label: LyricOffset.label(value),
+                onChanged: (v) {
+                  // 滑杆是连续值，量化到 0.1 秒再落库，避免存下 137ms
+                  // 这种用户根本没有意图的值。
+                  final ms =
+                      (v / LyricOffset.stepMs).round() * LyricOffset.stepMs;
+                  innerRef.read(lyricOffsetProvider.notifier).set(ms);
+                },
+              ),
+              Text(
+                '正值让歌词延后出现，负值让它提前。',
+                style: TextStyle(
+                  fontSize: AppText.rowSubtitle,
+                  color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+      actions: (ctx) => [
+        TextButton(
+          // 走 provider 而非局部变量：弹层 body 是 Consumer，改完立即重建，
+          // 滑杆和文案一起回到中间。
+          onPressed: () =>
+              ref.read(lyricOffsetProvider.notifier).set(LyricOffset.defaults),
+          child: const Text('归零'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('完成'),
+        ),
+      ],
+    );
   }
 
   Future<void> _pickSpeed() async {

@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/settings/equalizer.dart';
 import '../../../shared/settings/lock_screen_lyric.dart';
+import '../../../shared/settings/lyric_offset.dart';
 import '../../plugins/presentation/library_providers.dart';
 import '../application/equalizer_controller.dart';
 import '../application/player_actions.dart';
@@ -686,7 +687,11 @@ final lockScreenLyricSyncProvider = Provider<void>((ref) {
       player.applyLockScreenLyric(mode, null);
       return;
     }
-    final active = LrcParser.activeIndex(lines, pos);
+    final active = LrcParser.activeIndex(
+      lines,
+      pos,
+      offset: Duration(milliseconds: ref.read(lyricOffsetProvider)),
+    );
     if (active == lastActive) return;
     lastActive = active;
     final line = active >= 0 && active < lines.length ? lines[active] : null;
@@ -717,6 +722,13 @@ final lockScreenLyricSyncProvider = Provider<void>((ref) {
 
   ref.listen(lyricLinesProvider, (_, next) {
     lines = next.value ?? const [];
+    lastActive = -1;
+    push(player.position);
+  });
+
+  // 偏移改变后当前行可能落到别的行上：清掉去重缓存再推一次，
+  // 否则 `active == lastActive` 会直接返回，锁屏要等到下一次换行才更新。
+  ref.listen(lyricOffsetProvider, (_, _) {
     lastActive = -1;
     push(player.position);
   });

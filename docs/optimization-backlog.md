@@ -420,16 +420,49 @@ Flutter 默认的灰块，无法定位。
 > 按产品定位取舍。Pomelo 是「插件化在线播放器」，本地库/MV/投屏可能不在范围内，
 > 但歌词与音频输出类的能力是播放器核心。
 
-### B1. 歌词能力（建议优先）
+### B1. 歌词能力（建议优先）— 🟡 偏移与折行已完成
 
 | 能力 | Pomelo 现状 | 参考实现 |
 |---|---|---|
-| 逐字/卡拉 OK 高亮 | 无（`lrc_parser.dart:29` 注释「留待后续增强」，解析时直接删掉标签） | md3Music `models/lyric_line.dart` |
-| 歌词时间偏移调节 | **无** | md3Music 设置项 ±10s |
+| 逐字/卡拉 OK 高亮 | 无（`lrc_parser.dart` 解析时直接删掉 `<mm:ss.xxx>` 标签） | md3Music `models/lyric_line.dart` |
+| 歌词时间偏移调节 | ✅ **已实现**（±10s，0.1s 步进） | md3Music 设置项 ±10s |
 | 罗马音/音译 | 无（模型只有 `translation`） | md3Music `LyricLine.roma` |
-| 长歌词折行 | **无**（`lyric_scroll_view.dart` 用 `maxLines: 1` 截断） | md3Music `lyric_wrap_plan.dart` |
+| 长歌词折行 | ✅ **已实现**（按视觉宽度折行 + 避头尾） | md3Music `lyric_wrap_plan.dart` |
 | 长按选歌词复制 | 无 | md3Music `selection/lyric_selection_state.dart` |
-| 锁屏/桌面/状态栏歌词 | 仅 iOS 锁屏（`playback_providers.dart:431`） | md3Music 多通道 |
+| 锁屏/桌面/状态栏歌词 | 仅 iOS 锁屏（`playback_providers.dart`） | md3Music 多通道 |
+
+**已落地（B1-a 偏移 + B1-b 折行）**：
+
+| 产出 | 位置 |
+|---|---|
+| `LyricOffset` 常量 + `lyricOffsetProvider`（落盘键 `lyricOffsetMs`） | `shared/settings/lyric_offset.dart` |
+| 偏移只改查找位置，不改解析出的时间戳 | `lrc_parser.dart` `activeIndex(offset:)` |
+| 三处消费点全部接入：播放页、迷你胶囊、iOS 锁屏 | `lyric_scroll_view.dart`、`now_playing_bar.dart`、`lockScreenLyricSyncProvider` |
+| `LyricWrapPlan`：按视觉宽度折行（全角 2 / 半角 1）、标点悬挂、优先词边界 | `playback/domain/lyric_wrap_plan.dart` |
+| `LyricRowGeometry`：折行后逐行高度累加 + 精确居中 | 同上 |
+| 渲染层改用 `itemExtentBuilder`，行高按**该行真实字号**预算 | `lyric_scroll_view.dart` |
+| 设置入口：滑杆弹层（201 档，量化到 0.1 秒）+「归零」 | `playback_settings_screen.dart` |
+
+**关键设计取舍**：
+
+1. **偏移用「查找位置偏移」而非「改写时间戳」**。改写时间戳要做全表遍历，
+   且偏移归零后不能还原精度；查找时减一个量是 O(1) 且可逆。
+   方向必须写成 `position - offset`：用户调「+0.5 秒」的直觉是「歌词延后」，
+   写成加法会与文案相反。
+2. **折行按视觉宽度而非字符数**。中文占 2 单位、拉丁占 1 单位，按字符数
+   算会让中英混排的行宽明显不齐。
+3. **标点悬挂**：闭合标点（，。！？）允许超出单行宽度留在行尾。中文排版里
+   逗号出现在下一行开头比轻微超宽难看得多。
+4. **几何预算必须跟着该行真实字号走**。最初统一按当前行 20sp 预算，
+   实测一句 2 视觉行的长句给了 102px 而实际只占 40px，列表出现大片空洞；
+   改为按 20sp/15sp 分别预算后降到 68px。
+5. **`itemExtentBuilder` 而非 `itemExtent`**。折行后每行高度不同，固定
+   `itemExtent` 会把长句压扁或撑破，且滚动定位会随进度越走越偏。
+
+**测试**：`test/playback/lyric_wrap_plan_test.dart`（20 条，纯逻辑）、
+`test/playback/lyric_wrap_render_test.dart`（5 条，真实布局）。
+
+**未做**：逐字高亮、罗马音、长按复制、桌面歌词窗口。
 
 **逐字歌词建议路径**（不要一步到位）：
 
@@ -446,7 +479,7 @@ Flutter 默认的灰块，无法定位。
 **不要做**：字符栅格化成 `ui.Image`（md3Music 为此写了 4000 行渲染器，
 投入产出不成比例）。
 
-**工作量**：模型 + 解析 2 天；当前行高亮 3 天；折行 2 天
+**剩余工作量**：模型 + 解析 2 天；当前行逐字高亮 3 天
 
 ---
 
@@ -624,17 +657,18 @@ Flutter 默认的灰块，无法定位。
 
 | 顺序 | 条目 | 状态 |
 |---|---|---|
-| 9 | A6 Windows 媒体控制（vendor） | ✅ 代码完成，⚠️ 待 Windows 真机验证 |
+| 9 | A6 Windows 媒体控制（vendor） | ✅ 代码完成；2026-12-10 真机验证通过（进度条拖拽缺陷已修） |
 | 10 | B4 设置一键还原 | ✅ |
-| 11 | B1 逐字歌词 | 未开始（工作量最大，单独排期） |
-| 12 | B2 响度均衡 | 未开始 |
+| 11 | B1-a 歌词时间偏移 + B1-b 长歌词折行 | ✅ |
+| 12 | B1-c 逐字歌词 | 未开始（工作量最大，单独排期） |
+| 13 | B2 响度均衡 | 未开始 |
 
 ### 仍未做
 
 | 条目 | 说明 |
 |---|---|
 | A6 第 2、3 步 | 托盘 + 关闭到托盘；任务栏进度条/缩略图按钮 |
-| B1 | 逐字歌词、歌词时间偏移、罗马音、长歌词折行 |
+| B1 剩余 | 逐字歌词、罗马音、长按复制、桌面歌词窗口 |
 | B2 | 响度均衡（1–2 天） |
 | B4 听歌统计 | 需独立表 + 有效播放判定（2 天） |
 | B5 | 全屏播放页、便携版自动更新 |

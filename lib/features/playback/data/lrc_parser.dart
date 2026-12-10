@@ -93,10 +93,23 @@ class LrcParser {
   }
 
   /// 给定播放位置，返回当前应高亮的行索引（无歌词返回 -1）。
-  static int activeIndex(List<LyricLine> lines, Duration position) {
+  ///
+  /// [offset] 是用户设置的歌词偏移（正数 = 歌词延后出现）。它只改变**查找
+  /// 位置**，不改动解析出的时间戳：解析结果保持原样，偏移归零后立即回到
+  /// 原始对齐，不需要重新解析。
+  ///
+  /// 注意方向：偏移为正（歌词延后）时要往前找，即用 `position - offset`
+  /// 去比时间戳。若写成 `position + offset`，用户调「+0.5 秒」会看到歌词
+  /// 更早出现，与文案相反。
+  static int activeIndex(
+    List<LyricLine> lines,
+    Duration position, {
+    Duration offset = Duration.zero,
+  }) {
     if (lines.isEmpty) return -1;
+    final target = position - offset;
     for (var i = lines.length - 1; i >= 0; i--) {
-      if (position >= lines[i].time) return i;
+      if (target >= lines[i].time) return i;
     }
     return 0;
   }
