@@ -40,14 +40,18 @@ cmake -B build && cmake --build build
 
 | 位置 | 用途 |
 |---|---|
-| `test/fixtures/musicfree-fixture.js` | MusicFree 兼容层：固定曲目 + 参数回显 |
-| `test/fixtures/lx-fixture.js` | LX 兼容层：多音源声明 + md5 签名回显 |
-| `test/fixtures/pm-fixture.js` | PM v1：声明解析 + Page 契约 + 榜单 |
+| `test/fixtures/fixture_scripts.dart` | 三个格式的脚本常量：MusicFree / LX / PM v1 |
+| `test/fixtures/fixtures.dart` | 按文件名取脚本的入口（`readFixture`） |
 | 各 `_test.dart` 内的内联字符串 | 针对单个行为的极小合成脚本 |
 
-`test/fixtures/` 下的三个脚本同时被 `integration_test/plugin_formats_test.dart`
-通过 pubspec assets 打进安装包，用于真机验证「原生库能跑通 JS + 宿主桥接」，
-同样是离线合成数据。
+三个格式的脚本以 **Dart 常量内联**在 `fixture_scripts.dart` 里，内容与原先的
+`.js` 文件逐字节一致（MusicFree：固定曲目 + 参数回显；LX：多音源声明 + md5
+签名回显；PM v1：声明解析 + Page 契约 + 榜单）。
+
+**不要**把它们挪回 `pubspec.yaml` 的 `assets:`。那样会让测试夹具无条件进入
+正式安装包——`assets:` 是发布产物的内容，没有「仅测试」的开关。集成测试
+`integration_test/plugin_formats_test.dart` 直接 import 这些常量，随
+`libapp.so` 进包，不依赖 assets，正式包因此不含任何测试夹具。
 
 ```bash
 flutter test        # 全量，不联网，CI 用的就是这条

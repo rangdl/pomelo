@@ -123,8 +123,9 @@ flutter test test/scripts
 ```
 
 - `musicfree_compat_contract_test.dart` 覆盖 CommonJS 包装、导出归一化与反射。
-- `offline_plugin_formats_test.dart` 用 `test/fixtures/musicfree-fixture.js` 覆盖
-  加载、搜索、取链与参数传递（离线，不联网）。
+- `offline_plugin_formats_test.dart` 用 `musicFreeFixtureScript`
+  （`test/fixtures/fixture_scripts.dart`）覆盖加载、搜索、取链与参数传递
+  （离线，不联网）。
 - 仓库**不再内置第三方真实音源插件**：它们依赖外部后端、版权归属第三方，
   不适合作为测试与分发的固定内容。真实插件的兼容性靠手工安装验证。
 - 取链失败若是上游 403/503/404，通常与兼容层无关，先看插件日志与接口状态。

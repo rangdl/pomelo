@@ -96,10 +96,7 @@ void main() {
     // 而不是预算错位造成的几十像素空档。
     final lines = [
       const LyricLine(Duration(seconds: 0), '短句'),
-      const LyricLine(
-        Duration(seconds: 1),
-        '这是一句非常非常长的中文歌词它以前会被硬截断成省略号',
-      ),
+      const LyricLine(Duration(seconds: 1), '这是一句非常非常长的中文歌词它以前会被硬截断成省略号'),
     ];
     await tester.pumpWidget(build(lines));
     await tester.pumpAndSettle();

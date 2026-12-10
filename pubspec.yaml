@@ -57,12 +57,11 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
-  # 真机集成测试要在设备上读取插件脚本（设备无源码目录，须随包打进 assets）。
-  # 只打包 `test/fixtures/` 下的自写脚本，不包含任何第三方真实音源脚本。
+  # 注意：**不要**把 `test/fixtures/` 下的测试脚本声明成 assets。
+  # 声明进 assets 会无条件打进正式安装包，发布产物里不该有测试夹具。
+  # 集成测试改用内联常量（test/fixtures/fixture_scripts.dart），随
+  # libapp.so 一起进包，不需要走 assets。
   assets:
-    - test/fixtures/musicfree-fixture.js
-    - test/fixtures/lx-fixture.js
-    - test/fixtures/pm-fixture.js
     - assets/fonts/NOTICE.txt
 
   # 内置字体（与 loomy 同款 Droid Sans Fallback），设置页可切换/上传自定义字体。
