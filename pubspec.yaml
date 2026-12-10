@@ -8,6 +8,11 @@ environment:
 
 dependencies:
   audio_service: ^0.18.19
+  # Windows 的系统媒体控制（SMTC）实现。audio_service 自身不含 Windows 平台
+  # 实现，没有它时 BaseAudioHandler 在 Windows 上只是空转：媒体键、系统播放
+  # 控制中心、任务栏媒体卡片全部无效。包内 vendored，改动点见其 README。
+  audio_service_win:
+    path: packages/audio_service_win
   audio_session: ^0.2.4
   charset: ^2.0.1
   connectivity_plus: ^7.3.2

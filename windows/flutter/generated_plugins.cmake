@@ -3,6 +3,8 @@
 #
 
 list(APPEND FLUTTER_PLUGIN_LIST
+  audio_service_win
+  connectivity_plus
   file_selector_windows
   flutter_secure_storage_windows
   media_kit_libs_windows_audio

@@ -17,6 +17,15 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // plugins.
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
+  // 应用身份（AUMID）：必须在**创建任何窗口之前**设置。
+  //
+  // 系统按 AUMID 归类任务栏分组与媒体卡片；不设的话进程用的是 exe 路径
+  // 生成的隐式身份，SMTC 卡片与开始菜单/任务栏会对不上（表现为媒体卡片
+  // 显示成另一个名字、或固定到开始菜单后媒体控制失效）。
+  //
+  // 值必须与 `packages/audio_service_win` 里的 `kPomeloAumid` 保持一致。
+  ::SetCurrentProcessExplicitAppUserModelID(L"com.pomelo.pomelo");
+
   flutter::DartProject project(L"data");
 
   std::vector<std::string> command_line_arguments =

@@ -1,6 +1,10 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:audio_service/audio_service.dart';
+// 只为拿到 Windows 侧的 AUMID 常量与错误回调挂点；`registerWith` 由
+// `dartPluginClass` 机制在 Windows 上自动调用，其它平台不会实例化。
+import 'package:audio_service_win/audio_service_win.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
@@ -28,10 +32,32 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
         // 出问题只能靠猜。提到 warn 的代价是日志量略增，换来可诊断性。
         configuration: const PlayerConfiguration(logLevel: MPVLogLevel.warn),
       ) {
+    _wireWindowsMediaControls();
     _tuneNetwork();
     _wireStreams();
     _setupAudioSession();
     _wireMpvDiagnostics();
+  }
+
+  /// Windows 媒体控制（SMTC）的错误接入运行日志。
+  ///
+  /// 媒体卡片是「装饰性」的：SMTC 不可用（Windows N 版缺媒体组件）时
+  /// 播放照常，但用户会看到「媒体键按了没反应」。没有这条日志，排查时
+  /// 连「SMTC 有没有初始化成功」都无从判断。
+  void _wireWindowsMediaControls() {
+    if (!Platform.isWindows) return;
+    AudioServiceWin.onError = (method, message) {
+      AppLogger.instance.warn(
+        LogModule.playback,
+        'Windows 媒体控制调用失败',
+        fields: {'method': method, 'reason': elide(message, max: 160)},
+      );
+    };
+    AppLogger.instance.info(
+      LogModule.playback,
+      'Windows 媒体控制已接入',
+      fields: {'aumid': kPomeloAumid},
+    );
   }
 
   /// 均衡器后端（懒创建，首次使用时才探测）。
