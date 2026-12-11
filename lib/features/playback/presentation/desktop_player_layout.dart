@@ -9,6 +9,7 @@ import '../../plugins/presentation/track_more.dart';
 import '../application/player_actions.dart';
 import '../data/audio_player_service.dart';
 import '../domain/play_mode.dart';
+import 'lyric_controls.dart';
 import 'lyric_scroll_view.dart';
 import 'now_playing_bar.dart' show playerCoverHeroTag;
 import 'playback_providers.dart';
@@ -279,8 +280,27 @@ class _DesktopPlayerLayoutState extends ConsumerState<DesktopPlayerLayout> {
                       padding: const EdgeInsets.symmetric(
                         horizontal: AppSpacing.xxl,
                       ),
-                      child: LyricScrollView(
-                        positionStream: widget.player.positionStream,
+                      // 歌词右上角叠一组「显示模式 / 来源」按钮。
+                      // 用 Stack 而不是占布局高度：按钮不能挤压歌词区。
+                      child: Stack(
+                        children: [
+                          Positioned.fill(
+                            child: LyricScrollView(
+                              positionStream: widget.player.positionStream,
+                            ),
+                          ),
+                          Positioned(
+                            top: 0,
+                            right: 0,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: const [
+                                LyricDisplayModeButton(),
+                                LyricSourceButton(),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),

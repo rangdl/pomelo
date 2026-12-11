@@ -10,6 +10,7 @@ import '../../../shared/settings/home_section_order.dart';
 import '../../../shared/settings/lock_screen_lyric.dart';
 import '../../../shared/settings/lyric_alignment.dart';
 import '../../../shared/settings/lyric_offset.dart';
+import '../../../shared/settings/lyric_display_intent.dart';
 import '../../../shared/settings/loudness_normalization.dart';
 import '../../../shared/settings/nav_animation.dart';
 import '../../../shared/settings/nav_bar_style.dart';
@@ -58,6 +59,7 @@ class SettingsResetService {
     _ref.read(lyricAlignmentProvider.notifier).resetToDefault();
     _ref.read(lyricOffsetProvider.notifier).resetToDefault();
     _ref.read(loudnessNormalizationProvider.notifier).resetToDefault();
+    _ref.read(lyricDisplayIntentProvider.notifier).resetToDefault();
     _ref.read(homeSectionOrderProvider.notifier).resetToDefault();
     _ref.read(navBarMetricsProvider.notifier).resetToDefault();
     _ref.read(circuitBreakerConfigProvider.notifier).resetToDefault();

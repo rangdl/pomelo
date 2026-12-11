@@ -492,7 +492,12 @@ class PlayerActions {
   PluginContentService get _content => PluginContentService(_ref);
 
   /// 获取歌词（原文 + 翻译）。
-  Future<LyricDoc?> fetchLyric(Track item) => _content.fetchLyric(item);
+  Future<LyricDoc?> fetchLyric(Track item, {String? preferredSourceId}) =>
+      _content.fetchLyric(item, preferredSourceId: preferredSourceId);
+
+  /// 当前曲目可用的歌词来源（供来源选择 UI）。
+  Future<List<LyricCandidate>> listLyricSources(Track item) =>
+      _content.listLyricSources(item);
 
   /// 单曲详情（来源插件实现了 getMusicInfo 才有值）。
   Future<Track?> fetchMusicInfo(Track item) => _content.fetchMusicInfo(item);

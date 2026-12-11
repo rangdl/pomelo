@@ -42,6 +42,7 @@ const List<String> resettableSettingsKeys = [
   'lyricAlignment',
   'lyricOffsetMs',
   'loudnessNormalization',
+  'lyricDisplayIntent',
 
   // ---- 可靠性 ----
   'breakerThreshold',

@@ -445,13 +445,15 @@ Flutter 默认的灰块，无法定位。
 > 按产品定位取舍。Pomelo 是「插件化在线播放器」，本地库/MV/投屏可能不在范围内，
 > 但歌词与音频输出类的能力是播放器核心。
 
-### B1. 歌词能力（建议优先）— 🟢 偏移、折行、逐字已完成
+### B1. 歌词能力 — 🟢 偏移、折行、逐字、显示模式、来源切换已完成
 
 | 能力 | Pomelo 现状 | 参考实现 |
 |---|---|---|
 | 逐字/卡拉 OK 高亮 | ✅ **已实现**（增强 LRC 解析 + 当前行逐字着色） | md3Music `models/lyric_line.dart` |
 | 歌词时间偏移调节 | ✅ **已实现**（±10s，0.1s 步进） | md3Music 设置项 ±10s |
-| 罗马音/音译 | 无（模型只有 `translation`） | md3Music `LyricLine.roma` |
+| 罗马音/音译 | ✅ **已实现**（数据 + 解析 + 显示开关） | md3Music `LyricLine.roma` |
+| 显示模式切换 | ✅ **已实现**（原词/翻译/音译/译+音，点按轮换、长按选） | EchoMusic `LyricsMode` |
+| 歌词来源切换 | ✅ **已实现**（内嵌 / 各插件来源，手动指定） | EchoMusic `LyricSourceDialog` |
 | 长歌词折行 | ✅ **已实现**（按视觉宽度折行 + 避头尾） | md3Music `lyric_wrap_plan.dart` |
 | 长按选歌词复制 | 无 | md3Music `selection/lyric_selection_state.dart` |
 | 锁屏/桌面/状态栏歌词 | 仅 iOS 锁屏（`playback_providers.dart`） | md3Music 多通道 |
@@ -514,7 +516,30 @@ Flutter 默认的灰块，无法定位。
 `lyric_wrap_render_test.dart`（逐字 2 条，真实布局）；插件仓
 `test/netease.test.mjs`、`test/kugou.test.mjs` 覆盖 YRC/KRC 转换与失败降级。
 
-**未做**：罗马音、长按复制、桌面歌词窗口。
+**显示模式与来源切换（本次落地）**：
+
+| 产出 | 位置 |
+|---|---|
+| `LyricDisplayIntent`：用户意图（要翻译/要音译）与数据可用性分离 | `shared/settings/lyric_display_intent.dart` |
+| `LyricDisplayMode`：原词 / 翻译 / 音译 / 译+音 四档 | 同上 |
+| 播放页右上角按钮：点按轮换、长按精确选 | `playback/presentation/lyric_controls.dart` |
+| 来源切换：`LyricCandidate` + `listLyricSources` + 手动指定 | `plugins/application/plugin_content_service.dart` |
+| `LyricLine.romanization` + `attachSecondary` 统一副歌词对齐 | `playback/data/lrc_parser.dart` |
+
+**关键取舍**：
+
+1. **意图与可用性分离**。只存一个枚举的话，用户在有双语的歌上选了
+   「译+音」，切到只有翻译的歌时会失效且看不出原因。分离后自动降级，
+   选择表还能标注「本曲无翻译」。
+2. **点按轮换而不是弹菜单**。最高频的操作是「关掉机翻」，一次点击就够；
+   精确选择放长按。
+3. **来源缓存键要带来源 ID**，否则切了来源仍显示上一家的歌词。
+4. **手动指定来源不兜底**。用户明确选了这一家，静默换成别的会让人以为
+   选择没生效。
+5. **副标题行数必须与渲染一致**。显示模式是「原词」时不能把翻译算进折行
+   预算，否则每行多出一块空白。
+
+**未做**：长按复制、桌面歌词窗口、手动搜索歌词（需要给 PM 契约加新方法）。
 
 **不要做**：字符栅格化成 `ui.Image`（md3Music 为此写了 4000 行渲染器，
 投入产出不成比例）；逐字渐变的 `saveLayer + BlendMode.modulate` 手法也一并
@@ -733,13 +758,14 @@ Flutter 默认的灰块，无法定位。
 | 12 | B1-c 逐字歌词（含网易云 YRC / 酷狗 KRC） | ✅ |
 | 13 | B2 响度归一（`dynaudnorm`） | ✅ |
 | 14 | A6 第 2、3 步：托盘 + 任务栏进度条 | ✅ 代码完成，**未真机验证** |
+| 15 | B1-d 歌词显示模式切换 + 来源切换 | ✅ |
 
 ### 仍未做
 
 | 条目 | 说明 |
 |---|---|
 | A6 托盘与任务栏 | 代码已完成，**待真机验证**（托盘图标、右键菜单、关闭到托盘、进度条） |
-| B1 剩余 | 罗马音；长按复制；桌面歌词窗口 |
+| B1 剩余 | 长按复制；桌面歌词窗口；手动搜索歌词 |
 | B2 剩余 | 交叉淡化/AutoMix（不建议近期做）、硬件解码探测、输出设备切换 |
 | B4 听歌统计 | 需独立表 + 有效播放判定（2 天） |
 | B5 | 全屏播放页、便携版自动更新 |
