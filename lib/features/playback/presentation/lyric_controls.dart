@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/settings/lyric_display_intent.dart';
 import '../../../shared/widgets/widgets.dart';
-import '../../plugins/application/plugin_content_service.dart';
+import 'lyric_picker_dialog.dart';
 import 'playback_providers.dart';
 
 /// 歌词显示模式按钮：点击在「原词 → 翻译 → 音译 → 译+音」之间轮换。
@@ -108,31 +108,41 @@ class LyricDisplayModeButton extends ConsumerWidget {
   }
 }
 
-/// 歌词来源按钮：列出当前曲目的所有可用来源，手动切换。
+/// 歌词版本按钮：打开「选择歌词」弹窗，手动搜索 / 切换版本。
 ///
-/// 只在有**多个**来源时显示——只有一个来源时切换没有意义。
+/// 与旧的「来源切换」合并成一个入口：用户要的结果都是「换一份歌词」，
+/// 分成两个按钮反而要记「该点哪个」。弹窗里既能换插件、又能搜索版本。
+///
+/// 只有插件支持歌词搜索时才显示；没有任何来源可选时也不显示。
 class LyricSourceButton extends ConsumerWidget {
   const LyricSourceButton({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final sources = ref.watch(lyricSourcesProvider).value ?? const [];
-    if (sources.length < 2) return const SizedBox.shrink();
+    final track = ref.watch(nowPlayingProvider);
+    if (track == null) return const SizedBox.shrink();
+    // 一个来源都没有时也允许打开：弹窗里可能还能按歌名搜到别的版本。
+    // 真正搜不到时弹窗自己显示空状态，不需要在这里预判。
 
-    final selected = ref.watch(preferredLyricSourceProvider);
-    final label = selected == null
+    final picked = ref.watch(pickedLyricCandidateProvider);
+    final selectedSource = ref.watch(preferredLyricSourceProvider);
+    final label = picked != null
+        ? '手动'
+        : selectedSource == null
         ? '自动'
         : sources
-                  .where((s) => s.id == selected)
+                  .where((s) => s.id == selectedSource)
                   .map((s) => s.label)
                   .firstOrNull ??
               '自动';
+    final highlighted = picked != null || selectedSource != null;
 
     return Tooltip(
-      message: '歌词来源：$label',
+      message: '选择歌词（当前：$label）',
       child: InkWell(
         borderRadius: BorderRadius.circular(18),
-        onTap: () => _pickSource(context, ref, sources),
+        onTap: () => showLyricPicker(context, track: track),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
           child: Row(
@@ -141,14 +151,14 @@ class LyricSourceButton extends ConsumerWidget {
               Icon(
                 Icons.source_rounded,
                 size: 18,
-                color: selected == null ? Colors.white54 : Colors.white,
+                color: highlighted ? Colors.white : Colors.white54,
               ),
               const SizedBox(width: 4),
               Text(
                 label,
                 style: TextStyle(
                   fontSize: 12,
-                  color: selected == null ? Colors.white54 : Colors.white,
+                  color: highlighted ? Colors.white : Colors.white54,
                 ),
               ),
             ],
@@ -156,30 +166,5 @@ class LyricSourceButton extends ConsumerWidget {
         ),
       ),
     );
-  }
-
-  Future<void> _pickSource(
-    BuildContext context,
-    WidgetRef ref,
-    List<LyricCandidate> sources,
-  ) async {
-    // 用哨兵字符串而不是 null：`showSelectionSheet` 的返回值把「选中 null」
-    // 和「取消」混在一起，区分不开「选自动」与「关掉弹层没选」。
-    const autoValue = '__auto__';
-    final current = ref.read(preferredLyricSourceProvider) ?? autoValue;
-    final picked = await showSelectionSheet<String>(
-      context: context,
-      title: '歌词来源',
-      options: [
-        // 自动：按默认优先级挑第一个有歌词的来源。
-        const SelectionOption(value: autoValue, label: '自动'),
-        for (final s in sources) SelectionOption(value: s.id, label: s.label),
-      ],
-      current: current,
-    );
-    if (picked == null) return; // 用户取消了，保持原选择
-    ref
-        .read(preferredLyricSourceProvider.notifier)
-        .select(picked == autoValue ? null : picked);
   }
 }

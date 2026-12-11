@@ -453,7 +453,7 @@ Flutter 默认的灰块，无法定位。
 | 歌词时间偏移调节 | ✅ **已实现**（±10s，0.1s 步进） | md3Music 设置项 ±10s |
 | 罗马音/音译 | ✅ **已实现**（数据 + 解析 + 显示开关） | md3Music `LyricLine.roma` |
 | 显示模式切换 | ✅ **已实现**（原词/翻译/音译/译+音，点按轮换、长按选） | EchoMusic `LyricsMode` |
-| 歌词来源切换 | ✅ **已实现**（内嵌 / 各插件来源，手动指定） | EchoMusic `LyricSourceDialog` |
+| 歌词来源切换 | ✅ **已实现**（选择歌词弹窗：手动搜索 / 多版本 / 插件切换） | EchoMusic `LyricSourceDialog` |
 | 长歌词折行 | ✅ **已实现**（按视觉宽度折行 + 避头尾） | md3Music `lyric_wrap_plan.dart` |
 | 长按选歌词复制 | 无 | md3Music `selection/lyric_selection_state.dart` |
 | 锁屏/桌面/状态栏歌词 | 仅 iOS 锁屏（`playback_providers.dart`） | md3Music 多通道 |
@@ -539,7 +539,31 @@ Flutter 默认的灰块，无法定位。
 5. **副标题行数必须与渲染一致**。显示模式是「原词」时不能把翻译算进折行
    预算，否则每行多出一块空白。
 
-**未做**：长按复制、桌面歌词窗口、手动搜索歌词（需要给 PM 契约加新方法）。
+**已落地（歌词版本搜索，对齐 EchoMusic `LyricSourceDialog`）**：
+
+| 产出 | 位置 |
+|---|---|
+| `LyricCandidate` 宿主模型（id / 歌名 / 歌手 / 时长 / 分数 / 标签 / extra） | `shared/models/lyric_candidate.dart` |
+| 插件契约：复用 `search({type:'lyric'})` 与 `getLyric({candidate})`，不新增方法名 | 插件仓 `src/types.ts`、`docs/plugin-format.md` §6.4.1 |
+| 酷狗：多候选搜索 + 按 `extra.accesskey` 取指定版本 | 插件仓 `src/kugou/api.ts`（标准版与概念版同步） |
+| 宿主：候选归一化、按候选取词、缓存键带候选 id | `plugins/compat/lyric_adapter.dart`、`plugin_content_service.dart` |
+| 「选择歌词」弹窗：搜索栏 + 候选列表 + 预览 + 插件切换 | `playback/presentation/lyric_picker_dialog.dart` |
+
+**关键取舍**：
+
+1. **复用现有方法而不是新增**。`search` 加 `type: 'lyric'`、`getLyric` 加
+   `candidate?` 参数，老插件零改动，`kPmCapabilities` 也不用动。
+2. **候选按 `id` 记，不按对象**。酷狗 accesskey 两次请求之间会变，
+   按对象记会导致「刚选的又跳回默认」。
+3. **`extra` 是插件私域**。宿主只透传不解读，凭证格式由插件决定。
+4. **指定候选不兜底**。取不到就返回空，界面提示「这个版本没取到歌词」；
+   静默换一版会让用户以为选择没生效。
+5. **预览走真实取词**，不是拿候选标题糊弄——预览与最终应用必须同一份数据。
+6. **标签按实测判，不照抄参考项目**。EchoMusic 用 `krctype === 1` 判逐字，
+   但酷狗该接口实测 `krctype` 恒为 2，真正的区分是 `content_format`
+   （`2` = KRC 带逐字，`1` = 普通 LRC）。
+
+**未做**：长按复制、桌面歌词窗口。
 
 **不要做**：字符栅格化成 `ui.Image`（md3Music 为此写了 4000 行渲染器，
 投入产出不成比例）；逐字渐变的 `saveLayer + BlendMode.modulate` 手法也一并

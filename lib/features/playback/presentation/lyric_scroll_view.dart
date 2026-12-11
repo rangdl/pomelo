@@ -428,8 +428,15 @@ class _LyricText extends StatelessWidget {
   final Duration? position;
   final TextAlign textAlign;
 
-  /// 已唱字的高亮色；未唱字沿用 [style] 的暗色。
+  /// 已唱字的高亮色。
   static const Color _sungColor = Colors.white;
+
+  /// 未唱字的颜色。
+  ///
+  /// 必须显式指定，不能靠继承外层样式：外层给当前行的是 [Colors.white]，
+  /// 与 [_sungColor] 一模一样，逐字高亮会在视觉上完全看不出来——表现为
+  /// 「明明有逐字数据，看起来还是整行一起亮」。
+  static const Color _unsungColor = Colors.white38;
 
   @override
   Widget build(BuildContext context) {
@@ -445,13 +452,13 @@ class _LyricText extends StatelessWidget {
       );
     }
 
-    // 逐字着色：已开始的字亮、未开始的字暗（沿用外层样式的颜色）。
+    // 逐字着色：已开始的字亮、未开始的字暗。
     // 字与字之间的空白跟着所属字一起着色，中英混排时才不会闪。
     final spans = <TextSpan>[
       for (final word in line.words)
         TextSpan(
           text: word.text,
-          style: pos >= word.time ? const TextStyle(color: _sungColor) : null,
+          style: TextStyle(color: pos >= word.time ? _sungColor : _unsungColor),
         ),
     ];
     return Text.rich(

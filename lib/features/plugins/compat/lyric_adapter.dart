@@ -1,5 +1,64 @@
+import '../../../shared/models/lyric_candidate.dart';
 import '../../../shared/models/lyric_doc.dart';
 import '../../../shared/models/track.dart';
+
+/// 解析插件 `search({type:'lyric'})` 返回的一条候选。
+///
+/// 只取宿主会用的字段；插件私域数据（`extra`）原样保留，取词时回传。
+/// 缺 `id` 的条目直接丢弃：没有 id 就没法让用户「记住选了哪一版」。
+///
+/// 返回 null 表示这条不可用（不是错误，过滤掉即可）。
+LyricCandidate? lyricCandidateFromPlugin(
+  dynamic raw, {
+  required String pluginId,
+}) {
+  if (raw is! Map) return null;
+  final id = _scalarString(raw['id']);
+  if (id == null || id.isEmpty) return null;
+
+  final extraRaw = raw['extra'];
+  final extra = <String, Object?>{};
+  if (extraRaw is Map) {
+    for (final entry in extraRaw.entries) {
+      extra['${entry.key}'] = entry.value;
+    }
+  }
+
+  final duration = _seconds(raw['duration']);
+  final score = _intOf(raw['score']);
+  final tags = <String>[];
+  final rawTags = raw['tags'];
+  if (rawTags is List) {
+    for (final tag in rawTags) {
+      final text = _scalarString(tag);
+      if (text != null && text.trim().isNotEmpty) tags.add(text.trim());
+    }
+  }
+
+  final artists = <String>[];
+  final rawArtists = raw['artists'];
+  if (rawArtists is List) {
+    for (final artist in rawArtists) {
+      final text = _scalarString(artist);
+      if (text != null && text.trim().isNotEmpty) artists.add(text.trim());
+    }
+  } else {
+    // 单字符串也接受（部分插件会写 `artists: '周杰伦'`）。
+    final single = _scalarString(rawArtists);
+    if (single != null && single.trim().isNotEmpty) artists.add(single.trim());
+  }
+
+  return LyricCandidate(
+    id: id,
+    pluginId: pluginId,
+    title: _scalarString(raw['title']),
+    artists: artists,
+    duration: duration,
+    score: score,
+    tags: tags,
+    extra: extra,
+  );
+}
 
 /// 解析插件 `getLyric` 的返回值，归一成宿主 [LyricDoc]。
 ///
@@ -65,4 +124,31 @@ String? _firstString(Map raw, List<String> keys) {
     }
   }
   return null;
+}
+
+/// 把标量转成字符串（数字 id 在 JS 侧很常见，`String(34988004)` 不该丢）。
+String? _scalarString(dynamic value) {
+  if (value == null) return null;
+  if (value is String) return value;
+  if (value is num || value is bool) return '$value';
+  return null;
+}
+
+/// 解析时长（秒）。插件也可能给毫秒——大于 10000 的当作毫秒处理。
+///
+/// 一首歌不可能超过 10000 秒（2.7 小时），所以这个阈值足够区分：
+/// 酷狗给的是毫秒（269000），而宿主契约约定的是秒（269）。
+Duration? _seconds(dynamic value) {
+  final raw = value is num
+      ? value.toDouble()
+      : double.tryParse('${value ?? ''}');
+  if (raw == null || raw <= 0) return null;
+  final seconds = raw > 10000 ? raw / 1000 : raw;
+  return Duration(milliseconds: (seconds * 1000).round());
+}
+
+int? _intOf(dynamic value) {
+  if (value is int) return value;
+  if (value is num) return value.round();
+  return int.tryParse('${value ?? ''}');
 }

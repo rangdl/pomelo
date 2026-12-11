@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/logging/app_logger.dart';
 import '../../../shared/models/comment.dart';
+import '../../../shared/models/lyric_candidate.dart';
 import '../../../shared/models/lyric_doc.dart';
 import '../../../shared/models/media_item.dart';
 import '../../../shared/models/track.dart';
@@ -41,8 +42,8 @@ class LyricFetchFailed extends LyricFetchOutcome {
 /// 来源有两类，性质不同：[embedded] 非空表示条目自带歌词（不经过插件），
 /// 否则 [plugin] 是要调用的插件。来源选择 UI 按 [label] 展示，
 /// 按 [id] 持久化用户的选择。
-class LyricCandidate {
-  LyricCandidate({
+class LyricSourceOption {
+  LyricSourceOption({
     required this.id,
     required this.label,
     this.plugin,
@@ -113,28 +114,54 @@ class PluginContentService {
   /// [preferredSourceId] 是用户手动选择的来源 ID（见 [listLyricSources]）。
   /// 指定后只用这一个来源，不再兜底到其它来源——用户明确选了这一家，
   /// 静默换成别的会让人以为选择没生效。
-  Future<LyricDoc?> fetchLyric(Track item, {String? preferredSourceId}) {
-    // 来源不同 = 缓存不能共用，否则切了来源仍显示上一家的歌词。
-    final cacheKey = _lyricKeyOf(item, preferredSourceId);
+  ///
+  /// [pickedCandidate] 是用户在「选择歌词」弹窗里选中的**具体版本**
+  /// （见 [searchLyricCandidates]）。它比来源更具体：来源决定「问哪个插件」，
+  /// 候选决定「要哪个版本」。指定后直接按它取词，不做任何兜底。
+  Future<LyricDoc?> fetchLyric(
+    Track item, {
+    String? preferredSourceId,
+    LyricCandidate? pickedCandidate,
+  }) {
+    // 缓存键必须带上「选了哪一版」：否则切回自动匹配会命中手动那版的缓存。
+    final cacheKey = _lyricKeyOf(item, preferredSourceId, pickedCandidate?.id);
     final cached = _lyricCache[cacheKey];
     if (cached != null) return Future.value(cached);
     if (_lyricMissing.isMissing(cacheKey)) return Future.value(null);
     return _lyricRequests.run(
       cacheKey,
-      () => _loadLyric(item, cacheKey, preferredSourceId: preferredSourceId),
+      () => _loadLyric(
+        item,
+        cacheKey,
+        preferredSourceId: preferredSourceId,
+        pickedCandidate: pickedCandidate,
+      ),
     );
   }
 
-  /// 歌词缓存键：插件 id + 曲目 id（没有 id 时退回歌名）+ 指定来源。
-  static String _lyricKeyOf(Track item, [String? sourceId]) =>
+  /// 歌词缓存键：插件 id + 曲目 id（没有 id 时退回歌名）+ 指定来源 + 指定版本。
+  static String _lyricKeyOf(
+    Track item, [
+    String? sourceId,
+    String? candidateId,
+  ]) =>
       '${item.pluginId ?? ''}:${item.id.isNotEmpty ? item.id : item.title}'
-      '${sourceId == null ? '' : '@$sourceId'}';
+      '${sourceId == null ? '' : '@$sourceId'}'
+      '${candidateId == null ? '' : '#$candidateId'}';
 
   Future<LyricDoc?> _loadLyric(
     Track item,
     String cacheKey, {
     String? preferredSourceId,
+    LyricCandidate? pickedCandidate,
   }) async {
+    // 用户指定了具体版本：直接问产出它的那个插件，不兜底。
+    // 指定了却取不到时返回 null，由界面提示「这个版本没取到歌词」——
+    // 静默换一版会让人以为选择没生效。
+    if (pickedCandidate != null) {
+      return _tryPickedCandidate(pickedCandidate, item, cacheKey);
+    }
+
     final repo = await _ref.read(pluginRepositoryProvider.future);
     final candidates = _lyricCandidates(item, repo);
 
@@ -164,9 +191,122 @@ class PluginContentService {
     return null;
   }
 
+  /// 按用户选中的**具体歌词版本**取词。
+  ///
+  /// 与 [_tryCandidate] 的区别：这里没有「来源兜底」的概念，候选自带
+  /// `pluginId`，只能问产出它的那个插件。取不到就返回 null。
+  Future<LyricDoc?> _tryPickedCandidate(
+    LyricCandidate candidate,
+    Track item,
+    String cacheKey,
+  ) async {
+    // 条目内嵌歌词：直接物化。
+    if (candidate.embedded != null) {
+      final materialized = await _materializeLyric(candidate.embedded!);
+      return materialized == null
+          ? null
+          : _rememberLyric(cacheKey, materialized);
+    }
+
+    final repo = await _ref.read(pluginRepositoryProvider.future);
+    final plugin = repo.plugins
+        .where((p) => p.id == candidate.pluginId)
+        .firstOrNull;
+    if (plugin == null || !plugin.enabled) return null;
+
+    final outcome = await _getLyricWithRetry(
+      plugin,
+      item,
+      sourceKey: item.sourceKey,
+      candidate: candidate,
+    );
+    switch (outcome) {
+      case LyricFetchOk(:final doc):
+        if (doc == null || doc.isEmpty) return null;
+        final materialized = await _materializeLyric(doc);
+        if (materialized == null) return null;
+        return _rememberLyric(cacheKey, materialized);
+      case LyricFetchFailed():
+        return null;
+    }
+  }
+
+  /// 按关键词搜索歌词版本（供「选择歌词」弹窗）。
+  ///
+  /// 问哪个插件：
+  /// - 传了 [pluginId] 就用它（用户在弹窗里切换了插件）；
+  /// - 否则优先曲目的来源插件，再退到任意一个声明了 `lyric` 搜索的插件。
+  ///
+  /// 返回空列表表示「搜不到」或「没有插件支持歌词搜索」，两者对用户都是
+  /// 「没有找到匹配的歌词」，所以不再细分。
+  Future<List<LyricCandidate>> searchLyricCandidates(
+    Track item, {
+    required String keyword,
+    String? pluginId,
+  }) async {
+    final trimmed = keyword.trim();
+    if (trimmed.isEmpty) return const [];
+    final repo = await _ref.read(pluginRepositoryProvider.future);
+
+    final plugin = pluginId != null
+        ? repo.plugins.where((p) => p.id == pluginId).firstOrNull
+        : _lyricSearchPluginFor(item, repo);
+    if (plugin == null || !plugin.enabled) return const [];
+    // 只有声明了 `lyric` 搜索类型的插件才问——没声明的问也只会返回空。
+    if (!plugin.supportedSearchTypes.contains('lyric')) return const [];
+
+    try {
+      final rt = await _ref.read(pluginRuntimeProvider(plugin.id).future);
+      final page = await rt.search(trimmed, type: 'lyric');
+      return [
+        for (final entry in page.data)
+          if (entry is LyricCandidate) entry,
+      ];
+    } catch (e) {
+      AppLogger.instance.warn(
+        LogModule.lyric,
+        '搜索歌词版本失败',
+        fields: {'plugin': plugin.id, 'kind': describeError(e)},
+        exception: e,
+      );
+      return const [];
+    }
+  }
+
+  /// 列出可用于歌词搜索的插件（供弹窗的插件切换）。
+  Future<List<PluginRecord>> listLyricSearchPlugins(Track item) async {
+    final repo = await _ref.read(pluginRepositoryProvider.future);
+    return [
+      for (final p in repo.enabledPlugins)
+        if (p.supportedSearchTypes.contains('lyric') &&
+            p.supportedMethods.contains('search'))
+          p,
+    ];
+  }
+
+  /// 默认用哪个插件搜歌词：曲目的来源插件优先，其次任意支持的。
+  PluginRecord? _lyricSearchPluginFor(Track item, PluginRepository repo) {
+    final ownerId = item.pluginId;
+    if (ownerId != null) {
+      final owner = repo.plugins.where((p) => p.id == ownerId).firstOrNull;
+      if (owner != null &&
+          owner.enabled &&
+          owner.supportedSearchTypes.contains('lyric')) {
+        return owner;
+      }
+    }
+    return repo.enabledPlugins
+        .where(
+          (p) =>
+              p.supportedSearchTypes.contains('lyric') &&
+              p.supportedMethods.contains('search'),
+        )
+        .firstOrNull;
+  }
+
   /// 试一个候选，成功则写缓存并返回。
   Future<LyricDoc?> _tryCandidate(
-    LyricCandidate candidate,
+    LyricSourceOption candidate,
     Track item,
     String cacheKey,
   ) async {
@@ -200,15 +340,15 @@ class PluginContentService {
   ///
   /// 顺序与改动前一致：条目内嵌歌词 → 来源插件的 `getLyric` → 按音源 key
   /// 找其它声明了 `getLyric` 的插件兜底。歌词来源选择 UI 直接展示这个列表。
-  List<LyricCandidate> _lyricCandidates(Track item, PluginRepository repo) {
-    final out = <LyricCandidate>[];
+  List<LyricSourceOption> _lyricCandidates(Track item, PluginRepository repo) {
+    final out = <LyricSourceOption>[];
 
     // 条目自带的歌词优先（歌词搜索类型在搜索阶段就带回了歌词）。
     final embedded = embeddedLyricOfTrack(item);
     if (embedded != null && !embedded.isEmpty) {
       out.add(
-        LyricCandidate(
-          id: LyricCandidate.embeddedId,
+        LyricSourceOption(
+          id: LyricSourceOption.embeddedId,
           label: '条目内嵌',
           plugin: null,
           sourceKey: null,
@@ -224,7 +364,7 @@ class PluginContentService {
         owner.enabled &&
         owner.supportedMethods.contains('getLyric')) {
       out.add(
-        LyricCandidate(
+        LyricSourceOption(
           id: owner.id,
           label: owner.name,
           plugin: owner,
@@ -238,7 +378,7 @@ class PluginContentService {
         if (!p.supportedMethods.contains('getLyric')) continue;
         if (!p.sourceKeys.contains(sourceKey)) continue;
         out.add(
-          LyricCandidate(
+          LyricSourceOption(
             id: p.id,
             label: p.name,
             plugin: p,
@@ -251,7 +391,7 @@ class PluginContentService {
   }
 
   /// 列出当前曲目可用的歌词来源（供来源选择 UI）。
-  Future<List<LyricCandidate>> listLyricSources(Track item) async {
+  Future<List<LyricSourceOption>> listLyricSources(Track item) async {
     final repo = await _ref.read(pluginRepositoryProvider.future);
     return _lyricCandidates(item, repo);
   }
@@ -273,6 +413,7 @@ class PluginContentService {
     PluginRecord plugin,
     Track item, {
     String? sourceKey,
+    LyricCandidate? candidate,
   }) async {
     for (var attempt = 0; ; attempt++) {
       try {
@@ -280,6 +421,7 @@ class PluginContentService {
         final doc = await rt.getLyric(
           item,
           sourceKey: sourceKey,
+          candidate: candidate,
           timeout: const Duration(seconds: 30),
         );
         return LyricFetchOk(doc);

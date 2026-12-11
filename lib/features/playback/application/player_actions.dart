@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/logging/app_logger.dart';
 import '../../../shared/models/comment.dart';
+import '../../../shared/models/lyric_candidate.dart';
 import '../../../shared/models/lyric_doc.dart';
 import '../../../shared/models/media_item.dart';
 import '../../../shared/media/media_contract.dart';
@@ -492,12 +493,34 @@ class PlayerActions {
   PluginContentService get _content => PluginContentService(_ref);
 
   /// 获取歌词（原文 + 翻译）。
-  Future<LyricDoc?> fetchLyric(Track item, {String? preferredSourceId}) =>
-      _content.fetchLyric(item, preferredSourceId: preferredSourceId);
+  Future<LyricDoc?> fetchLyric(
+    Track item, {
+    String? preferredSourceId,
+    LyricCandidate? pickedCandidate,
+  }) => _content.fetchLyric(
+    item,
+    preferredSourceId: preferredSourceId,
+    pickedCandidate: pickedCandidate,
+  );
 
   /// 当前曲目可用的歌词来源（供来源选择 UI）。
-  Future<List<LyricCandidate>> listLyricSources(Track item) =>
+  Future<List<LyricSourceOption>> listLyricSources(Track item) =>
       _content.listLyricSources(item);
+
+  /// 按关键词搜索歌词版本（供「选择歌词」弹窗）。
+  Future<List<LyricCandidate>> searchLyricCandidates(
+    Track item, {
+    required String keyword,
+    String? pluginId,
+  }) => _content.searchLyricCandidates(
+    item,
+    keyword: keyword,
+    pluginId: pluginId,
+  );
+
+  /// 可用于歌词搜索的插件（供弹窗的插件切换）。
+  Future<List<PluginRecord>> listLyricSearchPlugins(Track item) =>
+      _content.listLyricSearchPlugins(item);
 
   /// 单曲详情（来源插件实现了 getMusicInfo 才有值）。
   Future<Track?> fetchMusicInfo(Track item) => _content.fetchMusicInfo(item);

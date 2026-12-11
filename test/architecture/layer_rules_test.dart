@@ -191,6 +191,7 @@ void main() {
         'features/plugins/presentation/plugin_install_flow.dart',
         'features/plugins/presentation/plugin_login_dialog.dart',
         'features/playback/presentation/queue_panel.dart',
+        'features/playback/presentation/lyric_picker_dialog.dart',
         // 内嵌组件：由所在页面统一留白。
         'features/home/presentation/home_sections.dart',
         'features/home/presentation/cover_grid.dart',

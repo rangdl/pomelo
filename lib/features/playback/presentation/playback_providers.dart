@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/logging/app_logger.dart';
+import '../../../shared/models/lyric_candidate.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/platform/window_host.dart';
 import '../../../shared/settings/equalizer.dart';
@@ -779,20 +780,48 @@ class PreferredLyricSourceNotifier extends Notifier<String?> {
 }
 
 /// 当前曲目可用的歌词来源（供来源选择 UI）。
-final lyricSourcesProvider = FutureProvider<List<LyricCandidate>>((ref) async {
+final lyricSourcesProvider = FutureProvider<List<LyricSourceOption>>((
+  ref,
+) async {
   final item = ref.watch(nowPlayingProvider);
   if (item == null) return const [];
   return ref.read(playerActionsProvider).listLyricSources(item);
 });
+
+/// 用户在「选择歌词」弹窗里选中的具体歌词版本；null 表示自动匹配。
+///
+/// 与 [preferredLyricSourceProvider] 的区别：那个决定「问哪个插件」，
+/// 这个决定「要哪个版本」。两者可以同时存在——指定了版本时版本优先，
+/// 因为版本自带产出它的插件 id，来源已经没有意义。
+///
+/// 换歌即清空：上一首选的具体版本套到新歌上必然是错的。
+final pickedLyricCandidateProvider =
+    NotifierProvider<PickedLyricCandidateNotifier, LyricCandidate?>(
+      PickedLyricCandidateNotifier.new,
+    );
+
+class PickedLyricCandidateNotifier extends Notifier<LyricCandidate?> {
+  @override
+  LyricCandidate? build() {
+    ref.listen(nowPlayingProvider, (previous, next) {
+      if (previous?.id != next?.id) state = null;
+    });
+    return null;
+  }
+
+  /// 选中某一版；传 null 表示恢复自动匹配。
+  void select(LyricCandidate? candidate) => state = candidate;
+}
 
 /// 当前曲目的解析后歌词（随 nowPlaying 变化自动重新拉取）。
 final lyricLinesProvider = FutureProvider<List<LyricLine>>((ref) async {
   final item = ref.watch(nowPlayingProvider);
   if (item == null) return const [];
   final preferred = ref.watch(preferredLyricSourceProvider);
+  final picked = ref.watch(pickedLyricCandidateProvider);
   final result = await ref
       .read(playerActionsProvider)
-      .fetchLyric(item, preferredSourceId: preferred);
+      .fetchLyric(item, preferredSourceId: preferred, pickedCandidate: picked);
   if (result == null || result.content.trim().isEmpty) return const [];
 
   final lines = LrcParser.parse(

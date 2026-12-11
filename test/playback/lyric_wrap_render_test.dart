@@ -237,7 +237,13 @@ void main() {
     // 1.2s：第一个字已唱、第二个字未唱。
     controller.add(const Duration(milliseconds: 1200));
     await tester.pumpAndSettle();
-    expect(_spanColors(tester), [Colors.white, null], reason: '第一个字应高亮，第二个字不应');
+    // 断言的是「两个字的颜色**不同**」，而不是具体的 null。
+    // 之前未唱字写成 `style: null` 继承外层样式，而外层给当前行的正是
+    // Colors.white——两个字的颜色完全一样，逐字高亮在真机上根本看不见。
+    final halfway = _spanColors(tester);
+    expect(halfway[0], Colors.white, reason: '已唱字应高亮');
+    expect(halfway[1], isNotNull, reason: '未唱字必须显式给色，不能继承外层的白色');
+    expect(halfway[0], isNot(halfway[1]), reason: '已唱与未唱必须是不同颜色，否则看不出逐字');
 
     // 1.6s：两个字都唱完。
     controller.add(const Duration(milliseconds: 1600));

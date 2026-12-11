@@ -67,7 +67,17 @@ const List<String> kPmLoginMethods = [
 /// 标准方法与登录方法之外的可选扩展，与规范 6.2 / 6.3 一致。
 const List<String> kPmOptionalMethods = ['getRecommend', 'reportPlay'];
 
-const List<String> kPmSearchTypes = ['music', 'sheet', 'artist', 'album'];
+/// 允许的搜索类型。
+///
+/// `lyric` 不是「搜歌」而是「按歌名+歌手搜歌词版本」，返回
+/// [LyricCandidate] 列表，供播放页的「选择歌词」弹窗使用。
+const List<String> kPmSearchTypes = [
+  'music',
+  'sheet',
+  'artist',
+  'album',
+  'lyric',
+];
 
 final RegExp _versionPattern = RegExp(r'^\d+\.\d+\.\d+$');
 

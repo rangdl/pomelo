@@ -4,6 +4,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../../shared/logging/app_logger.dart';
 import '../../../shared/models/comment.dart';
+import '../../../shared/models/lyric_candidate.dart';
 import '../../../shared/models/lyric_doc.dart';
 import '../../../shared/models/media_item.dart';
 import '../../../shared/models/media_source.dart';
@@ -374,7 +375,10 @@ class PomeloPluginRuntime {
   // 便捷方法（全部可选，插件未实现时抛 UnsupportedError）
   // ---------------------------------------------------------------------------
 
-  /// 搜索。`music` / `lyric` 返回 [Track]，其余返回 [MediaItem]。
+  /// 搜索。
+  ///
+  /// `music` 返回 [Track]，`lyric` 返回 [LyricCandidate]（歌词版本），
+  /// 其余返回 [MediaItem]。
   Future<({List<Object> data, bool isEnd})> search(
     String query, {
     int page = 1,
@@ -410,6 +414,16 @@ class PomeloPluginRuntime {
   /// 按搜索类型选择宿主模型。
   List<Object> _toHostItems(List<Map<String, dynamic>> items, String type) {
     switch (type) {
+      case 'lyric':
+        // 歌词候选只对 PM 有意义：MusicFree 没有这个搜索类型，
+        // 真出现了也按空处理，不会把候选当曲目播放。
+        if (!isPm) return const <Object>[];
+        return [
+          for (final item in items)
+            if (lyricCandidateFromPlugin(item, pluginId: pluginId)
+                case final candidate?)
+              candidate,
+        ];
       case 'sheet':
         return [
           for (final item in items)
@@ -545,26 +559,52 @@ class PomeloPluginRuntime {
   ///
   /// 条目自带歌词优先（与 MusicFree 官方一致），否则调用插件；
   /// [sourceKey] 写进条目，LX 包装插件据此选源。
+  ///
+  /// [candidate] 非空时取指定的那一版（用户在「选择歌词」弹窗里选的），
+  /// 插件据此跳过自动匹配。候选里带着产出它的插件私域数据，必须原样回传。
   Future<LyricDoc?> getLyric(
     Track track, {
     String? sourceKey,
+    LyricCandidate? candidate,
     Duration timeout = const Duration(seconds: 30),
   }) async {
-    final embedded = embeddedLyricOfTrack(track);
-    if (embedded != null) return embedded;
+    // 指定了候选时不能用条目内嵌歌词顶替：用户明确要的是那一版。
+    if (candidate == null) {
+      final embedded = embeddedLyricOfTrack(track);
+      if (embedded != null) return embedded;
+    }
     final dynamic result;
     if (isPm) {
       final key = sourceKey ?? track.sourceKey;
       result = await invoke('getLyric', [
-        {'track': trackPayload(track)},
+        {
+          'track': trackPayload(track),
+          if (candidate != null) 'candidate': _candidatePayload(candidate),
+        },
         key,
       ], timeout: timeout);
     } else {
+      // MusicFree / LX 没有「指定歌词版本」的概念，只传曲目。
       result = await invoke('getLyric', [
         trackPayloadWithSource(track, sourceKey),
       ], timeout: timeout);
     }
     return lyricFromPlugin(result);
+  }
+
+  /// 候选 → 插件入参。
+  ///
+  /// 只回传插件自己要的字段：`extra` 原样带上（插件私域数据），
+  /// 其余字段插件取词时用不到。
+  Map<String, dynamic> _candidatePayload(LyricCandidate candidate) {
+    return {
+      'id': candidate.id,
+      'title': ?candidate.title,
+      if (candidate.artists.isNotEmpty) 'artists': candidate.artists,
+      if (candidate.duration != null)
+        'duration': candidate.duration!.inMilliseconds / 1000,
+      'extra': candidate.extra,
+    };
   }
 
   /// 导入分享的歌单，返回曲目列表。
