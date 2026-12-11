@@ -118,6 +118,17 @@ flutter test test/architecture   # 只跑分层规则
 引擎解析出的真实时长（见 `docs/optimization-backlog.md` A6）；已修复，
 **修复后尚未再上真机确认拖拽**——下次在 Windows 上跑时优先验这条。
 
+## 需要真机 / 真实音源才能验证的项目
+
+| 项目 | 怎么验 |
+|---|---|
+| 逐字歌词（网易云 YRC） | 用网易云插件播一首有逐字歌词的歌 → 当前行应逐字变亮。**需真实账号与网络**，单测只覆盖格式转换 |
+| 逐字歌词（酷狗 KRC） | 同上；酷狗翻译只存在于 KRC 的 `[language:]` 字段里，顺带确认翻译能出来 |
+| 插件仓测试 | `cd packages/pomelo-plugin && npm run test:netease`（另有 `kugou.test.mjs`）。这些用本地 mock，不联网 |
+
+逐字转换的正确性靠插件仓单测锁住（`test/netease.test.mjs`、`test/kugou.test.mjs`），
+但「真实接口返回的字段名是否如预期」只能上真机确认——mock 是按调研结论写的。
+
 `packages/audio_service_win/windows/CMakeLists.txt` 刻意**没有**用
 `apply_standard_settings`：Flutter 模板会给它加 `_HAS_EXCEPTIONS=0`，
 而该插件的 SMTC 实现依赖 `try/catch` 捕获 `winrt::hresult_error`。

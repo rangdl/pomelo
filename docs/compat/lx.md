@@ -6,7 +6,8 @@
 
 - 直接运行 LX 音源脚本，无需修改脚本源码。
 - 把 LX 协议归一成宿主统一的 `getMediaSource` 导出，与 MusicFree 插件共用调用链。
-- actions 只要求 `musicUrl`；`lyric` 已实现但不在目标内，`pic` 不做。
+- actions 只要求 `musicUrl`；`lyric` / `pic` 都不做——LX 脚本**只负责取链**，
+  其余能力走其它格式的插件（见下）。
 
 ## 兼容进度
 
@@ -16,7 +17,7 @@
 |---|---|---|
 | 脚本识别与初始化（inited） | ✅ | 支持等待初始化、超时与失败上报 |
 | `musicUrl` action | ✅ | 字符串或 `{ url }` 返回均可 |
-| `lyric` action | ✅ | 已实现，非当前目标，保留 |
+| `lyric` action | — | 不做。LX 生态各源返回结构不统一（`{lyric, tlyric}` / `{lrc, translation}` / 裸字符串），宿主无法稳定归一；歌词走其它格式的插件 |
 | `pic` action | — | 不做 |
 | qualitys 128k / 320k / flac / flac24bit | ✅ | 宿主四档按 128k/320k/flac/flac24bit 映射，缺档自动降级 |
 | `lx.request` method / headers / body / form | ✅ | 见「网络请求」 |
@@ -96,7 +97,7 @@
 
 - 公共字段：`platform`、`version`、`author`、`description`、`sourceKeys`、`compat: 'lx'`。
 - `getMediaSource(musicItem, quality)`：从 `musicItem.sourceKey` 选择音源（宿主在调用前写入该公开字段），调用脚本的 `musicUrl` action；脚本返回字符串或 `{ url }` 均可。
-- `getLyric(musicItem)`：同样从 `musicItem.sourceKey` 选源，仅当至少一个音源声明了 `lyric` action 时暴露（目标外保留）。
+- `getLyric` **不导出**：LX 脚本只负责取链。`supportedMethods` 固定为 `['getMediaSource']`，歌词兜底链会直接跳过 LX 插件去找声明了 `getLyric` 的其它插件。
 - 音质降级：宿主 `low/standard/high/lossless` 映射为 `128k/320k/flac/flac24bit`，按 `flac24bit > flac > 320k > 128k` 逐级降档；声明了非常规音质名时退回脚本声明的第一项。
 - 曲目字段归一：`cleanItem` 剔除宿主内部标记，`normalizeItem` 补齐 `songmid`/`hash`/`name`/`singer`/`albumName`/`interval` 别名，兼容跨插件兜底传入的曲目。
 - 若脚本上报了 `updateAlert`，`updateUrl` 会作为 `srcUrl` 返回。

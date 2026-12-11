@@ -587,23 +587,6 @@ function __lx_pick_quality(key, requested) {
 function __lx_create_virtual_exports(platform, version, author, description) {
   var keys = Object.keys(__lx_sources_map());
 
-  function declOf(key) {
-    var s = __lx_sources_map()[key];
-    return (s && typeof s === 'object' && !Array.isArray(s)) ? s : {};
-  }
-
-  function actionsOf(key) {
-    var d = declOf(key);
-    return Array.isArray(d.actions) ? d.actions : [];
-  }
-
-  function anySupports(action) {
-    for (var i = 0; i < keys.length; i++) {
-      if (actionsOf(keys[i]).indexOf(action) >= 0) return true;
-    }
-    return false;
-  }
-
   function resolveKey(sourceKey) {
     var key = (typeof sourceKey === 'string' && sourceKey)
       ? sourceKey
@@ -692,32 +675,6 @@ function __lx_create_virtual_exports(platform, version, author, description) {
     });
   }
 
-  function getLyric(musicItem) {
-    return new Promise(function(resolve, reject) {
-      var key;
-      try {
-        key = resolveKey(musicItem && musicItem.sourceKey);
-      } catch (e) {
-        reject(e);
-        return;
-      }
-      if (typeof __lx_requestHandler !== 'function') {
-        reject(new Error('脚本未注册 request 处理器'));
-        return;
-      }
-      Promise.resolve()
-        .then(function() {
-          return __lx_requestHandler({
-            source: key,
-            action: 'lyric',
-            info: { musicInfo: normalizeItem(musicItem) }
-          });
-        })
-        .then(function(r) { resolve(r === undefined ? null : r); })
-        .catch(reject);
-    });
-  }
-
   var exports = {
     platform: platform,
     version: version,
@@ -725,10 +682,12 @@ function __lx_create_virtual_exports(platform, version, author, description) {
     description: description,
     sourceKeys: keys,
     compat: 'lx',
+    // LX 脚本只负责取链。歌词、搜索等能力一律走其它格式的插件：
+    // LX 生态的歌词 action 各源返回结构不统一（`{lyric, tlyric}` /
+    // `{lrc, translation}` / 裸字符串），宿主无法稳定归一，与其半可用
+    // 不如不暴露——不暴露时歌词兜底链会直接跳到声明了 getLyric 的插件。
     getMediaSource: getMediaSource
   };
-  // 只有脚本真的声明了 lyric action 才暴露歌词能力。
-  if (anySupports('lyric')) exports.getLyric = getLyric;
   return exports;
 }
 ''';

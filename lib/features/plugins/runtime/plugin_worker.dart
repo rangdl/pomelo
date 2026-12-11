@@ -800,8 +800,9 @@ $source
       throw StateError('LX 脚本初始化失败: ${initError ?? "未知原因"}');
     }
 
+    // LX 脚本只暴露取链。歌词等能力交给其它格式的插件：LX 生态各源
+    // 返回结构不统一，宿主无法稳定归一（见 lx_compat 的 exports 注释）。
     final lxMethods = <String>['getMediaSource'];
-    if (_lxSupportsAction('lyric')) lxMethods.add('getLyric');
 
     return {
       'isLxCompat': true,
@@ -813,7 +814,7 @@ $source
       'description': _description,
       'supportedMethods': lxMethods,
       'srcUrl': _pickString(updateAlert?['updateUrl']),
-      // 宿主需要 sources 判断音源能力（也用于歌词等 action 探测）。
+      // 宿主需要 sources 判断音源与各音源的音质档位。
       'sources': sources,
       'sourceKeys': sources.keys.toList()..sort(),
       'qualitys': qualitys,
@@ -903,18 +904,6 @@ $source
       if (q is List) return q.map((e) => '$e').toList();
     }
     return const [];
-  }
-
-  bool _lxSupportsAction(String action) {
-    for (final value in sources.values) {
-      if (value is Map) {
-        final actions = value['actions'];
-        if (actions is List && actions.map((e) => '$e').contains(action)) {
-          return true;
-        }
-      }
-    }
-    return false;
   }
 
   Future<dynamic> _invoke(

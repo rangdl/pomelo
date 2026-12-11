@@ -82,6 +82,12 @@ void main() {
       expect(rt.sources.keys, containsAll(['kw', 'tx', 'wy']));
     });
 
+    test('只暴露取链，不声明歌词等其它能力', () {
+      // LX 脚本只负责取链：即使脚本声明了 lyric action，也不导出 getLyric。
+      // 否则歌词兜底链会选中 LX 插件，而它返回的结构各源不统一。
+      expect(rt.supportedMethods, ['getMediaSource']);
+    });
+
     test('取链按音源与音质回显', () async {
       final src = await rt.getMediaSource(
         Track(

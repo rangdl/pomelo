@@ -181,6 +181,11 @@ class LyricScrollViewState extends ConsumerState<LyricScrollView> {
                       return _LyricRow(
                         line: lines[i],
                         active: i == active,
+                        // 逐字高亮只在当前行做：其它行的字级进度没有意义，
+                        // 而且每帧重建整屏的 Text.rich 会拖慢滚动。
+                        position: i == active
+                            ? pos - Duration(milliseconds: offsetMs)
+                            : null,
                         align: align,
                         geometry: geometry,
                         index: i,
@@ -248,6 +253,7 @@ class _LyricRow extends StatelessWidget {
     required this.align,
     required this.geometry,
     required this.index,
+    this.position,
   });
 
   final LyricLine line;
@@ -255,6 +261,12 @@ class _LyricRow extends StatelessWidget {
   final LyricAlignment align;
   final LyricRowGeometry geometry;
   final int index;
+
+  /// 已扣除用户偏移的播放位置；非当前行为 null。
+  ///
+  /// 逐字高亮需要它判断「唱到哪个字了」。为 null 时不启用逐字着色——
+  /// 非当前行整行都是暗的，逐字进度没有意义。
+  final Duration? position;
 
   @override
   Widget build(BuildContext context) {
@@ -271,6 +283,16 @@ class _LyricRow extends StatelessWidget {
         ? CrossAxisAlignment.end
         : CrossAxisAlignment.center;
 
+    final style = (Theme.of(context).textTheme.bodyMedium ?? const TextStyle())
+        .copyWith(
+          fontSize: active
+              ? LyricScrollViewState._activeFontSize
+              : LyricScrollViewState._idleFontSize,
+          fontWeight: active ? FontWeight.w700 : FontWeight.w400,
+          color: active ? Colors.white : Colors.white54,
+          height: 1.3,
+        );
+
     // 与 _LyricScrollViewState 里算行数时保持一致：原文用当前行字号对应的
     // 单位数，翻译用小字号放宽后的单位数。这里不重算宽度，直接用几何里
     // 记录的行高来分配空间，保证「预算」与「实际」不会错位。
@@ -285,20 +307,12 @@ class _LyricRow extends StatelessWidget {
             AnimatedDefaultTextStyle(
               duration: const Duration(milliseconds: 220),
               curve: Curves.easeOutCubic,
-              style:
-                  (Theme.of(context).textTheme.bodyMedium ?? const TextStyle())
-                      .copyWith(
-                        fontSize: active
-                            ? LyricScrollViewState._activeFontSize
-                            : LyricScrollViewState._idleFontSize,
-                        fontWeight: active ? FontWeight.w700 : FontWeight.w400,
-                        color: active ? Colors.white : Colors.white54,
-                        height: 1.3,
-                      ),
-              child: Text(
-                line.text.isEmpty ? '♪' : line.text,
-                // 折行交给 Text 自己按可用宽度处理；几何只负责给足高度。
-                softWrap: true,
+              style: style,
+              child: _LyricText(
+                line: line,
+                style: style,
+                active: active,
+                position: position,
                 textAlign: align.textAlign,
               ),
             ),
@@ -320,6 +334,59 @@ class _LyricRow extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// 歌词正文：有逐字时间轴时按字着色，否则整行纯文本。
+///
+/// 两者用同一个 [Text.rich]，保证折行结果完全一致——如果逐字用 RichText、
+/// 行级用 Text，几何预算和实际布局会差一点点，长句会突然多折一行。
+class _LyricText extends StatelessWidget {
+  const _LyricText({
+    required this.line,
+    required this.style,
+    required this.active,
+    required this.position,
+    required this.textAlign,
+  });
+
+  final LyricLine line;
+  final TextStyle style;
+  final bool active;
+  final Duration? position;
+  final TextAlign textAlign;
+
+  /// 已唱字的高亮色；未唱字沿用 [style] 的暗色。
+  static const Color _sungColor = Colors.white;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = line.text.isEmpty ? '♪' : line.text;
+    final pos = position;
+    // 非当前行、没有位置、或没有逐字时间轴：整行纯文本，不参与逐字着色。
+    if (!active || pos == null || !line.hasWordTiming) {
+      return Text(
+        text,
+        // 折行交给 Text 自己按可用宽度处理；几何只负责给足高度。
+        softWrap: true,
+        textAlign: textAlign,
+      );
+    }
+
+    // 逐字着色：已开始的字亮、未开始的字暗（沿用外层样式的颜色）。
+    // 字与字之间的空白跟着所属字一起着色，中英混排时才不会闪。
+    final spans = <TextSpan>[
+      for (final word in line.words)
+        TextSpan(
+          text: word.text,
+          style: pos >= word.time ? const TextStyle(color: _sungColor) : null,
+        ),
+    ];
+    return Text.rich(
+      TextSpan(children: spans),
+      softWrap: true,
+      textAlign: textAlign,
     );
   }
 }

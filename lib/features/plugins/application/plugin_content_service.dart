@@ -336,9 +336,11 @@ class PluginContentService {
     final main = await _resolveLrcText(doc.content);
     if (main.trim().isEmpty) return null;
     final trans = doc.translation;
+    final words = doc.wordByWord;
     return LyricDoc(
       content: main,
       translation: trans == null ? null : await _resolveLrcText(trans),
+      wordByWord: words == null ? null : await _resolveLrcText(words),
     );
   }
 

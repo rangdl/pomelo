@@ -51,4 +51,52 @@ void main() {
     expect(LrcParser.activeIndex(lines, const Duration(seconds: 6)), 1);
     expect(LrcParser.activeIndex(const [], Duration.zero), -1);
   });
+
+  group('逐字歌词', _wordTimingTests);
+}
+
+void _wordTimingTests() {
+  test('增强 LRC 解析出逐字时间轴', () {
+    final lines = LrcParser.parseLines(
+      '[00:12.500]<00:12.500>運<00:12.800>命<00:13.200>の<00:13.700>華',
+    );
+    expect(lines, hasLength(1));
+    final line = lines.single;
+    // 行级文本必须等于逐字片段拼接，否则折行预算与实际绘制会错位。
+    expect(line.text, '運命の華');
+    expect(line.hasWordTiming, isTrue);
+    expect(line.words.map((w) => w.text).join(), line.text);
+    expect(line.words[0].time, const Duration(milliseconds: 12500));
+    expect(line.words[1].time, const Duration(milliseconds: 12800));
+    expect(line.words.last.time, const Duration(milliseconds: 13700));
+  });
+
+  test('只有行级时间戳时没有逐字时间轴', () {
+    final line = LrcParser.parseLines('[00:01.00]普通一句').single;
+    expect(line.hasWordTiming, isFalse);
+    expect(line.text, '普通一句');
+  });
+
+  test('单个逐字标签不算逐字（避免整行提前全亮）', () {
+    final line = LrcParser.parseLines('[00:01.00]<00:01.00>整句').single;
+    expect(line.hasWordTiming, isFalse);
+    // 标签仍要从文本里剥掉，否则会把尖括号显示给用户。
+    expect(line.text, '整句');
+  });
+
+  test('逐字歌词优先于行级歌词，翻译仍按时间戳对齐', () {
+    final lines = LrcParser.parse(
+      '[00:12.50]运命の华',
+      translation: '[00:12.50]命运之花',
+      wordByWord: '[00:12.500]<00:12.500>運<00:12.800>命',
+    );
+    expect(lines.single.hasWordTiming, isTrue);
+    expect(lines.single.translation, '命运之花');
+  });
+
+  test('逐字歌词为空时退回行级歌词', () {
+    final lines = LrcParser.parse('[00:01.00]行级', wordByWord: '');
+    expect(lines.single.text, '行级');
+    expect(lines.single.hasWordTiming, isFalse);
+  });
 }

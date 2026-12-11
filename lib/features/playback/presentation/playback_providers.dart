@@ -758,7 +758,11 @@ final lyricLinesProvider = FutureProvider<List<LyricLine>>((ref) async {
   if (item == null) return const [];
   final result = await ref.read(playerActionsProvider).fetchLyric(item);
   if (result == null || result.content.trim().isEmpty) return const [];
-  return LrcParser.parse(result.content, translation: result.translation);
+  return LrcParser.parse(
+    result.content,
+    translation: result.translation,
+    wordByWord: result.wordByWord,
+  );
 });
 
 /// 启动时把已保存的均衡器设置重新下发一次。

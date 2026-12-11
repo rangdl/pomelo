@@ -198,6 +198,77 @@ void main() {
     await tester.pumpAndSettle();
     expect(_fontSizeOf(tester, '第一句'), 20, reason: '偏移 +2 秒后第一句应重新成为当前行');
   });
+
+  testWidgets('逐字歌词按播放进度着色', (tester) async {
+    // 两个字的逐字歌词：第一个字 1.0s，第二个字 1.5s。
+    final lines = [
+      const LyricLine(
+        Duration(seconds: 1),
+        '你好',
+        words: [
+          LyricWord(Duration(seconds: 1), '你'),
+          LyricWord(Duration(milliseconds: 1500), '好'),
+        ],
+      ),
+    ];
+    final controller = StreamController<Duration>.broadcast();
+    addTearDown(controller.close);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          settingsStoreProvider.overrideWithValue(store),
+          lyricLinesProvider.overrideWith((ref) async => lines),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            backgroundColor: Colors.black,
+            body: SizedBox(
+              width: 240,
+              height: 400,
+              child: LyricScrollView(positionStream: controller.stream),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 1.2s：第一个字已唱、第二个字未唱。
+    controller.add(const Duration(milliseconds: 1200));
+    await tester.pumpAndSettle();
+    expect(_spanColors(tester), [Colors.white, null], reason: '第一个字应高亮，第二个字不应');
+
+    // 1.6s：两个字都唱完。
+    controller.add(const Duration(milliseconds: 1600));
+    await tester.pumpAndSettle();
+    expect(_spanColors(tester), [
+      Colors.white,
+      Colors.white,
+    ], reason: '两个字都应高亮');
+  });
+
+  testWidgets('没有逐字时间轴时用普通 Text，不产生逐字分段', (tester) async {
+    final lines = [const LyricLine(Duration(seconds: 1), '整句歌词')];
+    await tester.pumpWidget(build(lines));
+    await tester.pumpAndSettle();
+
+    // 行级歌词走 Text，逐字走 Text.rich；这里断言没有分段结构。
+    expect(find.text('整句歌词'), findsOneWidget);
+    final text = tester.widget<Text>(find.text('整句歌词'));
+    expect(text.textSpan, isNull, reason: '行级歌词不应产生 TextSpan');
+  });
+}
+
+/// 取当前行每个逐字片段的颜色（null = 沿用外层样式，即未唱）。
+List<Color?> _spanColors(WidgetTester tester) {
+  final rich = tester.widget<Text>(
+    find.byWidgetPredicate((w) => w is Text && w.textSpan != null),
+  );
+  final span = rich.textSpan! as TextSpan;
+  return [
+    for (final child in span.children!.cast<TextSpan>()) child.style?.color,
+  ];
 }
 
 /// 取某行歌词当前渲染的字号（20 = 当前行，15 = 非当前行）。

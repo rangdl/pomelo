@@ -95,10 +95,15 @@ const String lxFixtureScript = r'''
  *
  * 协议：宿主只在 action 为 musicUrl 时调用 request。
  * 脚本返回 `fixture://` 开头的占位地址，宿主测试只断言参数传递与签名，
- * 不做真实请求。
+ * 不做真实请求。kw 音源额外声明了 lyric action，用来验证宿主不导出它。
  */
 
 lx.on('request', async ({ source, action, info }) => {
+  // lyric 分支真实存在且能返回歌词：用来证明「脚本声明并实现了歌词，
+  // 宿主仍然不导出 getLyric」——LX 脚本只负责取链。
+  if (action === 'lyric') {
+    return { lyric: '[00:00.00]lx fixture lyric' };
+  }
   if (action !== 'musicUrl') throw new Error('unsupported action: ' + action);
 
   const musicInfo = (info && info.musicInfo) || {};
@@ -122,7 +127,7 @@ lx.send('inited', {
     kw: {
       name: '测试音源-KW',
       type: 'music',
-      actions: ['musicUrl'],
+      actions: ['musicUrl', 'lyric'],
       qualitys: ['128k', '320k'],
     },
     tx: {

@@ -420,11 +420,11 @@ Flutter 默认的灰块，无法定位。
 > 按产品定位取舍。Pomelo 是「插件化在线播放器」，本地库/MV/投屏可能不在范围内，
 > 但歌词与音频输出类的能力是播放器核心。
 
-### B1. 歌词能力（建议优先）— 🟡 偏移与折行已完成
+### B1. 歌词能力（建议优先）— 🟢 偏移、折行、逐字已完成
 
 | 能力 | Pomelo 现状 | 参考实现 |
 |---|---|---|
-| 逐字/卡拉 OK 高亮 | 无（`lrc_parser.dart` 解析时直接删掉 `<mm:ss.xxx>` 标签） | md3Music `models/lyric_line.dart` |
+| 逐字/卡拉 OK 高亮 | ✅ **已实现**（增强 LRC 解析 + 当前行逐字着色） | md3Music `models/lyric_line.dart` |
 | 歌词时间偏移调节 | ✅ **已实现**（±10s，0.1s 步进） | md3Music 设置项 ±10s |
 | 罗马音/音译 | 无（模型只有 `translation`） | md3Music `LyricLine.roma` |
 | 长歌词折行 | ✅ **已实现**（按视觉宽度折行 + 避头尾） | md3Music `lyric_wrap_plan.dart` |
@@ -459,27 +459,45 @@ Flutter 默认的灰块，无法定位。
 5. **`itemExtentBuilder` 而非 `itemExtent`**。折行后每行高度不同，固定
    `itemExtent` 会把长句压扁或撑破，且滚动定位会随进度越走越偏。
 
-**测试**：`test/playback/lyric_wrap_plan_test.dart`（20 条，纯逻辑）、
-`test/playback/lyric_wrap_render_test.dart`（5 条，真实布局）。
+**已落地（B1-c 逐字歌词）**：
 
-**未做**：逐字高亮、罗马音、长按复制、桌面歌词窗口。
+| 产出 | 位置 |
+|---|---|
+| `LyricWord(time, text, duration)` + `LyricLine.words` / `hasWordTiming` | `lrc_parser.dart` |
+| 增强 LRC 解析：`<mm:ss.xxx>字`，行内 ≥2 个标签才算逐字 | 同上 |
+| `LyricDoc.wordByWord`：与行级 `content` 分开存，逐字失败不影响兜底 | `shared/models/lyric_doc.dart` |
+| 适配层识别 `wordByWord` / `wordByWordLrc` 字段，支持 URL 下载 | `plugins/compat/lyric_adapter.dart`、`plugin_content_service.dart` |
+| 网易云：eapi `/api/song/lyric/v1` 取 YRC 并转增强 LRC，失败退回 Web 行级接口 | 插件仓 `src/netease/api.ts` |
+| 酷狗：并发取 `fmt=krc`（`decode=true` 让服务端解压），转增强 LRC；KRC 为空只返回行级 | 插件仓 `src/kugou/api.ts` |
+| PM 契约：`PluginLyric { lyric, translation?, wordByWord? }` | 插件仓 `src/types.ts`、`docs/plugin-format.md` §6.4 |
+| 渲染：当前行按字着色（`Text.rich`），非当前行仍是纯 `Text` | `lyric_scroll_view.dart` |
 
-**逐字歌词建议路径**（不要一步到位）：
+**逐字歌词的关键取舍**：
 
-1. **模型**：`LyricWord(start, duration, text)` + `LyricLine.words`，用
-   `hasWordTiming` 让行级/字级共用同一类型。`endTime` 用 getter 现算，
-   不存两个可能矛盾的时间字段。
-2. **解析**：`lrc_parser.dart` 支持 `<mm:ss.xxx>` 逐字标签（当前被
-   `replaceAll` 剥离）；增强型 LRC `[行]<字>...`；翻译合并移到排序前
-   （`List.sort` 不稳定）；空行生成占位（否则下一句提前顶上）。
-3. **渲染**：先做「当前行逐字高亮」。关键手法——`TextPainter.text` 永远保持
-   plain white（让 `TextSpan.==` 命中，不触发 relayout），渐变用
-   `saveLayer + BlendMode.modulate` 事后施加；左右 alpha 量化到 1/20 步长。
+1. **逐字单独开字段**。若把 `<...>` 混进 `lyric`，一处格式错误会让整首歌没歌词；
+   分开存则可以静默退回行级，`LyricDoc.isEmpty` 判断也不受影响。
+2. **行级 `text` 必须由逐字片段拼接而来**。两者不同源时，折行预算按 `text`
+   算、绘制按 `words` 画，长句会错位（md3Music 在 KRC 孤立标签行上踩过这个坑）。
+3. **原始格式在插件内转换**。网易云 YRC 的字标签是**绝对时间**，酷狗 KRC 是
+   **相对行首偏移**——宿主只认一种增强 LRC，转换放插件里，宿主不为各家格式分支。
+4. **酷狗不解压 KRC**。KRC 是 zlib + 异或的二进制，客户端解需要 zlib 能力；
+   接口支持 `decode=true` 让服务端直出明文，省掉给 PM 新增原生桥。
+5. **逐字只在当前行着色**。非当前行整行都是暗的，字级进度没有意义；
+   每帧重建整屏 `Text.rich` 也会拖慢滚动。
+
+**测试**：`test/playback/lrc_parser_test.dart`（逐字 5 条）、
+`lyric_wrap_render_test.dart`（逐字 2 条，真实布局）；插件仓
+`test/netease.test.mjs`、`test/kugou.test.mjs` 覆盖 YRC/KRC 转换与失败降级。
+
+**未做**：罗马音、长按复制、桌面歌词窗口。
 
 **不要做**：字符栅格化成 `ui.Image`（md3Music 为此写了 4000 行渲染器，
-投入产出不成比例）。
+投入产出不成比例）；逐字渐变的 `saveLayer + BlendMode.modulate` 手法也一并
+跳过——当前用 `Text.rich` 逐字着色，几十个字重建一次 `TextSpan` 的开销
+在真机上可以接受，等有掉帧实测数据再优化。
 
-**剩余工作量**：模型 + 解析 2 天；当前行逐字高亮 3 天
+**剩余**：罗马音（模型 + 解析 1 天）；长按复制与桌面歌词窗口属于交互，
+不在 B1 内。
 
 ---
 
@@ -660,7 +678,7 @@ Flutter 默认的灰块，无法定位。
 | 9 | A6 Windows 媒体控制（vendor） | ✅ 代码完成；2026-12-10 真机验证通过（进度条拖拽缺陷已修） |
 | 10 | B4 设置一键还原 | ✅ |
 | 11 | B1-a 歌词时间偏移 + B1-b 长歌词折行 | ✅ |
-| 12 | B1-c 逐字歌词 | 未开始（工作量最大，单独排期） |
+| 12 | B1-c 逐字歌词（含网易云 YRC / 酷狗 KRC） | ✅ |
 | 13 | B2 响度均衡 | 未开始 |
 
 ### 仍未做
@@ -668,7 +686,7 @@ Flutter 默认的灰块，无法定位。
 | 条目 | 说明 |
 |---|---|
 | A6 第 2、3 步 | 托盘 + 关闭到托盘；任务栏进度条/缩略图按钮 |
-| B1 剩余 | 逐字歌词、罗马音、长按复制、桌面歌词窗口 |
+| B1 剩余 | 罗马音；长按复制；桌面歌词窗口 |
 | B2 | 响度均衡（1–2 天） |
 | B4 听歌统计 | 需独立表 + 有效播放判定（2 天） |
 | B5 | 全屏播放页、便携版自动更新 |

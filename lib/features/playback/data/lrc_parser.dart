@@ -3,12 +3,45 @@
 /// 支持：
 ///   - 标准行时间标签 `[mm:ss.xxx]` / `[mm:ss.xx]` / `[mm:ss]`
 ///   - 一行多时间标签（同一句重复出现）
-///   - 增强逐字歌词 `<mm:ss.xxx>`（逐字歌词格式转换后的形态），解析时按行起点
-///     归入该行，逐字片段合并成纯文本（逐字高亮留待后续增强）
+///   - 增强逐字歌词 `<mm:ss.xxx>字`：解析出每字的起止时间，供逐字高亮使用；
+///     同时把片段拼成整行文本，行级渲染路径完全不受影响
 ///   - 元信息行 `[ti:]` `[ar:]` 等忽略
 ///   - 翻译歌词：单独一段 LRC，按时间戳对齐到主歌词行
+class LyricWord {
+  const LyricWord(this.time, this.text, {this.duration = Duration.zero});
+
+  /// 该字的起始时间（绝对时间，相对歌曲起点）。
+  final Duration time;
+
+  /// 该字的文本（可能是单个汉字，也可能是英文单词或空白）。
+  final String text;
+
+  /// 该字的持续时长；增强 LRC 不携带时长时为 [Duration.zero]，
+  /// 渲染层应退化为「到下一个字为止」。
+  final Duration duration;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LyricWord &&
+          time == other.time &&
+          text == other.text &&
+          duration == other.duration;
+
+  @override
+  int get hashCode => Object.hash(time, text, duration);
+
+  @override
+  String toString() => 'LyricWord($time, "$text", $duration)';
+}
+
 class LyricLine {
-  const LyricLine(this.time, this.text, {this.translation});
+  const LyricLine(
+    this.time,
+    this.text, {
+    this.translation,
+    this.words = const [],
+  });
 
   final Duration time;
   final String text;
@@ -16,13 +49,39 @@ class LyricLine {
   /// 该行的翻译；没有翻译或对不上时间戳时为 null。
   final String? translation;
 
+  /// 逐字时间轴；行内没有增强标签时为空列表。
+  ///
+  /// 非空即表示这一行可以逐字高亮。[text] 始终是 [words] 的文本拼接，
+  /// 两者同源——只填其一会让折行预算和实际绘制错位。
+  final List<LyricWord> words;
+
+  /// 该行是否有逐字时间轴。
+  bool get hasWordTiming => words.isNotEmpty;
+
+  /// 行结束时间：下一个字的起点，或最后一个字加上它的时长。
+  Duration get endTime {
+    if (words.isEmpty) return time;
+    final last = words.last;
+    return last.duration > Duration.zero
+        ? last.time + last.duration
+        : last.time;
+  }
+
   LyricLine withTranslation(String? value) =>
-      LyricLine(time, text, translation: value);
+      LyricLine(time, text, translation: value, words: words);
 }
 
 class LrcParser {
-  static List<LyricLine> parse(String raw, {String? translation}) {
-    final lines = parseLines(raw);
+  static List<LyricLine> parse(
+    String raw, {
+    String? translation,
+    String? wordByWord,
+  }) {
+    // 逐字歌词优先：它与主歌词同源、时间轴更细，翻译仍然按时间戳对齐。
+    final wordLines = wordByWord == null
+        ? const <LyricLine>[]
+        : parseLines(wordByWord);
+    final lines = wordLines.isNotEmpty ? wordLines : parseLines(raw);
     if (lines.isEmpty || translation == null || translation.trim().isEmpty) {
       return lines;
     }
@@ -34,8 +93,6 @@ class LrcParser {
     if (raw.trim().isEmpty) return const [];
     final lines = <LyricLine>[];
     final timeTag = RegExp(r'\[(\d+):(\d+)(?:[.:](\d+))?\]');
-    // 增强逐字标签，行首可能是 [mm:ss.xxx]<...><...>
-    final wordTag = RegExp(r'<\d+:\d+(?:[.:]\d+)?>');
 
     for (final rawLine in raw.split('\n')) {
       final line = rawLine.trimRight();
@@ -43,14 +100,43 @@ class LrcParser {
       final matches = timeTag.allMatches(line);
       if (matches.isEmpty) continue; // 元信息或纯文本行
 
-      // 取所有行时间标签，剩余部分是文本
-      final text = line.replaceAll(timeTag, '').replaceAll(wordTag, '').trim();
+      final body = line.replaceAll(timeTag, '');
+      final words = _parseWords(body);
+      // 有逐字片段时 text 由片段拼接，否则剥掉标签取纯文本。两条路径的
+      // 结果必须一致，否则折行预算（按 text）与实际绘制（按 words）会错位。
+      final text = words.isEmpty
+          ? body.replaceAll(_wordTag, '').trim()
+          : words.map((w) => w.text).join();
+
       for (final m in matches) {
-        lines.add(LyricLine(_timeOf(m), text));
+        lines.add(LyricLine(_timeOf(m), text, words: words));
       }
     }
     lines.sort((a, b) => a.time.compareTo(b.time));
     return lines;
+  }
+
+  /// 逐字标签 `<mm:ss.xxx>`。时间是**绝对时间**（相对歌曲起点），
+  /// 不是相对行首的偏移——网易云 YRC、酷狗 KRC 转换后都是这个形态。
+  static final RegExp _wordTag = RegExp(r'<(\d+):(\d+)(?:[.:](\d+))?>');
+
+  /// 从行内文本中抽出逐字片段。
+  ///
+  /// 每个 `<t>` 之后到下一个 `<t>` 之前的内容属于该字。少于两个标签时视为
+  /// 没有逐字信息：只有一个标签通常是「整句一个时间戳」的等价写法，
+  /// 当成逐字反而会让整行在第一个字时全亮。
+  static List<LyricWord> _parseWords(String body) {
+    final matches = _wordTag.allMatches(body).toList();
+    if (matches.length < 2) return const [];
+    final words = <LyricWord>[];
+    for (var i = 0; i < matches.length; i++) {
+      final m = matches[i];
+      final end = i + 1 < matches.length ? matches[i + 1].start : body.length;
+      final text = body.substring(m.end, end);
+      if (text.isEmpty) continue;
+      words.add(LyricWord(_timeOf(m), text));
+    }
+    return words;
   }
 
   static Duration _timeOf(RegExpMatch m) {
