@@ -40,6 +40,7 @@ class LyricLine {
     this.time,
     this.text, {
     this.translation,
+    this.romanization,
     this.words = const [],
   });
 
@@ -48,6 +49,11 @@ class LyricLine {
 
   /// 该行的翻译；没有翻译或对不上时间戳时为 null。
   final String? translation;
+
+  /// 该行的音译 / 罗马音；没有时为 null。
+  ///
+  /// 与 [translation] 独立：日语歌常常两者都有，显示模式要能分别开关。
+  final String? romanization;
 
   /// 逐字时间轴；行内没有增强标签时为空列表。
   ///
@@ -67,25 +73,48 @@ class LyricLine {
         : last.time;
   }
 
-  LyricLine withTranslation(String? value) =>
-      LyricLine(time, text, translation: value, words: words);
+  /// 附上翻译，保留其余字段（包括逐字时间轴与音译）。
+  LyricLine withTranslation(String? value) => LyricLine(
+    time,
+    text,
+    translation: value,
+    romanization: romanization,
+    words: words,
+  );
+
+  /// 附上音译，保留其余字段。
+  LyricLine withRomanization(String? value) => LyricLine(
+    time,
+    text,
+    translation: translation,
+    romanization: value,
+    words: words,
+  );
 }
 
 class LrcParser {
   static List<LyricLine> parse(
     String raw, {
     String? translation,
+    String? romanization,
     String? wordByWord,
   }) {
-    // 逐字歌词优先：它与主歌词同源、时间轴更细，翻译仍然按时间戳对齐。
+    // 逐字歌词优先：它与主歌词同源、时间轴更细，翻译与音译仍按时间戳对齐。
     final wordLines = wordByWord == null
         ? const <LyricLine>[]
         : parseLines(wordByWord);
-    final lines = wordLines.isNotEmpty ? wordLines : parseLines(raw);
-    if (lines.isEmpty || translation == null || translation.trim().isEmpty) {
-      return lines;
+    var lines = wordLines.isNotEmpty ? wordLines : parseLines(raw);
+    if (lines.isEmpty) return lines;
+
+    if (translation != null && translation.trim().isNotEmpty) {
+      lines = attachTranslation(lines, translation);
     }
-    return attachTranslation(lines, translation);
+    if (romanization != null && romanization.trim().isNotEmpty) {
+      lines = attachSecondary(lines, romanization, (line, text) {
+        return line.withRomanization(text);
+      });
+    }
+    return lines;
   }
 
   /// 只解析主歌词（忽略翻译）。
@@ -157,22 +186,39 @@ class LrcParser {
     String translation, {
     Duration tolerance = const Duration(milliseconds: 300),
   }) {
-    final transLines = parseLines(translation);
-    if (transLines.isEmpty) return lines;
+    return attachSecondary(
+      lines,
+      translation,
+      (line, text) => line.withTranslation(text),
+      tolerance: tolerance,
+    );
+  }
+
+  /// 把「副歌词」（翻译 / 音译）按时间戳对齐到主歌词行。
+  ///
+  /// 两者对齐规则完全相同，只是落到不同字段，所以共用这段双指针逻辑。
+  static List<LyricLine> attachSecondary(
+    List<LyricLine> lines,
+    String secondary,
+    LyricLine Function(LyricLine line, String text) attach, {
+    Duration tolerance = const Duration(milliseconds: 300),
+  }) {
+    final secLines = parseLines(secondary);
+    if (secLines.isEmpty) return lines;
 
     final merged = <LyricLine>[];
     var p2 = 0;
     for (final line in lines) {
-      // 跳过明显早于当前主歌词行的翻译行。
-      while (p2 < transLines.length - 1 &&
-          transLines[p2].time + tolerance < line.time) {
+      // 跳过明显早于当前主歌词行的副歌词行。
+      while (p2 < secLines.length - 1 &&
+          secLines[p2].time + tolerance < line.time) {
         p2++;
       }
-      final diff = transLines[p2].time - line.time;
+      final diff = secLines[p2].time - line.time;
       final abs = diff.isNegative ? -diff : diff;
-      final text = transLines[p2].text;
+      final text = secLines[p2].text;
       merged.add(
-        abs <= tolerance && text.isNotEmpty ? line.withTranslation(text) : line,
+        abs <= tolerance && text.isNotEmpty ? attach(line, text) : line,
       );
     }
     return merged;

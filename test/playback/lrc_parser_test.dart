@@ -53,6 +53,7 @@ void main() {
   });
 
   group('逐字歌词', _wordTimingTests);
+  _romanizationTests();
 }
 
 void _wordTimingTests() {
@@ -98,5 +99,65 @@ void _wordTimingTests() {
     final lines = LrcParser.parse('[00:01.00]行级', wordByWord: '');
     expect(lines.single.text, '行级');
     expect(lines.single.hasWordTiming, isFalse);
+  });
+}
+
+void _romanizationTests() {
+  group('音译', () {
+    test('音译按时间戳对齐，与翻译互不干扰', () {
+      final lines = LrcParser.parse(
+        '[00:01.00]こんにちは\n[00:05.00]さようなら',
+        translation: '[00:01.00]你好\n[00:05.00]再见',
+        romanization: '[00:01.00]konnichiwa\n[00:05.00]sayounara',
+      );
+      expect(lines[0].translation, '你好');
+      expect(lines[0].romanization, 'konnichiwa');
+      expect(lines[1].translation, '再见');
+      expect(lines[1].romanization, 'sayounara');
+    });
+
+    test('只有音译没有翻译时，翻译保持 null', () {
+      final lines = LrcParser.parse(
+        '[00:01.00]こんにちは',
+        romanization: '[00:01.00]konnichiwa',
+      );
+      expect(lines.single.translation, isNull);
+      expect(lines.single.romanization, 'konnichiwa');
+    });
+
+    test('音译对不上的行保持 null，不会串到相邻行', () {
+      final lines = LrcParser.parse(
+        '[00:01.00]第一句\n[00:20.00]第二句',
+        romanization: '[00:01.00]first',
+      );
+      expect(lines[0].romanization, 'first');
+      expect(lines[1].romanization, isNull);
+    });
+
+    test('逐字歌词 + 翻译 + 音译三者共存', () {
+      final lines = LrcParser.parse(
+        '[00:01.00]運命',
+        translation: '[00:01.00]命运',
+        romanization: '[00:01.00]unmei',
+        wordByWord: '[00:01.000]<00:01.000>運<00:01.400>命',
+      );
+      final line = lines.single;
+      expect(line.hasWordTiming, isTrue, reason: '逐字优先');
+      expect(line.translation, '命运');
+      expect(line.romanization, 'unmei');
+    });
+
+    test('withRomanization 保留逐字与翻译', () {
+      const line = LyricLine(
+        Duration(seconds: 1),
+        '運命',
+        translation: '命运',
+        words: [LyricWord(Duration(seconds: 1), '運')],
+      );
+      final next = line.withRomanization('unmei');
+      expect(next.romanization, 'unmei');
+      expect(next.translation, '命运', reason: '不能把翻译弄丢');
+      expect(next.words, line.words, reason: '不能把逐字时间轴弄丢');
+    });
   });
 }

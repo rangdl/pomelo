@@ -11,6 +11,7 @@ import '../../../shared/settings/equalizer.dart';
 import '../../../shared/settings/lock_screen_lyric.dart';
 import '../../../shared/settings/loudness_normalization.dart';
 import '../../../shared/settings/lyric_offset.dart';
+import '../../plugins/application/plugin_content_service.dart';
 import '../../plugins/presentation/library_providers.dart';
 import '../application/equalizer_controller.dart';
 import '../application/player_actions.dart';
@@ -755,16 +756,49 @@ final lockScreenLyricSyncProvider = Provider<void>((ref) {
 // 歌词
 // ---------------------------------------------------------------------------
 
+/// 用户为当前曲目手动指定的歌词来源 ID；null 表示按默认优先级自动选。
+///
+/// 只在**当前曲目**内有效：换歌后清空，否则上一首选的来源会套到新歌上，
+/// 而新歌未必有那一家插件的歌词。
+final preferredLyricSourceProvider =
+    NotifierProvider<PreferredLyricSourceNotifier, String?>(
+      PreferredLyricSourceNotifier.new,
+    );
+
+class PreferredLyricSourceNotifier extends Notifier<String?> {
+  @override
+  String? build() {
+    // 换歌即清空。
+    ref.listen(nowPlayingProvider, (previous, next) {
+      if (previous?.id != next?.id) state = null;
+    });
+    return null;
+  }
+
+  void select(String? sourceId) => state = sourceId;
+}
+
+/// 当前曲目可用的歌词来源（供来源选择 UI）。
+final lyricSourcesProvider = FutureProvider<List<LyricCandidate>>((ref) async {
+  final item = ref.watch(nowPlayingProvider);
+  if (item == null) return const [];
+  return ref.read(playerActionsProvider).listLyricSources(item);
+});
+
 /// 当前曲目的解析后歌词（随 nowPlaying 变化自动重新拉取）。
 final lyricLinesProvider = FutureProvider<List<LyricLine>>((ref) async {
   final item = ref.watch(nowPlayingProvider);
   if (item == null) return const [];
-  final result = await ref.read(playerActionsProvider).fetchLyric(item);
+  final preferred = ref.watch(preferredLyricSourceProvider);
+  final result = await ref
+      .read(playerActionsProvider)
+      .fetchLyric(item, preferredSourceId: preferred);
   if (result == null || result.content.trim().isEmpty) return const [];
 
   final lines = LrcParser.parse(
     result.content,
     translation: result.translation,
+    romanization: result.romanization,
     wordByWord: result.wordByWord,
   );
 
@@ -777,8 +811,11 @@ final lyricLinesProvider = FutureProvider<List<LyricLine>>((ref) async {
     '歌词解析结果',
     fields: {
       'plugin': item.pluginId ?? '',
+      'source': preferred ?? 'auto',
       'title': elide(item.title, max: 40),
       'lines': '${lines.length}',
+      'hasTranslation': '${result.translation != null}',
+      'hasRomanization': '${result.romanization != null}',
       // 有 wordByWord 字段但 wordLines 为 0 → 解析没认出来；
       // wordByWord 为空 → 插件压根没返回。
       'wordByWord': result.wordByWord == null
@@ -790,6 +827,23 @@ final lyricLinesProvider = FutureProvider<List<LyricLine>>((ref) async {
 
   return lines;
 });
+
+/// 当前曲目实际可用的副标题（翻译 / 音译）是否存在的判定。
+///
+/// 显示模式要按「用户意图 + 数据可用性」两个维度决定，这里把可用性抽出来，
+/// 让 UI 能给不可用的档位置灰。
+final lyricSecondaryAvailabilityProvider =
+    Provider<({bool hasTranslation, bool hasRomanization})>((ref) {
+      final lines = ref.watch(lyricLinesProvider).value ?? const <LyricLine>[];
+      return (
+        hasTranslation: lines.any(
+          (l) => l.translation != null && l.translation!.isNotEmpty,
+        ),
+        hasRomanization: lines.any(
+          (l) => l.romanization != null && l.romanization!.isNotEmpty,
+        ),
+      );
+    });
 
 /// 启动时把已保存的均衡器设置重新下发一次。
 ///

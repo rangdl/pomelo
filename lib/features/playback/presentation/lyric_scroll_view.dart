@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/settings/lyric_alignment.dart';
+import '../../../shared/settings/lyric_display_intent.dart';
 import '../../../shared/settings/lyric_offset.dart';
 import '../data/lrc_parser.dart';
 import '../domain/lyric_wrap_plan.dart';
@@ -130,6 +131,17 @@ class LyricScrollViewState extends ConsumerState<LyricScrollView> {
     final asyncLyrics = ref.watch(lyricLinesProvider);
     final offsetMs = ref.watch(lyricOffsetProvider);
     final align = ref.watch(lyricAlignmentProvider);
+    final availability = ref.watch(lyricSecondaryAvailabilityProvider);
+    final mode = ref
+        .watch(lyricDisplayIntentProvider)
+        .resolve(
+          hasTranslation: availability.hasTranslation,
+          hasRomanization: availability.hasRomanization,
+        );
+    final showTranslation =
+        mode == LyricDisplayMode.translation || mode == LyricDisplayMode.both;
+    final showRomanization =
+        mode == LyricDisplayMode.romanization || mode == LyricDisplayMode.both;
     return asyncLyrics.when(
       // 加载中留空即可：歌词区本来就居中对齐，突然冒出一个转圈的圆圈
       // 比什么都不显示更打断注意力，而且通常几百毫秒就过去了。
@@ -159,6 +171,8 @@ class LyricScrollViewState extends ConsumerState<LyricScrollView> {
                   lines,
                   constraints.maxWidth,
                   active,
+                  showTranslation: showTranslation,
+                  showRomanization: showRomanization,
                 );
                 _geometry = geometry;
                 _scrollToActive(active, viewportHeight);
@@ -189,6 +203,8 @@ class LyricScrollViewState extends ConsumerState<LyricScrollView> {
                         align: align,
                         geometry: geometry,
                         index: i,
+                        showTranslation: showTranslation,
+                        showRomanization: showRomanization,
                       );
                     },
                   ),
@@ -213,35 +229,59 @@ class LyricScrollViewState extends ConsumerState<LyricScrollView> {
   LyricRowGeometry _buildGeometry(
     List<LyricLine> lines,
     double maxWidth,
-    int active,
-  ) {
+    int active, {
+    required bool showTranslation,
+    required bool showRomanization,
+  }) {
     return LyricRowGeometry(
       rowCounts: [
         for (var i = 0; i < lines.length; i++)
-          _rowCountOf(lines[i], maxWidth, active: i == active),
+          _rowCountOf(
+            lines[i],
+            maxWidth,
+            active: i == active,
+            showTranslation: showTranslation,
+            showRomanization: showRomanization,
+          ),
       ],
       lineHeight: _lineHeight,
     );
   }
 
-  /// 一行歌词占几个视觉行（原文与翻译相加）。
+  /// 一行歌词占几个视觉行（原文 + 实际要显示的副标题）。
   ///
   /// [maxWidth] 是这一行可用的物理宽度，按该行字号换算成「半角单位数」：
   /// 中文一个字约等于字号宽度，所以单位数 ≈ `maxWidth / (字号 / 2)`。
-  int _rowCountOf(LyricLine line, double maxWidth, {required bool active}) {
+  ///
+  /// **副标题的行数必须与渲染层完全一致**：显示模式是「原词」时不能把翻译
+  /// 算进预算，否则列表里每行都会多出一块空白。
+  int _rowCountOf(
+    LyricLine line,
+    double maxWidth, {
+    required bool active,
+    required bool showTranslation,
+    required bool showRomanization,
+  }) {
     final textSize = active ? _activeFontSize : _idleFontSize;
     final textUnits = maxWidth <= 0
         ? LyricWrapPlan.maxUnitsPerRow
         : math.max(4, (maxWidth / (textSize / 2)).floor());
     final text = line.text.isEmpty ? '♪' : line.text;
-    final textRows = LyricWrapPlan.rowCount(text, maxUnits: textUnits);
+    var rows = LyricWrapPlan.rowCount(text, maxUnits: textUnits);
 
-    final trans = line.translation;
-    if (trans == null || trans.isEmpty) return textRows;
-    final transUnits = maxWidth <= 0
+    final secondaryUnits = maxWidth <= 0
         ? LyricWrapPlan.maxUnitsPerRow
         : math.max(4, (maxWidth / (_translationFontSize / 2)).floor());
-    return textRows + LyricWrapPlan.rowCount(trans, maxUnits: transUnits);
+
+    final trans = line.translation;
+    if (showTranslation && trans != null && trans.isNotEmpty) {
+      rows += LyricWrapPlan.rowCount(trans, maxUnits: secondaryUnits);
+    }
+    final roma = line.romanization;
+    if (showRomanization && roma != null && roma.isNotEmpty) {
+      rows += LyricWrapPlan.rowCount(roma, maxUnits: secondaryUnits);
+    }
+    return rows;
   }
 }
 
@@ -253,6 +293,8 @@ class _LyricRow extends StatelessWidget {
     required this.align,
     required this.geometry,
     required this.index,
+    required this.showTranslation,
+    required this.showRomanization,
     this.position,
   });
 
@@ -261,6 +303,10 @@ class _LyricRow extends StatelessWidget {
   final LyricAlignment align;
   final LyricRowGeometry geometry;
   final int index;
+
+  /// 是否显示翻译 / 音译。由显示模式决定，且必须与几何预算一致。
+  final bool showTranslation;
+  final bool showRomanization;
 
   /// 已扣除用户偏移的播放位置；非当前行为 null。
   ///
@@ -271,7 +317,16 @@ class _LyricRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final translation = line.translation;
-    final hasTrans = translation != null && translation.isNotEmpty;
+    final romanization = line.romanization;
+    // 只有「模式允许」且「这一行确实有」时才渲染，否则几何会多算一行。
+    final trans =
+        showTranslation && translation != null && translation.isNotEmpty
+        ? translation
+        : null;
+    final roma =
+        showRomanization && romanization != null && romanization.isNotEmpty
+        ? romanization
+        : null;
     final alignment = align == LyricAlignment.left
         ? Alignment.centerLeft
         : align == LyricAlignment.right
@@ -294,7 +349,7 @@ class _LyricRow extends StatelessWidget {
         );
 
     // 与 _LyricScrollViewState 里算行数时保持一致：原文用当前行字号对应的
-    // 单位数，翻译用小字号放宽后的单位数。这里不重算宽度，直接用几何里
+    // 单位数，副标题用小字号放宽后的单位数。这里不重算宽度，直接用几何里
     // 记录的行高来分配空间，保证「预算」与「实际」不会错位。
     return SizedBox(
       height: geometry.heightAt(index),
@@ -316,22 +371,38 @@ class _LyricRow extends StatelessWidget {
                 textAlign: align.textAlign,
               ),
             ),
-            if (hasTrans)
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: Text(
-                  translation,
-                  softWrap: true,
-                  textAlign: align.textAlign,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w400,
-                    height: 1.3,
-                    color: active ? Colors.white70 : Colors.white38,
-                  ),
-                ),
-              ),
+            if (trans != null)
+              _secondary(trans, active, align, romanized: false),
+            if (roma != null) _secondary(roma, active, align, romanized: true),
           ],
+        ),
+      ),
+    );
+  }
+
+  /// 副标题（翻译或音译）的统一样式。
+  ///
+  /// 音译比翻译更暗一档：日语歌同时开两者时，音译是辅助信息，不该和中文
+  /// 翻译抢注意力。
+  Widget _secondary(
+    String text,
+    bool active,
+    LyricAlignment align, {
+    required bool romanized,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: Text(
+        text,
+        softWrap: true,
+        textAlign: align.textAlign,
+        style: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w400,
+          height: 1.3,
+          color: romanized
+              ? (active ? Colors.white54 : Colors.white30)
+              : (active ? Colors.white70 : Colors.white38),
         ),
       ),
     );

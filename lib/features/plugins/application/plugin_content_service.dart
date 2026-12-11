@@ -13,6 +13,7 @@ import '../../../shared/models/media_item.dart';
 import '../../../shared/models/track.dart';
 import '../compat/lyric_adapter.dart';
 import '../domain/lyric_request.dart';
+import '../data/plugin_repository.dart';
 import '../domain/plugin_record.dart';
 import '../presentation/plugin_providers.dart';
 
@@ -33,6 +34,42 @@ class LyricFetchOk extends LyricFetchOutcome {
 /// 插件抛错且重试后仍失败。
 class LyricFetchFailed extends LyricFetchOutcome {
   const LyricFetchFailed();
+}
+
+/// 一个歌词来源候选。
+///
+/// 来源有两类，性质不同：[embedded] 非空表示条目自带歌词（不经过插件），
+/// 否则 [plugin] 是要调用的插件。来源选择 UI 按 [label] 展示，
+/// 按 [id] 持久化用户的选择。
+class LyricCandidate {
+  LyricCandidate({
+    required this.id,
+    required this.label,
+    this.plugin,
+    this.sourceKey,
+    this.embedded,
+  });
+
+  /// 条目内嵌歌词的固定 ID（不是插件，没有 pluginId 可用）。
+  static const String embeddedId = '__embedded__';
+
+  /// 稳定标识：插件来源用插件 id，内嵌用 [embeddedId]。
+  final String id;
+
+  /// 展示名，如插件名或「条目内嵌」。
+  final String label;
+
+  /// 要调用的插件；内嵌歌词为 null。
+  final PluginRecord? plugin;
+
+  /// 调用插件时传入的音源 key。
+  final String? sourceKey;
+
+  /// 条目自带的歌词草稿；非 null 时不走插件。
+  final LyricDoc? embedded;
+
+  /// 本次尝试是否抛过异常（用于决定能否写「确认无歌词」负缓存）。
+  bool hadError = false;
 }
 
 /// 向插件索取内容：歌词、单曲详情、评论、分享链接导入、歌单/专辑/歌手。///
@@ -72,71 +109,151 @@ class PluginContentService {
   /// 1. 相同曲目并发请求只发一次（来回切歌很容易在几秒内重复请求同一首）；
   /// 2. 「确认无歌词」短时缓存，避免每次切回来都重新问一遍；
   /// 3. 网络类失败按指数退避重试，鉴权/不支持类不重试。
-  Future<LyricDoc?> fetchLyric(Track item) {
-    final cacheKey = _lyricKeyOf(item);
+  ///
+  /// [preferredSourceId] 是用户手动选择的来源 ID（见 [listLyricSources]）。
+  /// 指定后只用这一个来源，不再兜底到其它来源——用户明确选了这一家，
+  /// 静默换成别的会让人以为选择没生效。
+  Future<LyricDoc?> fetchLyric(Track item, {String? preferredSourceId}) {
+    // 来源不同 = 缓存不能共用，否则切了来源仍显示上一家的歌词。
+    final cacheKey = _lyricKeyOf(item, preferredSourceId);
     final cached = _lyricCache[cacheKey];
     if (cached != null) return Future.value(cached);
     if (_lyricMissing.isMissing(cacheKey)) return Future.value(null);
-    return _lyricRequests.run(cacheKey, () => _loadLyric(item, cacheKey));
+    return _lyricRequests.run(
+      cacheKey,
+      () => _loadLyric(item, cacheKey, preferredSourceId: preferredSourceId),
+    );
   }
 
-  /// 歌词缓存键：插件 id + 曲目 id（没有 id 时退回歌名）。
-  static String _lyricKeyOf(Track item) =>
-      '${item.pluginId ?? ''}:${item.id.isNotEmpty ? item.id : item.title}';
+  /// 歌词缓存键：插件 id + 曲目 id（没有 id 时退回歌名）+ 指定来源。
+  static String _lyricKeyOf(Track item, [String? sourceId]) =>
+      '${item.pluginId ?? ''}:${item.id.isNotEmpty ? item.id : item.title}'
+      '${sourceId == null ? '' : '@$sourceId'}';
 
-  Future<LyricDoc?> _loadLyric(Track item, String cacheKey) async {
+  Future<LyricDoc?> _loadLyric(
+    Track item,
+    String cacheKey, {
+    String? preferredSourceId,
+  }) async {
+    final repo = await _ref.read(pluginRepositoryProvider.future);
+    final candidates = _lyricCandidates(item, repo);
+
+    // 用户手动指定了来源：只试它，拿不到就返回 null。
+    // 不做「失败了再往下兜底」——用户明确选了这一家，静默换成别的会让人
+    // 以为选择没生效。界面负责提示「这个来源没歌词」。
+    if (preferredSourceId != null) {
+      final picked = candidates.where((c) => c.id == preferredSourceId);
+      if (picked.isEmpty) return null;
+      return _tryCandidate(picked.first, item, cacheKey);
+    }
+
+    // 未指定来源时按默认优先级逐个试，第一个有歌词的就用。
+    //
+    // 只有「所有候选都正常返回空」才算确认无歌词。若中途有插件抛异常
+    // （超时、引擎被杀、网络抖动），不能写负缓存：否则这次失败会被记成
+    // 「这首歌没有歌词」，本会话内再也不会重试。
+    var hadError = false;
+    for (final candidate in candidates) {
+      final doc = await _tryCandidate(candidate, item, cacheKey);
+      if (doc != null) return doc;
+      if (candidate.hadError) hadError = true;
+    }
+
+    // 失败不写负缓存：下次播放会再试一次。
+    if (!hadError) _lyricMissing.markMissing(cacheKey);
+    return null;
+  }
+
+  /// 试一个候选，成功则写缓存并返回。
+  Future<LyricDoc?> _tryCandidate(
+    LyricCandidate candidate,
+    Track item,
+    String cacheKey,
+  ) async {
+    // 条目内嵌歌词不走插件，直接物化。
+    if (candidate.embedded != null) {
+      final materialized = await _materializeLyric(candidate.embedded!);
+      return materialized == null
+          ? null
+          : _rememberLyric(cacheKey, materialized);
+    }
+    final plugin = candidate.plugin;
+    if (plugin == null) return null;
+    final outcome = await _getLyricWithRetry(
+      plugin,
+      item,
+      sourceKey: candidate.sourceKey,
+    );
+    switch (outcome) {
+      case LyricFetchOk(:final doc):
+        if (doc == null || doc.isEmpty) return null; // 正常返回空：继续试下一个
+        final materialized = await _materializeLyric(doc);
+        if (materialized == null) return null;
+        return _rememberLyric(cacheKey, materialized);
+      case LyricFetchFailed():
+        candidate.hadError = true;
+        return null;
+    }
+  }
+
+  /// 收集一首歌的歌词候选来源，按默认优先级排序。
+  ///
+  /// 顺序与改动前一致：条目内嵌歌词 → 来源插件的 `getLyric` → 按音源 key
+  /// 找其它声明了 `getLyric` 的插件兜底。歌词来源选择 UI 直接展示这个列表。
+  List<LyricCandidate> _lyricCandidates(Track item, PluginRepository repo) {
+    final out = <LyricCandidate>[];
+
     // 条目自带的歌词优先（歌词搜索类型在搜索阶段就带回了歌词）。
     final embedded = embeddedLyricOfTrack(item);
     if (embedded != null && !embedded.isEmpty) {
-      final materialized = await _materializeLyric(embedded);
-      return _rememberLyric(cacheKey, materialized);
+      out.add(
+        LyricCandidate(
+          id: LyricCandidate.embeddedId,
+          label: '条目内嵌',
+          plugin: null,
+          sourceKey: null,
+          embedded: embedded,
+        ),
+      );
     }
 
-    final repo = await _ref.read(pluginRepositoryProvider.future);
     final ownerId = item.pluginId;
     final sourceKey = item.sourceKey;
-
-    final candidates = <PluginRecord>[];
     final owner = repo.plugins.where((p) => p.id == ownerId).firstOrNull;
     if (owner != null &&
         owner.enabled &&
         owner.supportedMethods.contains('getLyric')) {
-      candidates.add(owner);
+      out.add(
+        LyricCandidate(
+          id: owner.id,
+          label: owner.name,
+          plugin: owner,
+          sourceKey: sourceKey,
+        ),
+      );
     }
     if (sourceKey != null) {
       for (final p in repo.plugins) {
         if (p.id == ownerId || !p.enabled) continue;
         if (!p.supportedMethods.contains('getLyric')) continue;
         if (!p.sourceKeys.contains(sourceKey)) continue;
-        candidates.add(p);
+        out.add(
+          LyricCandidate(
+            id: p.id,
+            label: p.name,
+            plugin: p,
+            sourceKey: sourceKey,
+          ),
+        );
       }
     }
+    return out;
+  }
 
-    // 只有「所有候选都正常返回空」才算确认无歌词。
-    // 若中途有插件抛异常（超时、引擎被杀、网络抖动），不能写负缓存：
-    // 否则这次失败会被记成「这首歌没有歌词」，本会话内再也不会重试。
-    var hadError = false;
-    for (final plugin in candidates) {
-      final outcome = await _getLyricWithRetry(
-        plugin,
-        item,
-        sourceKey: sourceKey,
-      );
-      switch (outcome) {
-        case LyricFetchOk(:final doc):
-          if (doc == null || doc.isEmpty) continue; // 正常返回空：继续试下一个候选
-          final materialized = await _materializeLyric(doc);
-          if (materialized != null) {
-            return _rememberLyric(cacheKey, materialized);
-          }
-        case LyricFetchFailed():
-          hadError = true;
-      }
-    }
-
-    // 失败不写负缓存：下次播放会再试一次。
-    if (!hadError) _lyricMissing.markMissing(cacheKey);
-    return null;
+  /// 列出当前曲目可用的歌词来源（供来源选择 UI）。
+  Future<List<LyricCandidate>> listLyricSources(Track item) async {
+    final repo = await _ref.read(pluginRepositoryProvider.future);
+    return _lyricCandidates(item, repo);
   }
 
   /// 记入正向缓存并清掉负缓存。
