@@ -1,12 +1,19 @@
-/// LRC 歌词解析。
+/// 歌词解析入口。
 ///
-/// 支持：
-///   - 标准行时间标签 `[mm:ss.xxx]` / `[mm:ss.xx]` / `[mm:ss]`
-///   - 一行多时间标签（同一句重复出现）
-///   - 增强逐字歌词 `<mm:ss.xxx>字`：解析出每字的起止时间，供逐字高亮使用；
-///     同时把片段拼成整行文本，行级渲染路径完全不受影响
-///   - 元信息行 `[ti:]` `[ar:]` 等忽略
-///   - 翻译歌词：单独一段 LRC，按时间戳对齐到主歌词行
+/// 支持三种逐字格式，**按内容自动探测**（见 [detectLyricFormat]），
+/// 插件解密后原样透传即可，不需要声明格式：
+///
+/// | 格式 | 行首 | 字标签 | 字时间 |
+/// |---|---|---|---|
+/// | 增强 LRC | `[mm:ss.xx]` | `<mm:ss.xx>` | 绝对 |
+/// | 酷狗 KRC | `[start,dur]` | `<offset,dur,prop>` | 相对行首 |
+/// | 网易云 YRC | `[start,dur]` | `(start,dur,prop)` | 绝对 |
+///
+/// 另支持：一行多行级时间标签（同一句重复出现）、元信息行忽略、
+/// 翻译与音译按时间戳对齐到主歌词行。
+import '../domain/lyric_format.dart';
+import 'timed_lyric_parser.dart';
+
 class LyricWord {
   const LyricWord(this.time, this.text, {this.duration = Duration.zero});
 
@@ -100,10 +107,12 @@ class LrcParser {
     String? wordByWord,
   }) {
     // 逐字歌词优先：它与主歌词同源、时间轴更细，翻译与音译仍按时间戳对齐。
-    final wordLines = wordByWord == null
-        ? const <LyricLine>[]
-        : parseLines(wordByWord);
-    var lines = wordLines.isNotEmpty ? wordLines : parseLines(raw);
+    //
+    // 格式由内容自动探测（见 [detectLyricFormat]）：插件解密后**原样透传**
+    // KRC / YRC / 增强 LRC 任意一种，宿主自己认，不需要契约里带格式字段。
+    final word = wordByWord?.trim();
+    var lines = word == null || word.isEmpty ? _parseAs(raw) : _parseAs(word);
+    if (lines.isEmpty) lines = _parseAs(raw);
     if (lines.isEmpty) return lines;
 
     if (translation != null && translation.trim().isNotEmpty) {
@@ -115,6 +124,18 @@ class LrcParser {
       });
     }
     return lines;
+  }
+
+  /// 按内容探测格式后解析。
+  ///
+  /// 探测不到逐字格式时返回增强 LRC 解析结果——普通行级 LRC 也走这条，
+  /// 结果是「有行无字」，渲染层自然退回纯文本。
+  static List<LyricLine> _parseAs(String raw) {
+    return switch (detectLyricFormat(raw)) {
+      LyricFormat.krc => TimedLyricParser.parseKrc(raw),
+      LyricFormat.yrc => TimedLyricParser.parseYrc(raw),
+      LyricFormat.enhancedLrc => parseLines(raw),
+    };
   }
 
   /// 只解析主歌词（忽略翻译）。
