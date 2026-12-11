@@ -42,6 +42,14 @@ Windows 上 `AudioServicePlatform.instance` 落到 `NoOpAudioService`，
    用 `try/catch` 捕获 `winrt::hresult_error`——该宏会让 `try` 编不过。
    改成手工配置等价选项（`/W4 /WX /EHsc`，额外关掉 4100/4244/4267）。
 
+4. **CMake：`cxx_std_20`，不是 17**
+   MSVC 14.52（VS 18，GitHub Actions 的 `windows-2025` 就是它）移除了
+   `<experimental/coroutine>`，包含即触发 `error C2338: STL1011`。
+   C++/WinRT 的 `winrt/base.h` 在 C++17 下会包含那个头，整个插件编不过；
+   提到 C++20 后它改用标准 `<coroutine>`。本插件源码不用协程（异步全走
+   `IAsyncOperation.Completed` 回调），升级标准不改变运行时行为。
+   **这条只在旧版 MSVC（如本机 VS 17）上察觉不到**——本地能编过不代表 CI 能过。
+
 ## 配套的宿主改动
 
 见 `windows/runner/main.cpp`：`SetCurrentProcessExplicitAppUserModelID`

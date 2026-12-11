@@ -133,3 +133,8 @@ flutter test test/architecture   # 只跑分层规则
 `apply_standard_settings`：Flutter 模板会给它加 `_HAS_EXCEPTIONS=0`，
 而该插件的 SMTC 实现依赖 `try/catch` 捕获 `winrt::hresult_error`。
 改这块之前先读 `packages/audio_service_win/README.md`。
+
+同一文件还要求 **C++20**（不是 17）：MSVC 14.52 移除了
+`<experimental/coroutine>`，C++/WinRT 在 C++17 下会包含它并触发
+`error C2338: STL1011`。本机旧版 MSVC 编得过不代表 CI 能过——
+Windows 构建失败时先看是不是这个错误。

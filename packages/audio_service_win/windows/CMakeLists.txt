@@ -42,7 +42,17 @@ add_library(${PLUGIN_NAME} SHARED
 # 的 SMTC 实现大量依赖 `try/catch` 捕获 `winrt::hresult_error`——
 # 在 `_HAS_EXCEPTIONS=0` 下 `try` 会直接触发编译错误。这里手工配一套
 # 等价但允许异常的选项。
-target_compile_features(${PLUGIN_NAME} PUBLIC cxx_std_17)
+target_compile_features(${PLUGIN_NAME} PUBLIC cxx_std_20)
+# Pomelo: 必须 C++20，不能用 C++17。
+#
+# MSVC 14.52（VS 18）起，`<experimental/coroutine>` 被移除，包含它就触发
+# `error C2338: STL1011`。C++/WinRT 的 `winrt/base.h` 在 C++17 下会去包含
+# 那个实验性头（它用 `co_await` 实现 awaiter），于是整个插件编不过。
+# 提到 C++20 后 winrt 改用标准 `<coroutine>`，不再碰实验性头。
+#
+# 本插件源码本身**不用协程**（异步全部走 `IAsyncOperation.Completed` 回调），
+# 所以升级标准不改变任何运行时行为。
+#
 # /W4 + /WX：保持与官方插件一致，但排除 4100（未引用形参，winrt 回调常见）。
 # 同时关掉 4244/4267 两类窄化警告——winrt 的 TimeSpan/chrono 互转在
 # /W4 下会大量触发，逐处 static_cast 反而降低可读性。
@@ -99,8 +109,8 @@ add_executable(${TEST_RUNNER}
   test/audio_service_win_plugin_test.cpp
   ${PLUGIN_SOURCES}
 )
-# Pomelo: 同插件主体，不能带 _HAS_EXCEPTIONS=0（见上方说明）。
-target_compile_features(${TEST_RUNNER} PUBLIC cxx_std_17)
+# Pomelo: 同插件主体，不能带 _HAS_EXCEPTIONS=0，且同样需要 C++20（见上方说明）。
+target_compile_features(${TEST_RUNNER} PUBLIC cxx_std_20)
 target_compile_options(${TEST_RUNNER} PRIVATE
   /W4 /WX /wd"4100" /wd"4244" /wd"4267" /EHsc)
 target_include_directories(${TEST_RUNNER} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
