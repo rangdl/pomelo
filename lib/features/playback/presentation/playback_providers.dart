@@ -5,8 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/models/track.dart';
+import '../../../shared/platform/window_host.dart';
 import '../../../shared/settings/equalizer.dart';
 import '../../../shared/settings/lock_screen_lyric.dart';
+import '../../../shared/settings/loudness_normalization.dart';
 import '../../../shared/settings/lyric_offset.dart';
 import '../../plugins/presentation/library_providers.dart';
 import '../application/equalizer_controller.dart';
@@ -774,9 +776,33 @@ final lyricLinesProvider = FutureProvider<List<LyricLine>>((ref) async {
 final equalizerBootstrapProvider = Provider<void>((ref) {
   WidgetsBinding.instance.addPostFrameCallback((_) {
     final config = ref.read(equalizerConfigProvider);
-    if (!config.enabled) return;
+    // 响度归一可能单独开着（均衡器关闭）：两者共用 af 链，任一开启都要重下发。
+    final normalize = ref.read(loudnessNormalizationProvider);
+    if (!config.enabled && !normalize) return;
     unawaited(
       ref.read(equalizerControllerProvider.notifier).reapplyAfterPlayerReady(),
     );
   });
+});
+
+/// 把播放状态同步到 Windows 任务栏与托盘。
+///
+/// 只在 Windows 上有实际效果（[windowHostProvider] 在其它平台是空实现），
+/// 所以这里不判断平台。
+///
+/// 任务栏进度条表示**缓冲进度**：加载中显示不确定态，出声后清除。
+/// 不用播放进度——那会让任务栏每秒重绘一次，而且用户看进度条的位置本来
+/// 就是播放器界面，任务栏重复显示没有意义。
+final windowHostSyncProvider = Provider<void>((ref) {
+  final host = ref.watch(windowHostProvider);
+  if (!host.isSupported) return;
+
+  final player = ref.watch(audioPlayerProvider);
+  var lastBuffering = player.buffering;
+  final sub = player.bufferingStream.listen((buffering) {
+    if (buffering == lastBuffering) return;
+    lastBuffering = buffering;
+    unawaited(host.setTaskbarProgress(buffering ? 0.5 : null));
+  });
+  ref.onDispose(sub.cancel);
 });

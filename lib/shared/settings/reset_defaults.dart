@@ -41,6 +41,7 @@ const List<String> resettableSettingsKeys = [
   'lockScreenLyricMode',
   'lyricAlignment',
   'lyricOffsetMs',
+  'loudnessNormalization',
 
   // ---- 可靠性 ----
   'breakerThreshold',

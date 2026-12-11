@@ -16,7 +16,8 @@ class _B implements EqualizerBackend {
   Future<EqualizerProbeResult> probe() async =>
       const EqualizerProbeResult.supported();
   @override
-  Future<bool> apply(List<double> g) async => true;
+  Future<bool> apply(List<double> g, {bool normalizeLoudness = false}) async =>
+      true;
   @override
   Future<void> clear() async {}
 }

@@ -113,32 +113,56 @@ bool isFlat(List<double> gains) => gains.every((g) => g.abs() < _kSilentGain);
 /// 但每多一段就多一份 DSP 开销。
 const double _kSilentGain = 0.05;
 
+/// 响度归一的 `dynaudnorm` 参数。
+///
+/// 用 mpv/ffmpeg 内置的动态归一，而不是按 LUFS 静态算增益：Pomelo 拿不到
+/// 曲目响度（`Track` 没有该字段，自有插件与 LX 脚本都不返回，音源接口普遍
+/// 也不提供）。要做静态归一就得自己解码整首歌测 LUFS，那是另一个量级的工作。
+///
+/// - `f=500`：分析窗口 500ms。默认 150ms 太短，语音/鼓点会被逐句抽动。
+/// - `g=15`：最大增益 15dB。再高会把底噪一起抬起来。
+/// - `p=0.9`：峰值目标 0.9（约 -1dB），给重采样留余量，避免削波。
+/// - `m=10`：最大放大倍数，与 g 互为上限，取更严的那个。
+/// - `s=0`：不做逐帧平滑（0 = 关闭），保留瞬态；平滑会让打击乐发闷。
+const String kLoudnessNormFilter = 'dynaudnorm=f=500:g=15:p=0.9:m=10:s=0';
+
 /// 生成 mpv 的 `af`（audio filter）属性值。
 ///
-/// **必须走 lavfi 桥接**：`equalizer` 是 ffmpeg 滤镜，不是 mpv 原生滤镜。
-/// 直接写 `af=equalizer=...` 会报 `Filter 'equalizer' not found.`，
-/// 必须写成 `af=lavfi=[equalizer=...]`，由 mpv 的 lavfi 桥接交给 libavfilter。
+/// [gains] 是均衡器各频段增益；[normalizeLoudness] 表示是否叠加响度归一。
 ///
-/// 返回空串表示清除滤镜链（全平坦时）。
+/// **均衡器与响度归一必须一起拼**：`af` 是单个字符串属性，谁后写谁生效。
+/// 两边各自 `setProperty('af', ...)` 会让用户「开着均衡器打开响度归一，
+/// 均衡器就没了」。所有滤镜链都从这一个函数产出，从根上避免互相覆盖。
+///
+/// **必须走 lavfi 桥接**：`equalizer` 与 `dynaudnorm` 都是 ffmpeg 滤镜，
+/// 不是 mpv 原生滤镜。直接写 `af=equalizer=...` 会报
+/// `Filter 'equalizer' not found.`，必须写成 `af=lavfi=[...]`。
+///
+/// 顺序：均衡器在前、响度在后。`dynaudnorm` 按输入电平调增益，放在均衡器
+/// 之后意味着它补偿的是「均衡后」的电平，与用户实际听到的一致。
+///
+/// 返回空串表示清除滤镜链。
 ///
 /// 注意：这里刻意**不附加 scaletempo**。当前 `PlayerConfiguration.pitch`
 /// 为 false，media_kit 变速走 `speed` 属性、不碰 `af`；一旦将来开启 pitch，
 /// `setRate()` 会把整个 `af` 覆盖成 `scaletempo:...`（见 media_kit
 /// `real.dart` 的 setRate 实现），均衡器会被静默冲掉——届时必须改为
 /// 这里自己拼上 `scaletempo`，并在变速后重新下发。
-String buildAudioFilter(List<double> gains) {
+String buildAudioFilter(List<double> gains, {bool normalizeLoudness = false}) {
   final normalized = normalizeGains(gains);
-  if (isFlat(normalized)) return '';
   final parts = <String>[];
-  for (var i = 0; i < normalized.length; i++) {
-    final g = normalized[i];
-    if (g.abs() < _kSilentGain) continue;
-    // t=q + w=1：Q 带宽 1 个倍频程，与频段间距匹配，相邻段不会过度叠加。
-    // 用 toStringAsFixed(1)：直接插值可能产生 1e-7 这类科学计数法，
-    // mpv 的滤镜参数解析器不接受。
-    parts.add(
-      'equalizer=f=${kEqualizerFrequencies[i]}:t=q:w=1:g=${g.toStringAsFixed(1)}',
-    );
+  if (!isFlat(normalized)) {
+    for (var i = 0; i < normalized.length; i++) {
+      final g = normalized[i];
+      if (g.abs() < _kSilentGain) continue;
+      // t=q + w=1：Q 带宽 1 个倍频程，与频段间距匹配，相邻段不会过度叠加。
+      // 用 toStringAsFixed(1)：直接插值可能产生 1e-7 这类科学计数法，
+      // mpv 的滤镜参数解析器不接受。
+      parts.add(
+        'equalizer=f=${kEqualizerFrequencies[i]}:t=q:w=1:g=${g.toStringAsFixed(1)}',
+      );
+    }
   }
-  return 'lavfi=[${parts.join(',')}]';
+  if (normalizeLoudness) parts.add(kLoudnessNormFilter);
+  return parts.isEmpty ? '' : 'lavfi=[${parts.join(',')}]';
 }

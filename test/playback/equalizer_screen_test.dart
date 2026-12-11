@@ -22,7 +22,10 @@ class _FakeBackend implements EqualizerBackend {
       : const EqualizerProbeResult.unsupported('测试不支持');
 
   @override
-  Future<bool> apply(List<double> gains) async {
+  Future<bool> apply(
+    List<double> gains, {
+    bool normalizeLoudness = false,
+  }) async {
     applyCount++;
     applied.add(List<double>.from(gains));
     return true;

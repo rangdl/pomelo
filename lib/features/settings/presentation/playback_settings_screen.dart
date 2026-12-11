@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../../../shared/layout/window_class.dart';
 import '../../../shared/settings/audio_quality.dart';
 import '../../../shared/settings/lock_screen_lyric.dart';
+import '../../../shared/settings/loudness_normalization.dart';
 import '../../../shared/settings/lyric_alignment.dart';
 import '../../../shared/settings/lyric_offset.dart';
 import '../../../shared/settings/open_player_on_play.dart';
@@ -48,6 +49,7 @@ class _PlaybackSettingsScreenState
     final quality = ref.watch(audioQualityProvider);
     final sleepAt = ref.watch(sleepTimerProvider);
     final openPlayerOnPlay = ref.watch(openPlayerOnPlayProvider);
+    final loudnessOn = ref.watch(loudnessNormalizationProvider);
     final lockLyricMode = ref.watch(lockScreenLyricModeProvider);
     final lyricAlign = ref.watch(lyricAlignmentProvider);
     final lyricOffset = ref.watch(lyricOffsetProvider);
@@ -130,6 +132,17 @@ class _PlaybackSettingsScreenState
                   onTap: () => ref
                       .read(openPlayerOnPlayProvider.notifier)
                       .set(!openPlayerOnPlay),
+                ),
+                SettingsItem(
+                  icon: Icons.graphic_eq_rounded,
+                  title: LoudnessNormalization.title,
+                  subtitle: LoudnessNormalization.subtitle,
+                  showChevron: false,
+                  trailing: Switch(
+                    value: loudnessOn,
+                    onChanged: (v) => _setLoudness(ref, v),
+                  ),
+                  onTap: () => _setLoudness(ref, !loudnessOn),
                 ),
                 // 11 档 → 移动端底部 sheet / 桌面端下拉。
                 SettingsSelect<int>(
@@ -325,6 +338,15 @@ class _PlaybackSettingsScreenState
     await player.setSpeed(picked);
     setState(() => _speed = picked);
     await ref.read(settingsStoreProvider).patch({'speed': picked});
+  }
+
+  /// 切换响度归一，并立即把新的 af 链下发到播放器。
+  ///
+  /// 落盘与下发是两件事：只改设置不下发的话，用户要等下一次切歌才听到效果，
+  /// 会以为开关没生效。
+  Future<void> _setLoudness(WidgetRef ref, bool value) async {
+    await ref.read(loudnessNormalizationProvider.notifier).set(value);
+    await ref.read(equalizerControllerProvider.notifier).onLoudnessChanged();
   }
 
   Future<void> _pickSleep() async {

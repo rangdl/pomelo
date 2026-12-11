@@ -11,6 +11,7 @@ add_executable(${BINARY_NAME} WIN32
   "main.cpp"
   "utils.cpp"
   "win32_window.cpp"
+  "window_features.cpp"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
   "Runner.rc"
   "runner.exe.manifest"
@@ -37,6 +38,8 @@ target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
 # SetCurrentProcessExplicitAppUserModelID（AUMID，见 main.cpp）在 shell32 里。
 # 只加 <shobjidl.h> 头不够，不显式链接会报 LNK2019。
 target_link_libraries(${BINARY_NAME} PRIVATE "shell32.lib")
+# 任务栏进度条：ITaskbarList3 需要 ole32（CoCreateInstance）与 uuid（CLSID/IID）。
+target_link_libraries(${BINARY_NAME} PRIVATE "ole32.lib" "uuid.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.

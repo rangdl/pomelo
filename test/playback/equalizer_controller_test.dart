@@ -30,7 +30,10 @@ class FakeBackend implements EqualizerBackend {
   }
 
   @override
-  Future<bool> apply(List<double> gains) async {
+  Future<bool> apply(
+    List<double> gains, {
+    bool normalizeLoudness = false,
+  }) async {
     applyCount++;
     applied.add(List<double>.from(gains));
     return applyOk;
@@ -139,7 +142,13 @@ void main() {
       ),
     );
     final ctrl = c.read(equalizerControllerProvider.notifier);
+    // 必须先探测：关闭路径也走 _push，而 _push 在未探测时会直接返回。
+    // 真实使用中开关能打开就说明探测过（setEnabled(true) 内部会探测）。
+    await ctrl.ensureProbed();
+    backend.clearCount = 0;
     await ctrl.setEnabled(false);
+    // 关闭后滤镜链应为空。走的是 _push（不是直接 clear），因为响度归一
+    // 可能还开着、与均衡器共用同一条 af 链。
     expect(backend.clearCount, 1);
   });
 

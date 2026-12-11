@@ -40,8 +40,11 @@ abstract interface class EqualizerBackend {
 
   /// 下发增益。返回 true 表示写入后读回校验通过。
   ///
-  /// [gains] 为空或全平坦时清除滤镜链。
-  Future<bool> apply(List<double> gains);
+  /// [normalizeLoudness] 为响度归一开关。两者共用同一条 `af` 链——
+  /// 由 [buildAudioFilter] 统一拼接，不能各自覆盖（见该函数注释）。
+  ///
+  /// [gains] 全平坦且 [normalizeLoudness] 为 false 时清除滤镜链。
+  Future<bool> apply(List<double> gains, {bool normalizeLoudness = false});
 
   /// 清除滤镜链（关闭均衡器时调用）。
   Future<void> clear();
@@ -116,11 +119,14 @@ class MpvEqualizerBackend implements EqualizerBackend {
   }
 
   @override
-  Future<bool> apply(List<double> gains) async {
+  Future<bool> apply(
+    List<double> gains, {
+    bool normalizeLoudness = false,
+  }) async {
     final native = _native;
     if (native == null) return false;
 
-    final af = buildAudioFilter(gains);
+    final af = buildAudioFilter(gains, normalizeLoudness: normalizeLoudness);
     try {
       await native.setProperty('af', af);
       // 写后读回校验：media_kit 的 setProperty 丢弃了 mpv 的错误码

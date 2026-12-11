@@ -271,7 +271,32 @@ md3Music 的价值不在架构，而在**功能密度**与**大量真实踩坑�
 | 修复 | 时长事件与 `open()` 成功后各同步一次；判定抽成 `MediaItemDurationSync.shouldApply`，四道闸：引擎时长为 0 不写、无变化不重发（防封面闪烁）、引擎未加载不写、`loadedId` 与 `MediaItem.id` 不符不写（防换曲瞬间把上一首时长钉到新曲目） |
 | 位置 | `audio_player_service.dart` `_syncMediaItemDuration`、`domain/media_item_duration_sync.dart` |
 
-**未做**：托盘 + 关闭到托盘、任务栏进度条/缩略图按钮（原计划的第 2、3 步）。
+**未做**：无（第 2、3 步已完成，见下）。
+
+**第 2、3 步：托盘 + 任务栏（已完成）**
+
+| 产出 | 位置 |
+|---|---|
+| `WindowFeatures`：托盘图标、右键菜单（显示/退出）、`ITaskbarList3` 进度条 | `windows/runner/window_features.{h,cpp}` |
+| `WM_CLOSE` 在「关闭到托盘」开启时只隐藏窗口，不退出进程 | `flutter_window.cpp` |
+| Dart 侧 `WindowHost` 接口 + MethodChannel 实现 + 非 Windows 空实现 | `shared/platform/window_host.dart` |
+| 缓冲时任务栏显示进度，出声后清除 | `playback_providers.dart` `windowHostSyncProvider` |
+
+**关键取舍**：
+
+1. **放在独立类里，不塞进 `FlutterWindow`**。后者是模板生成的，改动越少
+   越容易跟上游 Flutter 模板对齐；`FlutterWindow` 只加一个成员 + 两处调用。
+2. **任务栏进度表示缓冲，不表示播放进度**。播放进度会让任务栏每秒重绘一次，
+   而且用户看进度条本来就在播放器界面，任务栏重复显示没有意义。
+3. **托盘图标复用应用图标资源**，但必须 `LoadImage` 到 `SM_CXSMICON`——
+   `LoadIcon` 拿到的大图标塞进托盘会被粗暴缩放、边缘发虚。
+4. **退出菜单项要显式 `RemoveTrayIcon`**。不删的话托盘区会留一个死图标，
+   直到用户把鼠标移上去系统才发现进程没了。
+5. **非 Windows 平台返回空实现**，调用方不需要判断平台。
+
+**⚠️ 未验证**：这部分是纯 Win32 代码，Linux 环境下无法编译，更无法运行。
+只有 CI 的 Windows 构建能证明「能编过」，托盘与任务栏的实际行为
+（图标显隐、右键菜单、关闭到托盘、进度条）**完全没在真机上试过**。
 
 ---
 
@@ -501,20 +526,47 @@ Flutter 默认的灰块，无法定位。
 
 ---
 
-### B2. 音频输出能力
+### B2. 音频输出能力 — 🟢 响度归一已完成
 
 | 能力 | Pomelo | 说明 |
 |---|---|---|
 | 均衡器 | **有**（mpv `af` 滤镜，`equalizer_backend.dart`） | — |
-| 响度均衡/音量归一 | 无 | 参考 md3Music：正增益走原生 enhancer，负增益折进音量 |
+| 响度均衡/音量归一 | ✅ **有**（mpv `dynaudnorm`，默认关闭） | 见下 |
 | 交叉淡化 / AutoMix | 无 | media_kit 单实例改造成本高，**不建议近期做** |
 | 硬件解码探测 | 无 | 平台差异大，收益有限 |
 | 输出设备切换 | 无 | Windows 需 WASAPI，Android 需 AudioManager |
 
-**响度均衡**是低成本高体感的：按曲目元数据的 LUFS 算增益，
-用 `player.setVolume(userVolume * gain)` 实现负增益即可，正增益可先不做。
+**已落地（响度归一）**：
 
-**工作量**：响度均衡 1-2 天
+| 产出 | 位置 |
+|---|---|
+| `LoudnessNormalization` 设置（默认关闭，进一键还原白名单） | `shared/settings/loudness_normalization.dart` |
+| `buildAudioFilter(gains, normalizeLoudness:)`：均衡器与响度**共用一条 `af` 链** | `shared/models/equalizer.dart` |
+| 关闭均衡器不再直接 `clear()`，改走 `_push`（否则会把响度一起清掉） | `equalizer_controller.dart` |
+| 设置页开关，切换后立即下发 | `playback_settings_screen.dart` |
+
+**关键设计取舍**：
+
+1. **用 `dynaudnorm` 而不是按 LUFS 算静态增益**。Pomelo 拿不到曲目响度——
+   `Track` 没有该字段，自有插件与 LX 脚本都不返回，音源接口普遍也不提供。
+   md3Music 的做法是解码整首歌实测 LUFS，那是另一个量级的工作（它自己也在
+   注释里承认「酷狗不返回 volume 字段，只能自己测」）。`dynaudnorm` 实时
+   测量、零元数据依赖，代价是轻微压缩感——所以默认关闭。
+2. **必须共用 `af` 链**。`af` 是单个字符串属性，谁后写谁生效。两边各自
+   `setProperty('af', ...)` 会让用户「开着均衡器打开响度归一，均衡器就没了」。
+   所有滤镜链统一由 `buildAudioFilter` 产出。
+3. **顺序：均衡器在前、响度在后**。`dynaudnorm` 按输入电平调增益，放后面
+   意味着它补偿的是「均衡后」的电平，与用户实际听到的一致。
+4. **默认关闭**。它改变原始听感，而大多数用户没被响度跳变困扰——
+   默认打开等于替所有人做决定。按发版规则，默认关闭的新开关算 patch。
+
+**测试**：`test/playback/audio_filter_chain_test.dart`（9 条），覆盖
+「均衡器全平坦但响度开着」「两者都开」「两者都关」三种组合与 lavfi 桥接。
+
+**未验证**：`dynaudnorm` 是否在当前 media_kit 的 libmpv 构建里可用——单测只
+证明字符串拼得对，滤镜能否加载要真机确认。均衡器的 `equalizer` 滤镜有同样的
+历史（探测失败会给出明确提示），响度归一目前**没有探测**，加载失败时表现为
+「开关开着但没效果」。
 
 ---
 
@@ -679,15 +731,16 @@ Flutter 默认的灰块，无法定位。
 | 10 | B4 设置一键还原 | ✅ |
 | 11 | B1-a 歌词时间偏移 + B1-b 长歌词折行 | ✅ |
 | 12 | B1-c 逐字歌词（含网易云 YRC / 酷狗 KRC） | ✅ |
-| 13 | B2 响度均衡 | 未开始 |
+| 13 | B2 响度归一（`dynaudnorm`） | ✅ |
+| 14 | A6 第 2、3 步：托盘 + 任务栏进度条 | ✅ 代码完成，**未真机验证** |
 
 ### 仍未做
 
 | 条目 | 说明 |
 |---|---|
-| A6 第 2、3 步 | 托盘 + 关闭到托盘；任务栏进度条/缩略图按钮 |
+| A6 托盘与任务栏 | 代码已完成，**待真机验证**（托盘图标、右键菜单、关闭到托盘、进度条） |
 | B1 剩余 | 罗马音；长按复制；桌面歌词窗口 |
-| B2 | 响度均衡（1–2 天） |
+| B2 剩余 | 交叉淡化/AutoMix（不建议近期做）、硬件解码探测、输出设备切换 |
 | B4 听歌统计 | 需独立表 + 有效播放判定（2 天） |
 | B5 | 全屏播放页、便携版自动更新 |
 | B6 | 发版前闸门、版本号单调兜底等 CI 改进 |

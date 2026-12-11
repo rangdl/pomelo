@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/logging/app_logger.dart';
 import '../../../shared/settings/equalizer.dart';
+import '../../../shared/settings/loudness_normalization.dart';
 import '../data/equalizer_backend.dart';
 import '../../../shared/models/equalizer.dart';
 import '../presentation/playback_providers.dart';
@@ -122,8 +123,9 @@ class EqualizerController extends Notifier<EqualizerUiState> {
       // 探测可能刚把 af 恢复成原值，这里必须再下发一次真实增益。
       await _push(force: true);
     } else {
-      await _backend.clear();
-      _lastPushedAf = '';
+      // 不能直接 clear：响度归一可能还开着，它和均衡器共用 af 链。
+      // 交给 _push 按「平坦增益 + 当前响度开关」重算，全关时它才会清空。
+      await _push(force: true);
     }
   }
 
@@ -190,7 +192,27 @@ class EqualizerController extends Notifier<EqualizerUiState> {
   /// af 是播放器实例级属性，新实例里是空的；不重新下发的话，用户看到的
   /// 是「开关开着但没效果」。
   Future<void> reapplyAfterPlayerReady() async {
-    if (!state.enabled) return;
+    // 响度归一可能单独开着（均衡器关闭）：这时也要下发，否则新实例里
+    // 响度归一同样失效。
+    final normalize = ref.read(loudnessNormalizationProvider);
+    if (!state.enabled && !normalize) return;
+    await ensureProbed();
+    await _push(force: true);
+  }
+
+  /// 响度归一开关变化后重新下发滤镜链。
+  ///
+  /// 由设置页在切换开关后调用。不监听 provider 自动重推，是因为
+  /// `_push` 需要探测结果（`supported`），而探测是惰性的——设置页已经
+  /// 打开过均衡器页面时才有值。调用方负责先 `ensureProbed()`。
+  Future<void> onLoudnessChanged() async {
+    final normalize = ref.read(loudnessNormalizationProvider);
+    // 两者都关时只需要清空滤镜链，不必探测。
+    if (!normalize && !state.enabled) {
+      await _backend.clear();
+      _lastPushedAf = '';
+      return;
+    }
     await ensureProbed();
     await _push(force: true);
   }
@@ -204,12 +226,18 @@ class EqualizerController extends Notifier<EqualizerUiState> {
 
   Future<void> _push({bool force = false}) async {
     if (!state.supported) return;
-    final af = buildAudioFilter(state.gains);
+    // 响度归一与均衡器共用同一条 af 链：这里必须把它算进来，否则关掉均衡器
+    // 时会连响度归一一起清掉，而用户并没有关它。
+    final normalize = ref.read(loudnessNormalizationProvider);
+    // 关闭时 gains 仍保留着用户上次的配置（下次打开要恢复），但**不能**
+    // 下发——否则「关掉均衡器」在听感上毫无变化。这里按 enabled 折算成平坦。
+    final gains = state.enabled ? state.gains : const <double>[];
+    final af = buildAudioFilter(gains, normalizeLoudness: normalize);
     if (!force && af == _lastPushedAf) return;
     _lastPushedAf = af;
     final ok = af.isEmpty
         ? await _clearAndReport()
-        : await _backend.apply(state.gains);
+        : await _backend.apply(gains, normalizeLoudness: normalize);
     if (!ok) {
       AppLogger.instance.warn(
         LogModule.playback,
