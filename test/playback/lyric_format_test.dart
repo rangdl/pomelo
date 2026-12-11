@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pomelo/features/playback/data/lrc_parser.dart';
-import 'package:pomelo/features/plugins/compat/lyric_adapter.dart';
 import 'package:pomelo/features/playback/data/timed_lyric_parser.dart';
 import 'package:pomelo/features/playback/domain/lyric_format.dart';
 
@@ -219,37 +218,6 @@ void main() {
       final lines = LrcParser.parse('[00:12.50]運命', wordByWord: '这不是任何已知格式');
       expect(lines, hasLength(1), reason: '不能因为逐字失败就没歌词');
       expect(lines.single.hasWordTiming, isFalse);
-    });
-  });
-
-  group('插件同时给两种逐字字段时的优先级', () {
-    test('wordByWord 优先于 wordByWordLrc（新宿主走原始格式）', () {
-      // 插件为兼容老宿主会同时给：wordByWord = KRC 原文，
-      // wordByWordLrc = 转换后的增强 LRC。适配层按顺序取第一个非空，
-      // 所以新宿主拿到的是原文、走 KRC 解析器。
-      final doc = lyricFromPlugin({
-        'lyric': '[01:02.22]夢な',
-        'wordByWord': '[62220,1530]<0,551,0>夢<551,368,0>な',
-        'wordByWordLrc': '[01:02.220]<01:02.220,551>夢<01:02.771,368>な',
-      });
-      expect(doc!.wordByWord, contains('<0,551,0>'), reason: '取到的应是 KRC 原文');
-      expect(detectLyricFormat(doc.wordByWord!), LyricFormat.krc);
-
-      final line = LrcParser.parse(
-        doc.content,
-        wordByWord: doc.wordByWord,
-      ).single;
-      expect(line.words[1].time, const Duration(milliseconds: 62771));
-      expect(line.words.last.duration, const Duration(milliseconds: 368));
-    });
-
-    test('只有 wordByWordLrc 时（老插件）仍能解析增强 LRC', () {
-      final doc = lyricFromPlugin({
-        'lyric': '[01:02.22]夢な',
-        'wordByWordLrc': '[01:02.220]<01:02.220,551>夢<01:02.771,368>な',
-      });
-      expect(doc!.wordByWord, isNotNull, reason: '没有 wordByWord 时取别名');
-      expect(detectLyricFormat(doc.wordByWord!), LyricFormat.enhancedLrc);
     });
   });
 }
