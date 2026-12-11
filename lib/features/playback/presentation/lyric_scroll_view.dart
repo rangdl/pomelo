@@ -8,6 +8,7 @@ import '../../../shared/settings/lyric_display_intent.dart';
 import '../../../shared/settings/lyric_offset.dart';
 import '../data/lrc_parser.dart';
 import '../domain/lyric_wrap_plan.dart';
+import 'lyric_sweep_line.dart';
 import 'playback_providers.dart';
 
 /// 歌词滚动视图：整首歌词连续滚动，当前行始终停在中间并放大高亮。
@@ -409,10 +410,14 @@ class _LyricRow extends StatelessWidget {
   }
 }
 
-/// 歌词正文：有逐字时间轴时按字着色，否则整行纯文本。
+/// 歌词正文：有逐字时间轴时按扫光渲染，否则整行纯文本。
 ///
-/// 两者用同一个 [Text.rich]，保证折行结果完全一致——如果逐字用 RichText、
-/// 行级用 Text，几何预算和实际布局会差一点点，长句会突然多折一行。
+/// 逐字走 [LyricSweepLine]（`CustomPaint`）而不是 `Text.rich` 逐字着色：
+/// 逐字着色只能「到点变色」，一个字啪一下亮起来，没有过渡。扫光按字的真实
+/// 宽度算出一条带羽化的光带连续扫过整行，字是渐亮的（对齐 md3Music / Apple
+/// Music 的观感）。
+///
+/// 行级歌词仍然用普通 [Text]，保证折行预算与实际布局一致。
 class _LyricText extends StatelessWidget {
   const _LyricText({
     required this.line,
@@ -452,19 +457,13 @@ class _LyricText extends StatelessWidget {
       );
     }
 
-    // 逐字着色：已开始的字亮、未开始的字暗。
-    // 字与字之间的空白跟着所属字一起着色，中英混排时才不会闪。
-    final spans = <TextSpan>[
-      for (final word in line.words)
-        TextSpan(
-          text: word.text,
-          style: TextStyle(color: pos >= word.time ? _sungColor : _unsungColor),
-        ),
-    ];
-    return Text.rich(
-      TextSpan(children: spans),
-      softWrap: true,
+    return LyricSweepLine(
+      line: line,
+      position: pos,
+      style: style,
       textAlign: textAlign,
+      sungColor: _sungColor,
+      unsungColor: _unsungColor,
     );
   }
 }

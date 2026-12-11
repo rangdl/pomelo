@@ -72,6 +72,21 @@ void _wordTimingTests() {
     expect(line.words.last.time, const Duration(milliseconds: 13700));
   });
 
+  test('逐字时长取到下一个字起点的距离', () {
+    // 扫光羽化要按「字宽 + 时长」自适应，时长缺失时慢字和快字的过渡带一样宽。
+    final line = LrcParser.parseLines(
+      '[00:12.500]<00:12.500>運<00:12.800>命<00:13.200>の<00:13.700>華',
+    ).single;
+    expect(line.words[0].duration, const Duration(milliseconds: 300));
+    expect(line.words[1].duration, const Duration(milliseconds: 400));
+    expect(line.words[2].duration, const Duration(milliseconds: 500));
+    expect(
+      line.words.last.duration,
+      Duration.zero,
+      reason: '最后一个字没有下一个字可参照，留给渲染层保守处理',
+    );
+  });
+
   test('只有行级时间戳时没有逐字时间轴', () {
     final line = LrcParser.parseLines('[00:01.00]普通一句').single;
     expect(line.hasWordTiming, isFalse);

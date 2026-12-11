@@ -8,6 +8,7 @@ import 'package:path_provider_platform_interface/path_provider_platform_interfac
 
 import 'package:pomelo/features/playback/data/lrc_parser.dart';
 import 'package:pomelo/features/playback/presentation/lyric_scroll_view.dart';
+import 'package:pomelo/features/playback/presentation/lyric_sweep_line.dart';
 import 'package:pomelo/features/playback/presentation/playback_providers.dart';
 import 'package:pomelo/shared/settings/lyric_offset.dart';
 import 'package:pomelo/shared/settings/settings_store.dart';
@@ -199,8 +200,12 @@ void main() {
     expect(_fontSizeOf(tester, '第一句'), 20, reason: '偏移 +2 秒后第一句应重新成为当前行');
   });
 
-  testWidgets('逐字歌词按播放进度着色', (tester) async {
+  testWidgets('当前行有逐字时间轴时用扫光渲染（不是逐字分段着色）', (tester) async {
     // 两个字的逐字歌词：第一个字 1.0s，第二个字 1.5s。
+    //
+    // 这里断言的是「用了 LyricSweepLine 这条渲染路径」，而不是具体像素：
+    // 扫光是一条连续的光带（CustomPaint + 渐变），逐字断言「每个 TextSpan
+    // 什么颜色」已经不适用了。光带算法本身由 lyric_sweep_test.dart 覆盖。
     final lines = [
       const LyricLine(
         Duration(seconds: 1),
@@ -234,24 +239,60 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 1.2s：第一个字已唱、第二个字未唱。
     controller.add(const Duration(milliseconds: 1200));
     await tester.pumpAndSettle();
-    // 断言的是「两个字的颜色**不同**」，而不是具体的 null。
-    // 之前未唱字写成 `style: null` 继承外层样式，而外层给当前行的正是
-    // Colors.white——两个字的颜色完全一样，逐字高亮在真机上根本看不见。
-    final halfway = _spanColors(tester);
-    expect(halfway[0], Colors.white, reason: '已唱字应高亮');
-    expect(halfway[1], isNotNull, reason: '未唱字必须显式给色，不能继承外层的白色');
-    expect(halfway[0], isNot(halfway[1]), reason: '已唱与未唱必须是不同颜色，否则看不出逐字');
 
-    // 1.6s：两个字都唱完。
-    controller.add(const Duration(milliseconds: 1600));
+    expect(
+      find.byType(LyricSweepLine),
+      findsOneWidget,
+      reason: '当前行有逐字时间轴时必须走扫光渲染',
+    );
+  });
+
+  testWidgets('非当前行不走扫光（只有当前行做逐字扫光）', (tester) async {
+    final lines = [
+      const LyricLine(
+        Duration(seconds: 1),
+        '第一句',
+        words: [
+          LyricWord(Duration(seconds: 1), '第'),
+          LyricWord(Duration(seconds: 2), '一'),
+          LyricWord(Duration(seconds: 3), '句'),
+        ],
+      ),
+      const LyricLine(Duration(seconds: 10), '第二句'),
+    ];
+    final controller = StreamController<Duration>.broadcast();
+    addTearDown(controller.close);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          settingsStoreProvider.overrideWithValue(store),
+          lyricLinesProvider.overrideWith((ref) async => lines),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            backgroundColor: Colors.black,
+            body: SizedBox(
+              width: 240,
+              height: 400,
+              child: LyricScrollView(positionStream: controller.stream),
+            ),
+          ),
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
-    expect(_spanColors(tester), [
-      Colors.white,
-      Colors.white,
-    ], reason: '两个字都应高亮');
+
+    // 播到第二句：此时第一句不是当前行，不该有扫光。
+    controller.add(const Duration(seconds: 11));
+    await tester.pumpAndSettle();
+    expect(
+      find.byType(LyricSweepLine),
+      findsNothing,
+      reason: '第二句没有逐字数据，第一句也不是当前行',
+    );
   });
 
   testWidgets('没有逐字时间轴时用普通 Text，不产生逐字分段', (tester) async {
@@ -264,17 +305,6 @@ void main() {
     final text = tester.widget<Text>(find.text('整句歌词'));
     expect(text.textSpan, isNull, reason: '行级歌词不应产生 TextSpan');
   });
-}
-
-/// 取当前行每个逐字片段的颜色（null = 沿用外层样式，即未唱）。
-List<Color?> _spanColors(WidgetTester tester) {
-  final rich = tester.widget<Text>(
-    find.byWidgetPredicate((w) => w is Text && w.textSpan != null),
-  );
-  final span = rich.textSpan! as TextSpan;
-  return [
-    for (final child in span.children!.cast<TextSpan>()) child.style?.color,
-  ];
 }
 
 /// 取某行歌词当前渲染的字号（20 = 当前行，15 = 非当前行）。

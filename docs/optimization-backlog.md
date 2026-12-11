@@ -449,7 +449,7 @@ Flutter 默认的灰块，无法定位。
 
 | 能力 | Pomelo 现状 | 参考实现 |
 |---|---|---|
-| 逐字/卡拉 OK 高亮 | ✅ **已实现**（增强 LRC 解析 + 当前行逐字着色） | md3Music `models/lyric_line.dart` |
+| 逐字/卡拉 OK 高亮 | ✅ **已实现**（增强 LRC 解析 + 当前行扫光渐变） | md3Music `lyric_sweep_fill.dart` |
 | 歌词时间偏移调节 | ✅ **已实现**（±10s，0.1s 步进） | md3Music 设置项 ±10s |
 | 罗马音/音译 | ✅ **已实现**（数据 + 解析 + 显示开关） | md3Music `LyricLine.roma` |
 | 显示模式切换 | ✅ **已实现**（原词/翻译/音译/译+音，点按轮换、长按选） | EchoMusic `LyricsMode` |
@@ -497,7 +497,7 @@ Flutter 默认的灰块，无法定位。
 | 网易云：eapi `/api/song/lyric/v1` 取 YRC 并转增强 LRC，失败退回 Web 行级接口 | 插件仓 `src/netease/api.ts` |
 | 酷狗：并发取 `fmt=krc`（`decode=true` 让服务端解压），转增强 LRC；KRC 为空只返回行级 | 插件仓 `src/kugou/api.ts` |
 | PM 契约：`PluginLyric { lyric, translation?, wordByWord? }` | 插件仓 `src/types.ts`、`docs/plugin-format.md` §6.4 |
-| 渲染：当前行按字着色（`Text.rich`），非当前行仍是纯 `Text` | `lyric_scroll_view.dart` |
+| 渲染：当前行扫光（`CustomPaint` + 4 停渐变），非当前行仍是纯 `Text` | `lyric_sweep_line.dart` |
 
 **逐字歌词的关键取舍**：
 
@@ -562,6 +562,33 @@ Flutter 默认的灰块，无法定位。
 6. **标签按实测判，不照抄参考项目**。EchoMusic 用 `krctype === 1` 判逐字，
    但酷狗该接口实测 `krctype` 恒为 2，真正的区分是 `content_format`
    （`2` = KRC 带逐字，`1` = 普通 LRC）。
+
+**逐字扫光（对齐 md3Music `lyric_sweep_fill.dart`）**：
+
+原先的逐字实现是「到点变色」——`pos >= word.time ? 亮 : 暗`，一个字啪一下
+亮起来，没有过渡。md3Music / Apple Music 用的是**扫光**：一条带羽化的光带
+连续扫过整行，字在光带经过时是渐亮的。
+
+| 产出 | 位置 |
+|---|---|
+| 纯算法：墨迹路径、自适应羽化、4 停渐变 | `playback/domain/lyric_sweep.dart` |
+| 渲染：`TextPainter` 量字宽 + `saveLayer` + `BlendMode.modulate` | `playback/presentation/lyric_sweep_line.dart` |
+| 逐字时长：解析时用「到下一个字起点的距离」填充 | `lrc_parser.dart` `_parseWords` |
+
+**关键取舍**：
+
+1. **前端按墨迹长度推进，字间空白瞬时跨越**。按宽度推进的话每个空格都会
+   让光带「卡一下」。
+2. **羽化按字宽 + 时长自适应**：慢字窄（边缘锐利）、快字宽（过渡可见）。
+   时长非法时必须退回基线，**绝不返回 0**——返回 0 会让渐变退化成硬边界，
+   整行看起来又变回「到点变色」。
+3. **逐字时长靠解析时推算**。插件输出的增强 LRC 只带起始时间（KRC 原始
+   数据虽有每字时长，但统一转成 `[mm:ss.xxx]` 后丢了）。解析时取「到下一个
+   字起点的距离」既兼容现有格式，又不必改插件契约。
+4. **不用 `Text.rich` 逐字着色**。逐字着色只能做「整字变色」；扫光需要按字
+   的真实宽度算光带位置，所以改用 `CustomPaint`。
+5. **像素采样测试不可用**。`RepaintBoundary.toImage` 在无 GPU 的测试环境会
+   挂住不返回，改成断言渲染路径 + 纯算法组覆盖渐变数学。
 
 **未做**：长按复制、桌面歌词窗口。
 

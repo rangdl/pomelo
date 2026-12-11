@@ -154,6 +154,11 @@ class LrcParser {
   /// 每个 `<t>` 之后到下一个 `<t>` 之前的内容属于该字。少于两个标签时视为
   /// 没有逐字信息：只有一个标签通常是「整句一个时间戳」的等价写法，
   /// 当成逐字反而会让整行在第一个字时全亮。
+  ///
+  /// **时长取到下一个字起点的距离**：增强 LRC 的字标签只带起始时间，但扫光
+  /// 羽化要按「字宽 + 时长」自适应（慢字窄、快字宽）。不给时长的话羽化只能
+  /// 落固定基线，长音和短音的过渡带一样宽，观感会糊。最后一个字没有下一个
+  /// 字可参照，保持 [Duration.zero]，由渲染层退化为保守值。
   static List<LyricWord> _parseWords(String body) {
     final matches = _wordTag.allMatches(body).toList();
     if (matches.length < 2) return const [];
@@ -163,7 +168,16 @@ class LrcParser {
       final end = i + 1 < matches.length ? matches[i + 1].start : body.length;
       final text = body.substring(m.end, end);
       if (text.isEmpty) continue;
-      words.add(LyricWord(_timeOf(m), text));
+      final time = _timeOf(m);
+      final next = i + 1 < matches.length ? _timeOf(matches[i + 1]) : null;
+      final gap = next == null ? Duration.zero : next - time;
+      words.add(
+        LyricWord(
+          time,
+          text,
+          duration: gap > Duration.zero ? gap : Duration.zero,
+        ),
+      );
     }
     return words;
   }
