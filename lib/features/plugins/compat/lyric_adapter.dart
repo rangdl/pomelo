@@ -14,7 +14,8 @@ LyricDoc? lyricFromPlugin(dynamic raw) {
   }
   if (raw is! Map) return null;
   final main = _firstString(raw, const ['lyric', 'rawLrc', 'lrc', 'content']);
-  final trans = _firstString(raw, const ['translation', 'trans']);
+  final trans = _firstString(raw, const ['translation', 'trans', 'tlyric']);
+  final roma = _firstString(raw, const ['romanization', 'roma', 'romalrc']);
   final words = _firstString(raw, const ['wordByWord', 'wordByWordLrc']);
   if (main == null && trans == null) {
     // 只有逐字歌词没有行级歌词：把逐字文本当原文用，解析器会同时产出
@@ -23,7 +24,12 @@ LyricDoc? lyricFromPlugin(dynamic raw) {
     return LyricDoc(content: words, wordByWord: words);
   }
   if (main == null) return LyricDoc(content: trans!);
-  return LyricDoc(content: main, translation: trans, wordByWord: words);
+  return LyricDoc(
+    content: main,
+    translation: trans,
+    romanization: roma,
+    wordByWord: words,
+  );
 }
 
 /// 从曲目条目里取插件自带的歌词。
