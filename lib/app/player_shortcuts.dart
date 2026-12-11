@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../features/playback/application/player_actions.dart';
 import '../features/playback/presentation/playback_providers.dart';
+import 'router.dart';
 
 /// 桌面端全局快捷键。
 ///
@@ -61,7 +61,7 @@ class PlayerShortcuts extends ConsumerWidget {
         actions: {
           PlayerIntent: CallbackAction<PlayerIntent>(
             onInvoke: (intent) {
-              _run(context, ref, intent);
+              _run(ref, intent);
               return null;
             },
           ),
@@ -71,9 +71,12 @@ class PlayerShortcuts extends ConsumerWidget {
     );
   }
 
-  void _run(BuildContext context, WidgetRef ref, PlayerIntent intent) {
+  void _run(WidgetRef ref, PlayerIntent intent) {
     final player = ref.read(audioPlayerProvider);
     final actions = ref.read(playerActionsProvider);
+    // 导航一律走 appRouterProvider：PlayerShortcuts 挂在 MaterialApp.builder
+    // 里，位于 Navigator 上方，context.go/push 找不到 InheritedGoRouter。
+    final router = ref.read(appRouterProvider);
     switch (intent.command) {
       case PlayerCommand.togglePlay:
         actions.togglePlay();
@@ -94,13 +97,13 @@ class PlayerShortcuts extends ConsumerWidget {
       case PlayerCommand.toggleMute:
         player.toggleMute();
       case PlayerCommand.search:
-        context.push('/search');
+        router.push('/search');
       case PlayerCommand.escape:
-        if (context.canPop()) context.pop();
+        if (router.canPop()) router.pop();
       case PlayerCommand.branch:
         final branch = intent.branch;
         if (branch == null) return;
-        context.go(switch (branch) {
+        router.go(switch (branch) {
           0 => '/',
           1 => '/library',
           _ => '/settings',
