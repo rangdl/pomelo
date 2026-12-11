@@ -13,7 +13,7 @@ import 'package:pomelo/shared/models/track.dart';
 import 'package:pomelo/shared/models/track_source.dart';
 
 /// 把 ApplicationSupport 目录指向临时目录，便于在测试里读写真实文件
-/// （settings.json / fonts 仍是文件）。
+/// （settings.json / fonts / 插件存储仍是文件）。
 class _FakePathProvider extends PathProviderPlatform {
   _FakePathProvider(this.path);
   final String path;
@@ -66,6 +66,10 @@ void main() {
     return (raw as Map)['data'];
   }
 
+  /// 按 section 取包里那份 JSON 的解析结果。
+  Object? jsonOf(BackupBundle bundle, BackupSection section) =>
+      bundle.jsonOf('${section.key}.json');
+
   test('export 只包含选中的范围，且剔除 settings 里的 webdav 配置', () async {
     await seed('settings.json', {
       'themeMode': 'dark',
@@ -78,12 +82,33 @@ void main() {
     expect(bundle.contains, containsAll(['settings', 'favorites']));
     expect(bundle.contains.contains('history'), isFalse);
     // webdav 配置被剔除。
-    final settings = bundle.sections['settings'] as Map;
+    final settings = jsonOf(bundle, BackupSection.settings) as Map;
     expect(settings.containsKey('webdav'), isFalse);
     expect(settings['themeMode'], 'dark');
-    // 收藏来自 SQLite，导出成与旧格式一致的曲目数组。
-    final favorites = bundle.sections['favorites'] as List;
-    expect(favorites.single['title'], '歌');
+    // 收藏来自 SQLite，每条带 tracks.id / position 与曲目内容。
+    final favorites = jsonOf(bundle, BackupSection.favorites) as List;
+    final record = favorites.single as Map;
+    expect((record['track'] as Map)['title'], '歌');
+    expect(record['id'], isA<int>());
+    expect(record['position'], 0);
+  });
+
+  test('每个功能各自落一个文件，不是把所有内容塞进一个 JSON', () async {
+    await seed('settings.json', {'themeMode': 'dark'});
+    await library.save(track('a'), kind: 'favorite');
+    await library.save(track('b'), kind: 'history');
+
+    final bundle = await repo.export({'settings', 'favorites', 'history'});
+    expect(bundle.entries.map((e) => e.path).toSet(), {
+      BackupRepository.settingsPath,
+      BackupRepository.favoritesPath,
+      BackupRepository.historyPath,
+    });
+    // 每个条目都带自己的 section 与校验和。
+    for (final e in bundle.entries) {
+      expect(e.section, isNotNull);
+      expect(bundle.manifest.entries.any((m) => m.path == e.path), isTrue);
+    }
   });
 
   test('import 覆盖选中范围，并保留本地 webdav 配置', () async {
@@ -94,15 +119,8 @@ void main() {
     });
 
     // 备份里是 dark 主题、有收藏、但没有 webdav。
-    final bundle = BackupBundle(
-      manifest: BackupManifest(
-        format: BackupBundle.currentFormat,
-        createdAt: DateTime.now(),
-        appVersion: '1',
-        os: 'test',
-        contains: ['settings', 'favorites'],
-      ),
-      sections: {
+    final bundle = BackupBundle.fromSections(
+      {
         'settings': {'themeMode': 'dark'},
         'favorites': [
           {
@@ -115,6 +133,7 @@ void main() {
           },
         ],
       },
+      contains: ['settings', 'favorites'],
     );
 
     final result = await repo.import(bundle);
@@ -133,15 +152,8 @@ void main() {
     await library.save(track('keep'), kind: 'favorite');
     await library.save(track('old'), kind: 'history');
 
-    final bundle = BackupBundle(
-      manifest: BackupManifest(
-        format: BackupBundle.currentFormat,
-        createdAt: DateTime.now(),
-        appVersion: '1',
-        os: 'test',
-        contains: ['history'],
-      ),
-      sections: {
+    final bundle = BackupBundle.fromSections(
+      {
         'history': [
           {
             'id': 'new',
@@ -153,6 +165,7 @@ void main() {
           },
         ],
       },
+      contains: ['history'],
     );
 
     await repo.import(bundle);
@@ -167,15 +180,8 @@ void main() {
     // 同一首歌收藏与历史各一条，确保快照能区分两类。
     await library.save(track('before'), kind: 'favorite');
 
-    final bundle = BackupBundle(
-      manifest: BackupManifest(
-        format: BackupBundle.currentFormat,
-        createdAt: DateTime.now(),
-        appVersion: '1',
-        os: 'test',
-        contains: ['favorites'],
-      ),
-      sections: {
+    final bundle = BackupBundle.fromSections(
+      {
         'favorites': [
           {
             'id': 'after',
@@ -187,6 +193,7 @@ void main() {
           },
         ],
       },
+      contains: ['favorites'],
     );
     await repo.import(bundle);
 
@@ -196,7 +203,7 @@ void main() {
     expect(await snapshot.exists(), isTrue);
     final raw = jsonDecode(await snapshot.readAsString()) as Map;
     final favorites = raw['favorites'] as List;
-    expect(favorites.single['title'], '歌');
+    expect((favorites.single as Map)['track']['title'], '歌');
   });
 
   test('export 剔除插件登录凭证，其余字段原样保留', () async {
@@ -219,7 +226,7 @@ void main() {
         );
 
     final bundle = await repo.export({'plugins'});
-    final plugins = bundle.sections['plugins'] as List;
+    final plugins = jsonOf(bundle, BackupSection.plugins) as List;
     final record = plugins.single as Map;
 
     // 凭证必须被清空；其余插件配置照常备份。
@@ -227,8 +234,8 @@ void main() {
     expect(record['name'], '演示插件');
     expect(record['enabled'], isTrue);
     expect(record['settings'], {'a': 1});
-    // 整个包里不应出现凭据内容。
-    expect(jsonEncode(bundle.encode()), isNot(contains('secret-token')));
+    // 整个包里不应出现凭据内容（zip 内容是压缩的，按解包后的原文查）。
+    expect(bundle.textOf('plugins.json'), isNot(contains('secret-token')));
   });
 
   test('显式开启 includeCredentials 时，插件凭证随备份一起导出', () async {
@@ -249,8 +256,91 @@ void main() {
         );
 
     final bundle = await repo.export({'plugins'}, includeCredentials: true);
-    final record = (bundle.sections['plugins'] as List).single as Map;
+    final record =
+        (jsonOf(bundle, BackupSection.plugins) as List).single as Map;
     expect((record['auth'] as Map)['credentials'], {'token': 'secret-token'});
+  });
+
+  test('插件 KV 存储随 plugins 一起备份与恢复', () async {
+    // 造一个插件自己的存储文件（真实存储用 base64url 文件名）。
+    final storageDir = Directory('${tmp.path}/plugins/storage');
+    await storageDir.create(recursive: true);
+    await File('${storageDir.path}/cG0tZGVtbw.json').writeAsString(
+      jsonEncode({
+        'schemaVersion': 1,
+        'data': {'token': 'abc', 'n': 3},
+      }),
+    );
+
+    await db
+        .into(db.plugins)
+        .insert(
+          PluginsCompanion.insert(
+            id: 'pm:demo',
+            payload: jsonEncode({'id': 'pm:demo', 'name': '演示插件'}),
+          ),
+        );
+
+    final bundle = await repo.export({'plugins'});
+    final storageEntries = bundle
+        .entriesOf(BackupSection.plugins.key)
+        .where((e) => e.path.startsWith('plugin-storage/'))
+        .toList();
+    expect(storageEntries, hasLength(1), reason: '插件存储必须一起备份');
+
+    // 清空后再恢复，插件存储应回到磁盘。
+    await File('${storageDir.path}/cG0tZGVtbw.json').delete();
+    await repo.import(bundle);
+
+    final restored = File('${storageDir.path}/cG0tZGVtbw.json');
+    expect(await restored.exists(), isTrue);
+    expect(jsonDecode(await restored.readAsString()), {
+      'schemaVersion': 1,
+      'data': {'token': 'abc', 'n': 3},
+    });
+  });
+
+  test('插件存储恢复只覆盖包内出现的文件，不动其它插件', () async {
+    final storageDir = Directory('${tmp.path}/plugins/storage');
+    await storageDir.create(recursive: true);
+    await File('${storageDir.path}/a.json').writeAsString('{"x":1}');
+    await File('${storageDir.path}/b.json').writeAsString('{"y":2}');
+
+    await db
+        .into(db.plugins)
+        .insert(
+          PluginsCompanion.insert(
+            id: 'pm:a',
+            payload: jsonEncode({'id': 'pm:a', 'name': 'A'}),
+          ),
+        );
+
+    final bundle = await repo.export({'plugins'});
+    // 删掉恢复前的 b.json，它不在这次的备份范围内（人为缩小包）。
+    final trimmed = BackupBundle(
+      manifest: BackupManifest(
+        format: BackupManifest.currentFormat,
+        createdAt: bundle.manifest.createdAt,
+        appVersion: bundle.manifest.appVersion,
+        os: bundle.manifest.os,
+        entries: [
+          for (final e in bundle.manifest.entries)
+            if (!e.path.endsWith('/b.json')) e,
+        ],
+      ),
+      entries: [
+        for (final e in bundle.entries)
+          if (!e.path.endsWith('/b.json')) e,
+      ],
+    );
+
+    await File('${storageDir.path}/a.json').writeAsString('{"x":999}');
+    await repo.import(trimmed);
+
+    expect(jsonDecode(await File('${storageDir.path}/a.json').readAsString()), {
+      'x': 1,
+    });
+    expect(await File('${storageDir.path}/b.json').exists(), isTrue);
   });
 
   test('播放快照从 SQLite 导出与导入', () async {
@@ -274,18 +364,11 @@ void main() {
     );
 
     final bundle = await repo.export({'playback'});
-    final playback = bundle.sections['playback'] as Map;
+    final playback = jsonOf(bundle, BackupSection.playback) as Map;
     expect(playback['mode'], 'listLoop');
 
-    final incoming = BackupBundle(
-      manifest: BackupManifest(
-        format: BackupBundle.currentFormat,
-        createdAt: DateTime.now(),
-        appVersion: '1',
-        os: 'test',
-        contains: ['playback'],
-      ),
-      sections: {
+    final incoming = BackupBundle.fromSections(
+      {
         'playback': {
           'index': 0,
           'mode': 'singleLoop',
@@ -301,10 +384,30 @@ void main() {
           ],
         },
       },
+      contains: ['playback'],
     );
     await repo.import(incoming);
     final restored = await loadPlaybackSnapshot(database: db);
     expect(restored!.mode, PlayMode.singleLoop);
     expect(restored.queue.single.id, 'demo');
+  });
+
+  test('字体以原始二进制备份，不再 base64 膨胀', () async {
+    final fontDir = Directory('${tmp.path}/fonts');
+    await fontDir.create(recursive: true);
+    final bytes = List<int>.generate(1024, (i) => i % 251);
+    await File('${fontDir.path}/custom.ttf').writeAsBytes(bytes);
+
+    final bundle = await repo.export({'font'});
+    final entry = bundle.entries.single;
+    expect(entry.path, 'fonts/custom.ttf');
+    expect(entry.bytes, bytes, reason: '字体应原样存储');
+
+    // 换个字体后恢复，目录里应当只剩备份里那一份。
+    await File('${fontDir.path}/other.ttf').writeAsBytes([1, 2, 3]);
+    await repo.import(bundle);
+
+    expect(await File('${fontDir.path}/custom.ttf').readAsBytes(), bytes);
+    expect(await File('${fontDir.path}/other.ttf').exists(), isFalse);
   });
 }

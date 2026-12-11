@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+import 'package:pomelo/features/backup/data/backup_archive.dart';
 import 'package:pomelo/features/backup/data/backup_config.dart';
 import 'package:pomelo/features/backup/data/backup_service.dart';
 import 'package:pomelo/features/backup/data/webdav_client.dart';
@@ -101,22 +102,26 @@ void main() {
   test('连续备份两次都成功，远端只保留最新一份', () async {
     await seedFavorites('first');
     await service().backup();
-    expect(server.files.keys, contains('pomelo/pomelo-backup-latest.json'));
+    expect(server.files.keys, contains('pomelo/pomelo-backup-latest.zip'));
 
     // 第二次：正式文件已存在。这是真机上必失败的那条路径。
     await seedFavorites('second');
     await service().backup();
 
     // 远端有且只有正式文件，不该残留 .tmp。
-    expect(server.files.keys, ['pomelo/pomelo-backup-latest.json']);
-    final remote = jsonDecode(
-      utf8.decode(server.files['pomelo/pomelo-backup-latest.json']!),
-    ) as Map;
-    final favorites = remote[BackupSection.favorites.key] as List;
-    // 备份里的曲目 id 是本地自增 id，来源 id 才是插件内 id。
+    expect(server.files.keys, ['pomelo/pomelo-backup-latest.zip']);
+    // 包是 zip，按分类解出收藏那一份。
+    final bundle = BackupArchive.decode(
+      server.files['pomelo/pomelo-backup-latest.zip']!,
+    );
+    final favorites = bundle.typedJsonOf<List>('favorites.json')!;
+    // 每条记录是 {id, position, track}，曲目内容在 track 里。
     final record = favorites.single as Map;
-    final sources = record['trackSources'] as List;
+    final track = record['track'] as Map;
+    final sources = track['trackSources'] as List;
     expect((sources.single as Map)['id'], 'second');
+    // 记录带 tracks.id，恢复时原样写回。
+    expect(record['id'], isA<int>());
   });
 
   test('备份 + 恢复往返：远端内容能写回本地', () async {
@@ -135,7 +140,7 @@ void main() {
     await service(baseUrl: '${server.baseUrl}/bak').backup();
     expect(server.dirs, contains('bak'));
     expect(server.dirs, contains('bak/pomelo'));
-    expect(server.files.keys, contains('bak/pomelo/pomelo-backup-latest.json'));
+    expect(server.files.keys, contains('bak/pomelo/pomelo-backup-latest.zip'));
   });
 
   test('凭据错误时抛可读异常，不会写入任何文件', () async {
@@ -165,13 +170,13 @@ void main() {
     Future<void> seedTmpOnly(String id) async {
       await seedFavorites(id);
       await service().backup(); // 先正常备份一次拿到合法字节
-      final bytes = server.files.remove('pomelo/pomelo-backup-latest.json')!;
-      server.files['pomelo/pomelo-backup-latest.json.tmp'] = bytes;
+      final bytes = server.files.remove('pomelo/pomelo-backup-latest.zip')!;
+      server.files['pomelo/pomelo-backup-latest.zip.tmp'] = bytes;
     }
 
     test('只剩 .tmp 时仍能恢复（MOVE 中断不会丢备份）', () async {
       await seedTmpOnly('from-tmp');
-      expect(server.files.keys, ['pomelo/pomelo-backup-latest.json.tmp']);
+      expect(server.files.keys, ['pomelo/pomelo-backup-latest.zip.tmp']);
 
       // 清空本地，模拟换机 / 重装。
       await library.clearLibrary('favorite');
@@ -183,7 +188,7 @@ void main() {
 
     test('.tmp 是半截文件时不用它，仍报 404', () async {
       // 中断留下的残缺 JSON：不能当备份恢复进本地。
-      server.files['pomelo/pomelo-backup-latest.json.tmp'] = utf8.encode(
+      server.files['pomelo/pomelo-backup-latest.zip.tmp'] = utf8.encode(
         '{"manifest":{"format":1,"conta',
       );
       await expectLater(

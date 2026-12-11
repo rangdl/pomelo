@@ -25,15 +25,9 @@ class _FakePathProvider extends PathProviderPlatform {
 
 /// 只含插件段的备份包。
 BackupBundle bundleWithPlugins(List<Map<String, dynamic>> plugins) =>
-    BackupBundle(
-      manifest: BackupManifest(
-        format: BackupBundle.currentFormat,
-        createdAt: DateTime.now(),
-        appVersion: '1',
-        os: 'test',
-        contains: const ['plugins'],
-      ),
-      sections: {'plugins': plugins},
+    BackupBundle.fromSections(
+      {'plugins': plugins},
+      contains: const ['plugins'],
     );
 
 void main() {
@@ -88,11 +82,13 @@ void main() {
     final backup = BackupRepository(appVersion: '0.0.0+0', database: db);
     final bundle = await backup.export({'plugins'}, includeCredentials: true);
 
-    final plugins = bundle.sections['plugins'] as List;
+    final plugins = bundle.typedJsonOf<List>('plugins.json')!;
     expect(plugins, hasLength(1));
     final record = plugins.single as Map;
     expect((record['auth'] as Map)['credentials'], {'token': 'secret-token'});
-    expect(utf8.decode(bundle.encode()), contains('secret-token'));
+    // 包里确实带着凭证：解包后原文里能找到（zip 内容是压缩的，
+    // 不能直接对压缩字节做字符串搜索）。
+    expect(bundle.textOf('plugins.json'), contains('secret-token'));
   });
 
   test('关掉开关时凭证被剔除，其余插件配置照常备份', () async {
@@ -102,11 +98,11 @@ void main() {
     final backup = BackupRepository(appVersion: '0.0.0+0', database: db);
     final bundle = await backup.export({'plugins'});
 
-    final record = (bundle.sections['plugins'] as List).single as Map;
+    final record = (bundle.typedJsonOf<List>('plugins.json')!).single as Map;
     expect(record['auth'], isNull);
     expect(record['name'], '演示插件');
     // 整个包里不应出现凭据内容。
-    expect(utf8.decode(bundle.encode()), isNot(contains('secret-token')));
+    expect(bundle.textOf('plugins.json'), isNot(contains('secret-token')));
   });
 
   test('恢复带凭证的备份后，插件仓库能读到登录态', () async {

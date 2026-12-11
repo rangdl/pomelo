@@ -35,16 +35,8 @@ void main() {
     if (await tmp.exists()) await tmp.delete(recursive: true);
   });
 
-  BackupBundle bundleWith(Map<String, dynamic> sections) => BackupBundle(
-    manifest: BackupManifest(
-      format: BackupBundle.currentFormat,
-      createdAt: DateTime.now(),
-      appVersion: '1',
-      os: 'test',
-      contains: sections.keys.toList(),
-    ),
-    sections: sections,
-  );
+  BackupBundle bundleWith(Map<String, dynamic> sections) =>
+      BackupBundle.fromSections(sections, contains: sections.keys.toList());
 
   Future<dynamic> readBack(String relative) async {
     final f = File('${tmp.path}/$relative');
@@ -122,17 +114,27 @@ void main() {
     final localFont = File('${fontDir.path}/local.ttf');
     await localFont.writeAsBytes([1, 2, 3, 4]);
 
-    // name 指向一个已存在的目录 → writeAsBytes 必失败。
+    // name 指向一个已存在的目录 → 写入必失败（目录不能当文件写）。
+    // 注意顺序：先建 local.ttf，再建同名目录占位。
     await Directory('${fontDir.path}/bad.ttf').create(recursive: true);
 
-    final result = await repo.import(
-      bundleWith({
-        'font': {
-          'name': 'bad.ttf',
-          'base64': base64Encode([9, 9, 9]),
-        },
-      }),
+    final badEntry = BackupEntry(
+      path: 'fonts/bad.ttf',
+      section: BackupSection.font.key,
+      bytes: [9, 9, 9],
     );
+    final bundle = BackupBundle(
+      manifest: BackupManifest(
+        format: BackupManifest.currentFormat,
+        createdAt: DateTime.now(),
+        appVersion: '1',
+        os: 'test',
+        entries: [BackupManifestEntry.of(badEntry)],
+      ),
+      entries: [badEntry],
+    );
+
+    final result = await repo.import(bundle);
     expect(result.failed, contains('font'));
 
     // 回滚后本地字体必须还在，且内容未被破坏。

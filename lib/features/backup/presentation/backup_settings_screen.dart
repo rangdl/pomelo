@@ -404,10 +404,39 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
     if (pwd == null) return;
     if (!mounted) return;
 
+    final service = _service(config, pwd);
+
+    // ① 先下载解析，拿到「包里实际有什么」——恢复范围必须基于真实内容，
+    //    不能只看配置：包里没有的项勾了也恢复不了。
+    setState(() => _busy = true);
+    final BackupBundle bundle;
+    try {
+      bundle = await service.fetchLatest();
+    } catch (e) {
+      if (mounted) {
+        TopToast.error('读取远端备份失败：${_msg(e)}');
+        setState(() => _busy = false);
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+
+    // ② 选恢复范围。默认预勾选「上次的恢复范围 ∩ 包内实际内容」。
+    final picked = await _pickRestoreSections(bundle);
+    if (picked == null || picked.isEmpty || !mounted) return;
+
+    // ③ 二次确认：明确写出会覆盖什么、本地独有的会丢。
+    final labels = [
+      for (final s in BackupSection.values)
+        if (picked.contains(s.key)) s.label,
+    ].join('、');
     final confirmed = await showAppConfirm(
       context: context,
       title: '从远端恢复',
-      message: '将用远端最新备份覆盖本地对应数据，且不可撤销。恢复后需重启应用生效。',
+      message:
+          '将用远端备份**覆盖**本地以下数据：$labels。\n'
+          '本地独有的收藏与历史会被删除，且不可撤销。恢复后需重启应用生效。',
       confirmLabel: '恢复',
       danger: true,
     );
@@ -419,7 +448,7 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
     final settingsStore = ref.read(settingsStoreProvider);
     settingsStore.suspendWrites();
     try {
-      final result = await _service(config, pwd).restore();
+      final result = await service.restoreBundle(bundle, sections: picked);
       if (!mounted) return;
       if (result.failed.isNotEmpty) {
         TopToast.error(
@@ -450,6 +479,95 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
       ref.invalidate(historyProvider);
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// 弹「选择恢复范围」：只列出包内实际包含的项，其余置灰说明。
+  ///
+  /// 返回选中的 section key 集合；用户取消返回 null。
+  Future<Set<String>?> _pickRestoreSections(BackupBundle bundle) async {
+    final available = bundle.contains.toSet();
+    final config = ref.read(backupConfigProvider);
+    // 预勾选 = 上次的选择 ∩ 包内实际内容；上次没选过就按默认。
+    final initial = <String>{
+      for (final key in config.effectiveRestoreSections)
+        if (available.contains(key)) key,
+    };
+
+    final picked = <String>{...initial};
+    return showAppModal<Set<String>>(
+      context: context,
+      title: '选择恢复范围',
+      body: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final allSelected = picked.length == available.length;
+          return SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('全选'),
+                  value: allSelected,
+                  tristate: picked.isNotEmpty && !allSelected,
+                  onChanged: (v) => setLocal(() {
+                    picked.clear();
+                    if (v == true) picked.addAll(available);
+                  }),
+                ),
+                const Divider(height: 1),
+                for (final section in BackupSection.values)
+                  _restoreSectionTile(section, bundle, picked, setLocal),
+              ],
+            ),
+          );
+        },
+      ),
+      actions: (ctx) => [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: picked.isEmpty
+              ? null
+              : () => Navigator.pop(ctx, {...picked}),
+          child: const Text('下一步'),
+        ),
+      ],
+    );
+  }
+
+  /// 恢复范围弹层里的一行。包里没有的项禁用并注明。
+  Widget _restoreSectionTile(
+    BackupSection section,
+    BackupBundle bundle,
+    Set<String> picked,
+    StateSetter setLocal,
+  ) {
+    final available = bundle.contains.contains(section.key);
+    final count = bundle.countOf(section.key);
+    final subtitle = !available
+        ? '备份内不含此项'
+        : count != null
+        ? '$count 条'
+        : null;
+    return CheckboxListTile(
+      contentPadding: EdgeInsets.zero,
+      secondary: Icon(_sectionIcon(section)),
+      title: Text(section.label),
+      subtitle: subtitle == null ? null : Text(subtitle),
+      value: picked.contains(section.key),
+      onChanged: available
+          ? (v) => setLocal(() {
+              if (v == true) {
+                picked.add(section.key);
+              } else {
+                picked.remove(section.key);
+              }
+            })
+          : null,
+    );
   }
 
   String _msg(Object e) => e is WebDavException ? e.message : '$e';

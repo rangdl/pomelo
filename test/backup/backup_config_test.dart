@@ -93,4 +93,83 @@ void main() {
     final reopened = await SettingsStore.open();
     expect(BackupConfig.fromStore(reopened).includeCredentials, isTrue);
   });
+
+  group('恢复范围与备份范围相互独立', () {
+    test('未配置时两者都按默认勾选', () {
+      const config = BackupConfig();
+      expect(
+        config.effectiveRestoreSections,
+        config.effectiveSections,
+        reason: '没单独设过恢复范围时，默认值与备份范围一致',
+      );
+      expect(config.effectiveRestoreSections.contains('font'), isFalse);
+    });
+
+    test('改备份范围不影响恢复范围', () async {
+      final store = await SettingsStore.open();
+      const config = BackupConfig(
+        baseUrl: 'https://x',
+        username: 'u',
+        selectedSections: {'settings'},
+        restoreSections: {'favorites', 'history'},
+      );
+      await config.persist(store);
+
+      final reopened = BackupConfig.fromStore(await SettingsStore.open());
+      expect(reopened.effectiveSections, {'settings'});
+      expect(reopened.effectiveRestoreSections, {'favorites', 'history'});
+    });
+
+    test('持久化往返：两个范围各存各的', () async {
+      final store = await SettingsStore.open();
+      const config = BackupConfig(
+        baseUrl: 'https://x',
+        username: 'u',
+        selectedSections: {'settings', 'favorites', 'history', 'plugins'},
+        restoreSections: {'plugins'},
+      );
+      await config.persist(store);
+
+      final reopened = BackupConfig.fromStore(await SettingsStore.open());
+      expect(reopened.selectedSections, {
+        'settings',
+        'favorites',
+        'history',
+        'plugins',
+      });
+      expect(reopened.restoreSections, {'plugins'});
+    });
+
+    test('老配置（没有 restoreScope）→ 恢复范围走默认', () async {
+      final store = await SettingsStore.open();
+      await store.patch({
+        'webdav': {
+          'baseUrl': 'https://x',
+          'username': 'u',
+          'scope': {'settings': true, 'favorites': false},
+        },
+      });
+      final config = BackupConfig.fromStore(store);
+      expect(config.effectiveSections, {'settings'});
+      // restoreScope 缺失 → 空集合 → 默认值（含 settings/favorites/...）
+      expect(config.restoreSections, isEmpty);
+      expect(config.effectiveRestoreSections.contains('favorites'), isTrue);
+    });
+
+    test('改恢复范围不会动备份范围', () async {
+      final store = await SettingsStore.open();
+      const base = BackupConfig(
+        selectedSections: {'settings'},
+        restoreSections: {'favorites'},
+      );
+      final next = base.copyWith(
+        restoreSections: {...base.effectiveRestoreSections, 'history'},
+      );
+      await next.persist(store);
+
+      final reopened = BackupConfig.fromStore(await SettingsStore.open());
+      expect(reopened.effectiveSections, {'settings'}, reason: '备份范围不变');
+      expect(reopened.effectiveRestoreSections, {'favorites', 'history'});
+    });
+  });
 }

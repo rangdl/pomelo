@@ -11,12 +11,13 @@ import 'library_backup_sections.dart';
 
 /// 本地数据的打包/还原。
 ///
-/// 数据分两类，读写方式不同（见 `docs/local-library-plan.md` §8）：
+/// 数据分三类，读写方式不同（见 `docs/local-library-plan.md` §8）：
 /// - **收藏 / 历史 / 插件 / 播放快照**：在 SQLite 里，经 [LibraryBackupSections]
-///   导出成与旧版一致的 JSON 结构，再装进备份包；
-/// - **设置 / 字体**：仍是 appSupport 下的文件，走 [JsonFileStore]。
+///   导出成 JSON；
+/// - **设置 / 插件存储 / 字体**：appSupport 下的文件。
 ///
-/// 备份包对外格式不变，旧版本 App 仍能恢复。
+/// 打包后按功能分类，**每类一个文件**（见 [BackupArchive] 的路径约定），
+/// 最后由 [BackupArchive] 压成一个 zip 上传。
 class BackupRepository {
   BackupRepository({
     required this.appVersion,
@@ -28,15 +29,43 @@ class BackupRepository {
 
   final String appVersion;
 
-  /// SQLite 侧的 section 读写。为 null 时四个库内 section 视为不可用
-  /// （迁移前的旧文件路径已不再读取）。
+  /// SQLite 侧的 section 读写。为 null 时四个库内 section 视为不可用。
   final LibraryBackupSections? _library;
 
   /// 远端固定备份文件名（只保留最新一份）。
-  static const remoteFileName = 'pomelo-backup-latest.json';
+  ///
+  /// 改成 `.zip` 是因为包内容不再是单个 JSON。旧版 `.json` 仍然保留读取
+  /// 路径（见 [legacyRemoteFileName]），升级后旧备份不会白丢。
+  static const remoteFileName = 'pomelo-backup-latest.zip';
+
+  /// 旧版本用的单 JSON 备份名。恢复时作为兜底读取。
+  static const legacyRemoteFileName = 'pomelo-backup-latest.json';
 
   /// 远端备份固定放在该子目录下（相对 baseUrl）。
   static const remoteDir = 'pomelo';
+
+  // ---- 包内文件路径（与 [BackupArchive] 的文档保持一致）----
+
+  /// 设置。
+  static const settingsPath = 'settings.json';
+
+  /// 收藏。
+  static const favoritesPath = 'favorites.json';
+
+  /// 播放历史。
+  static const historyPath = 'history.json';
+
+  /// 播放快照。
+  static const playbackPath = 'playback.json';
+
+  /// 插件记录。
+  static const pluginsPath = 'plugins.json';
+
+  /// 插件自身的持久化键值（一个插件一个文件）。
+  static const pluginStorageDir = 'plugin-storage';
+
+  /// 自定义字体（原始二进制）。
+  static const fontsDir = 'fonts';
 
   Future<Directory> _supportDir() => getApplicationSupportDirectory();
 
@@ -47,7 +76,7 @@ class BackupRepository {
 
   // ---- 导出 ----
 
-  /// 按 [sections]（[BackupSection.key] 集合）收集数据，组装备份包。
+  /// 按 [sections]（[BackupSection.key] 集合）收集数据，组装成备份包。
   ///
   /// [includeCredentials] 为 true 时保留插件登录凭证（默认 false）。
   /// 默认剔除：备份通常传往第三方 WebDAV，凭据不该在用户不知情时离开本机。
@@ -55,30 +84,47 @@ class BackupRepository {
     Set<String> sections, {
     bool includeCredentials = false,
   }) async {
-    final data = <String, dynamic>{};
+    final entries = <BackupEntry>[];
+
+    void put(String path, BackupSection section, Object? data) {
+      if (data == null) return;
+      entries.add(
+        BackupEntry(
+          path: path,
+          section: section.key,
+          bytes: utf8.encode(_jsonText(data)),
+        ),
+      );
+    }
 
     for (final section in BackupSection.values) {
       if (!sections.contains(section.key)) continue;
       switch (section) {
         case BackupSection.settings:
-          final settings = await _readJson('settings.json');
+          final settings = await _readJson(settingsPath);
           if (settings is Map) {
-            data[section.key] = _stripSecrets(
-              Map<String, dynamic>.from(settings),
+            put(
+              settingsPath,
+              section,
+              _stripSecrets(Map<String, dynamic>.from(settings)),
             );
           }
         case BackupSection.favorites:
           final library = _library;
           if (library != null) {
-            data[section.key] = await library.exportTracks(
-              LibraryBackupSections.favorite,
+            put(
+              favoritesPath,
+              section,
+              await library.exportTracks(LibraryBackupSections.favorite),
             );
           }
         case BackupSection.history:
           final library = _library;
           if (library != null) {
-            data[section.key] = await library.exportTracks(
-              LibraryBackupSections.history,
+            put(
+              historyPath,
+              section,
+              await library.exportTracks(LibraryBackupSections.history),
             );
           }
         case BackupSection.plugins:
@@ -86,100 +132,179 @@ class BackupRepository {
           if (library == null) break;
           final v = await library.exportPlugins();
           if (includeCredentials) {
-            data[section.key] = v;
+            put(pluginsPath, section, v);
           } else {
             // 与 settings 同理：插件登录凭证（auth.credentials）是敏感数据，
             // 默认不随备份包上传到第三方 WebDAV。恢复后需重新登录，换取的
             // 是凭据不外泄。auth 置 null 而不是删键，保持记录结构一致。
-            data[section.key] = [
+            put(pluginsPath, section, [
               for (final e in v) {...e, 'auth': null},
-            ];
+            ]);
           }
+          // 插件自己的 KV 存储一并备份：不备份的话，换设备恢复插件后
+          // 插件保存的状态（各类偏好、缓存标记）会整批消失。
+          entries.addAll(await _exportPluginStorage(section));
         case BackupSection.playback:
           final library = _library;
           if (library != null) {
-            final v = await library.exportPlayback();
-            if (v != null) data[section.key] = v;
+            put(playbackPath, section, await library.exportPlayback());
           }
         case BackupSection.font:
-          final font = await _readFont();
-          if (font != null) data[section.key] = font;
+          final font = await _exportFont(section);
+          if (font != null) entries.add(font);
       }
     }
 
     final manifest = BackupManifest(
-      format: BackupBundle.currentFormat,
+      format: BackupManifest.currentFormat,
       createdAt: DateTime.now().toUtc(),
       appVersion: appVersion,
       os: Platform.operatingSystem,
-      contains: data.keys.toList(),
+      entries: [for (final e in entries) BackupManifestEntry.of(e)],
     );
-    return BackupBundle(manifest: manifest, sections: data);
+    return BackupBundle(manifest: manifest, entries: entries);
+  }
+
+  /// 插件 KV 存储：`plugins/storage/<base64url(id)>.json` 逐个收进来。
+  ///
+  /// 只收 `*.json` 且大小写正常的普通文件；读失败的单份跳过并记日志，
+  /// 不让一个坏文件毁掉整次备份。
+  Future<List<BackupEntry>> _exportPluginStorage(BackupSection section) async {
+    final out = <BackupEntry>[];
+    try {
+      final dir = Directory((await _file('plugins/storage')).path);
+      if (!await dir.exists()) return out;
+      await for (final entity in dir.list()) {
+        if (entity is! File) continue;
+        final name = entity.uri.pathSegments.last;
+        if (!name.endsWith('.json')) continue;
+        if (!_isSafePluginFileName(name)) continue;
+        try {
+          out.add(
+            BackupEntry(
+              path: '$pluginStorageDir/$name',
+              section: section.key,
+              bytes: await entity.readAsBytes(),
+            ),
+          );
+        } catch (e) {
+          AppLogger.instance.warn(
+            LogModule.storage,
+            '备份时读取插件存储失败，已跳过该文件',
+            fields: {'file': name, 'kind': describeError(e)},
+          );
+        }
+      }
+    } catch (e) {
+      AppLogger.instance.warn(
+        LogModule.storage,
+        '备份插件存储目录失败',
+        fields: {'kind': describeError(e)},
+      );
+    }
+    return out;
+  }
+
+  /// 插件存储文件名白名单：`PluginStorage.fileNameFor` 用 base64url 生成，
+  /// 只可能是 `[A-Za-z0-9_-]+.json`。这里拒绝其它形状，避免把目录里的
+  /// 意外文件（或路径穿越名）带进备份。
+  static bool _isSafePluginFileName(String name) {
+    if (!name.endsWith('.json')) return false;
+    final stem = name.substring(0, name.length - '.json'.length);
+    if (stem.isEmpty || stem.length > 512) return false;
+    return RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(stem);
+  }
+
+  /// 字体：读原始字节，不再 base64（体积约少三分之一）。
+  Future<BackupEntry?> _exportFont(BackupSection section) async {
+    try {
+      final fontDir = Directory((await _file(fontsDir)).path);
+      if (!await fontDir.exists()) return null;
+      await for (final entity in fontDir.list()) {
+        if (entity is! File) continue;
+        final name = entity.uri.pathSegments.last;
+        if (name.isEmpty || name.contains('/') || name == '..') continue;
+        return BackupEntry(
+          path: '$fontsDir/$name',
+          section: section.key,
+          bytes: await entity.readAsBytes(),
+        );
+      }
+    } catch (e) {
+      AppLogger.instance.warn(
+        LogModule.storage,
+        '读取自定义字体失败',
+        fields: {'kind': describeError(e)},
+      );
+    }
+    return null;
   }
 
   // ---- 导入 ----
 
   /// 还原备份包内实际包含的数据项。未包含的项保持本地原样。
   ///
-  /// 返回实际写入的 section key 列表。settings 会保留本地当前的 `webdav`
-  /// 配置（备份里不含它），避免恢复后丢失 WebDAV 设置。
-  ///
-  /// 覆盖前会先把本次要改动的本地文件复制一份成 `*.pre-restore`，
-  /// 给用户留后路（恢复是破坏性操作）。
-  ///
   /// 返回每个 section 的实际结果：成功的进 [written]，写失败（磁盘满、权限等）
   /// 的进 [failed]。失败的 section 会从 `.pre-restore` 尽量还原，避免「半恢复」
   /// ——否则 UI 报「已恢复」但重启后数据并不在，用户无从知晓。
+  ///
+  /// [sections] 为本次要恢复的范围（`BackupSection.key` 集合）。为 null 时
+  /// 恢复包里实际包含的全部内容。**这是「恢复范围」，与备份时的范围是两套
+  /// 独立配置**：用户可以只备份收藏+历史，某次恢复却只挑设置。
+  ///
+  /// 实际生效范围 = [sections] ∩ 包内实际内容。包里没有的项即使传进来也不
+  /// 会被恢复（会进 [failed] 之外的忽略路径，不报错）。
   Future<({List<String> written, List<String> failed})> import(
-    BackupBundle bundle,
-  ) async {
+    BackupBundle bundle, {
+    Set<String>? sections,
+  }) async {
     final written = <String>[];
     final failed = <String>[];
+    final present = bundle.contains.toSet();
+    final target = sections == null ? present : present.intersection(sections);
 
     // 先确定本次会触碰的本地文件，统一做快照，再逐个覆盖。
-    await _snapshotBeforeRestore(bundle);
+    await _snapshotBeforeRestore(bundle, sections: target);
+
+    // 收藏与历史共享 `tracks` 表，必须放在**同一个事务**里一起恢复：
+    // 分开写时第二次会把第一次刚写的行当成「本地已有数据」而另建一份，
+    // 同一首歌就变成两行。这里单独处理，不参与下面的 switch。
+    await _importLibraryIfSelected(bundle, target, written, failed);
 
     for (final section in BackupSection.values) {
-      final value = bundle.sections[section.key];
-      if (value == null) continue;
+      if (!target.contains(section.key)) continue;
+      if (section == BackupSection.favorites ||
+          section == BackupSection.history) {
+        continue; // 已在上面处理
+      }
       var ok = false;
       switch (section) {
         case BackupSection.settings:
-          if (value is Map) {
-            final incoming = Map<String, dynamic>.from(value);
-            final current = await _readJson('settings.json');
+          final value = bundle.typedJsonOf<Map>(settingsPath);
+          if (value != null) {
+            final incoming = Map<String, dynamic>.from(
+              value.cast<dynamic, dynamic>(),
+            );
+            final current = await _readJson(settingsPath);
             final currentWebdav = current is Map ? current['webdav'] : null;
             final merged = _stripSecrets(incoming);
             // 恢复备份内容，但保留本地 WebDAV 配置（备份故意不含它）。
             final restored = <String, dynamic>{...merged};
             if (currentWebdav != null) restored['webdav'] = currentWebdav;
-            ok = await _writeJson('settings.json', restored);
+            ok = await _writeJson(settingsPath, restored);
           }
         case BackupSection.favorites:
         case BackupSection.history:
-          final library = _library;
-          if (library != null && value is List) {
-            try {
-              await library.importTracks(
-                section == BackupSection.favorites
-                    ? LibraryBackupSections.favorite
-                    : LibraryBackupSections.history,
-                value,
-              );
-              ok = true;
-            } catch (e) {
-              AppLogger.instance.warn(
-                LogModule.storage,
-                '恢复 ${section.key} 失败',
-                fields: {'kind': describeError(e)},
-              );
-            }
-          }
+          break; // 不会到这里，见上面的 continue
         case BackupSection.plugins:
           final library = _library;
-          if (library != null && value is List) {
+          final value = bundle.typedJsonOf<List>(pluginsPath);
+          if (library != null && value != null) {
             try {
               await library.importPlugins(value);
+              // 插件记录写成功再把它们的 KV 存储放回去；顺序反了会出现
+              // 「存储已写、插件却没恢复」的孤儿文件。
+              await _importPluginStorage(bundle);
               ok = true;
             } catch (e) {
               AppLogger.instance.warn(
@@ -190,10 +315,13 @@ class BackupRepository {
             }
           }
         case BackupSection.playback:
+          final value = bundle.typedJsonOf<Map>(playbackPath);
           final library = _library;
-          if (library != null && value is Map) {
+          if (library != null && value != null) {
             try {
-              await library.importPlayback(Map<String, dynamic>.from(value));
+              await library.importPlayback(
+                Map<String, dynamic>.from(value.cast<dynamic, dynamic>()),
+              );
               ok = true;
             } catch (e) {
               AppLogger.instance.warn(
@@ -204,9 +332,7 @@ class BackupRepository {
             }
           }
         case BackupSection.font:
-          if (value is Map) {
-            ok = await _writeFont(Map<String, dynamic>.from(value));
-          }
+          ok = await _importFonts(bundle);
       }
       (ok ? written : failed).add(section.key);
     }
@@ -229,6 +355,109 @@ class BackupRepository {
     return (written: written, failed: failed);
   }
 
+  /// 收藏与历史的恢复：两者共享 `tracks` 表，必须在同一事务里写。
+  ///
+  /// 只恢复其中一个时，另一个 kind 保持本地原样，它引用的曲目也不删。
+  Future<void> _importLibraryIfSelected(
+    BackupBundle bundle,
+    Set<String> target,
+    List<String> written,
+    List<String> failed,
+  ) async {
+    final wantsFav = target.contains(BackupSection.favorites.key);
+    final wantsHist = target.contains(BackupSection.history.key);
+    if (!wantsFav && !wantsHist) return;
+
+    final library = _library;
+    if (library == null) {
+      // 没有库实例：两个 kind 都算失败（与之前的语义一致）。
+      if (wantsFav) failed.add(BackupSection.favorites.key);
+      if (wantsHist) failed.add(BackupSection.history.key);
+      return;
+    }
+
+    final favValue = wantsFav ? bundle.typedJsonOf<List>(favoritesPath) : null;
+    final histValue = wantsHist ? bundle.typedJsonOf<List>(historyPath) : null;
+    if (favValue == null && histValue == null) {
+      if (wantsFav) failed.add(BackupSection.favorites.key);
+      if (wantsHist) failed.add(BackupSection.history.key);
+      return;
+    }
+
+    try {
+      await library.importLibrary(favorites: favValue, history: histValue);
+      if (favValue != null) written.add(BackupSection.favorites.key);
+      if (histValue != null) written.add(BackupSection.history.key);
+    } catch (e) {
+      AppLogger.instance.warn(
+        LogModule.storage,
+        '恢复收藏/历史失败',
+        fields: {'kind': describeError(e)},
+      );
+      if (favValue != null) failed.add(BackupSection.favorites.key);
+      if (histValue != null) failed.add(BackupSection.history.key);
+    }
+  }
+
+  /// 把包内的插件 KV 存储写回 `plugins/storage/`。
+  ///
+  /// 只覆盖包里出现的插件文件，不动其它插件——备份里没勾插件时不会进到这里，
+  /// 勾了但某个插件没有存储文件时也不会凭空清空它的本地存储。
+  Future<void> _importPluginStorage(BackupBundle bundle) async {
+    final dir = Directory((await _file('plugins/storage')).path);
+    await dir.create(recursive: true);
+    for (final entry in bundle.entriesOf(BackupSection.plugins.key)) {
+      if (!entry.path.startsWith('$pluginStorageDir/')) continue;
+      final name = entry.path.substring(pluginStorageDir.length + 1);
+      if (!_isSafePluginFileName(name)) continue;
+      final target = File('${dir.path}${Platform.pathSeparator}$name');
+      // 先写临时文件再 rename：写一半失败时旧存储仍在。
+      final tmp = File('${target.path}.restoring');
+      await tmp.writeAsBytes(entry.bytes, flush: true);
+      await tmp.rename(target.path);
+    }
+  }
+
+  /// 字体恢复：清空 `fonts/` 后写入包内字体（只会有一份）。
+  Future<bool> _importFonts(BackupBundle bundle) async {
+    final fonts = bundle.entriesOf(BackupSection.font.key);
+    if (fonts.isEmpty) return false;
+    final entry = fonts.first;
+    final name = entry.path.substring(fontsDir.length + 1);
+    if (name.isEmpty || name.contains('/') || name == '..') return false;
+    try {
+      final fontDir = Directory((await _file(fontsDir)).path);
+      await fontDir.create(recursive: true);
+      final target = File('${fontDir.path}${Platform.pathSeparator}$name');
+
+      // 先完整写入临时文件再 rename：写到一半失败时旧字体仍在，
+      // 不会出现「清空了目录、新字体又没写成功」的净丢失。
+      final tmp = File('${target.path}.restoring');
+      await tmp.writeAsBytes(entry.bytes, flush: true);
+      await tmp.rename(target.path);
+
+      // 只删与本次目标不同的旧字体，保留一份（与 app_font 导入逻辑一致）。
+      await for (final entity in fontDir.list()) {
+        if (entity is! File) continue;
+        final fileName = entity.uri.pathSegments.last;
+        if (entity.path == target.path) continue;
+        if (fileName.endsWith('.restoring')) continue;
+        try {
+          await entity.delete();
+        } catch (_) {}
+      }
+      return true;
+    } catch (e) {
+      AppLogger.instance.error(
+        LogModule.storage,
+        '恢复字体失败',
+        fields: {'name': name, 'kind': describeError(e)},
+        exception: e,
+      );
+      return false;
+    }
+  }
+
   /// 恢复快照目录（相对 appSupport）。
   ///
   /// 快照必须与业务文件**分开放**：字体恢复会清空 `fonts/` 目录里所有文件，
@@ -247,7 +476,7 @@ class BackupRepository {
   /// 把指定 section 的本地数据从快照还原（尽力而为）。
   ///
   /// 库内 section（收藏/历史/插件/快照）从 `library.json` 快照回写；
-  /// 字体目录仍从文件快照复制。
+  /// 字体与插件存储目录仍从文件快照复制。
   Future<void> _rollbackSections(List<String> sectionKeys) async {
     final snapRoot = await _snapshotDir();
     final library = _library;
@@ -277,38 +506,67 @@ class BackupRepository {
         (s) => s.key == key,
         orElse: () => BackupSection.settings,
       );
-      if (section != BackupSection.font) continue;
-      try {
-        final fontDir = Directory((await _file('fonts')).path);
-        final snapDir = Directory(
-          '${snapRoot.path}${Platform.pathSeparator}fonts',
-        );
-        if (!await snapDir.exists()) continue;
-        await fontDir.create(recursive: true);
-        // 先清掉恢复过程留下的半成品，再把快照放回去。
-        await for (final entity in fontDir.list()) {
-          if (entity is File) {
-            try {
-              await entity.delete();
-            } catch (_) {
-              // 忽略：个别文件删不掉不影响其余还原。
-            }
+      switch (section) {
+        case BackupSection.font:
+          await _restoreDirSnapshot(
+            snapRoot: snapRoot,
+            dirName: fontsDir,
+            targetRelative: fontsDir,
+          );
+        case BackupSection.plugins:
+          await _restoreDirSnapshot(
+            snapRoot: snapRoot,
+            dirName: _pluginStorageSnapshotDir,
+            targetRelative: 'plugins/storage',
+          );
+        default:
+          break;
+      }
+    }
+  }
+
+  /// 快照里插件存储目录的文件夹名。
+  ///
+  /// 不能直接用 `plugins/storage` 或 `plugin-storage`：前者会把快照写进
+  /// 真实目录（回滚时被自己的清理逻辑删掉），后者与备份包内路径同名，
+  /// 排查时容易混淆。用 `plugin_storage_snapshot` 一眼能认出是快照。
+  static const _pluginStorageSnapshotDir = 'plugin_storage_snapshot';
+
+  /// 用一个目录快照覆盖回目标目录（尽力而为）。
+  Future<void> _restoreDirSnapshot({
+    required Directory snapRoot,
+    required String dirName,
+    required String targetRelative,
+  }) async {
+    try {
+      final snapDir = Directory(
+        '${snapRoot.path}${Platform.pathSeparator}$dirName',
+      );
+      if (!await snapDir.exists()) return;
+      final target = Directory((await _file(targetRelative)).path);
+      await target.create(recursive: true);
+      // 先清掉恢复过程留下的半成品，再把快照放回去。
+      await for (final entity in target.list()) {
+        if (entity is File) {
+          try {
+            await entity.delete();
+          } catch (_) {
+            // 忽略：个别文件删不掉不影响其余还原。
           }
         }
-        await for (final entity in snapDir.list()) {
-          if (entity is File) {
-            await entity.copy(
-              '${fontDir.path}${Platform.pathSeparator}${entity.uri.pathSegments.last}',
-            );
-          }
-        }
-      } catch (e) {
-        AppLogger.instance.warn(
-          LogModule.storage,
-          '回滚 section 失败',
-          fields: {'section': key, 'kind': describeError(e)},
+      }
+      await for (final entity in snapDir.list()) {
+        if (entity is! File) continue;
+        await entity.copy(
+          '${target.path}${Platform.pathSeparator}${entity.uri.pathSegments.last}',
         );
       }
+    } catch (e) {
+      AppLogger.instance.warn(
+        LogModule.storage,
+        '回滚目录失败',
+        fields: {'dir': dirName, 'kind': describeError(e)},
+      );
     }
   }
 
@@ -318,10 +576,16 @@ class BackupRepository {
   /// 恢复前把将被覆盖的本地数据留一份回滚点。
   ///
   /// - 库内 section 统一导出成一个 `library.json`（按 section 过滤）；
-  /// - 字体目录仍整目录复制。
+  /// - 字体与插件存储目录整目录复制。
   ///
   /// 单文件复制失败不影响恢复流程（尽力而为），仅记录日志。
-  Future<void> _snapshotBeforeRestore(BackupBundle bundle) async {
+  ///
+  /// [sections] 是**本次实际要恢复的范围**（已与包内容求过交集）：只给
+  /// 会被改动的部分做快照，没被选中的范围不该出现在回滚点里。
+  Future<void> _snapshotBeforeRestore(
+    BackupBundle bundle, {
+    required Set<String> sections,
+  }) async {
     final snapRoot = await _snapshotDir();
     // 清掉上一轮留下的快照，避免旧内容被误当成这次的回滚点。
     if (await snapRoot.exists()) {
@@ -341,9 +605,7 @@ class BackupRepository {
       BackupSection.plugins,
       BackupSection.playback,
     };
-    final touchedLibrary = librarySections.any(
-      (s) => bundle.sections.containsKey(s.key),
-    );
+    final touchedLibrary = librarySections.any((s) => sections.contains(s.key));
     if (library != null && touchedLibrary) {
       try {
         final snapshot = await library.snapshot();
@@ -359,35 +621,57 @@ class BackupRepository {
       }
     }
 
-    for (final section in BackupSection.values) {
-      if (!bundle.sections.containsKey(section.key)) continue;
-      if (section != BackupSection.font) continue;
-      try {
-        // 字体是目录：整目录复制到快照目录下的 fonts/。
-        final dir = Directory((await _file('fonts')).path);
-        if (!await dir.exists()) continue;
-        final snapFontDir = Directory(
-          '${snapRoot.path}${Platform.pathSeparator}fonts',
-        );
-        await snapFontDir.create(recursive: true);
-        await for (final entity in dir.list()) {
-          if (entity is File) {
-            await entity.copy(
-              '${snapFontDir.path}${Platform.pathSeparator}${entity.uri.pathSegments.last}',
-            );
-          }
-        }
-      } catch (e) {
-        AppLogger.instance.warn(
-          LogModule.storage,
-          '恢复前快照失败（不影响恢复）',
-          fields: {'section': section.key, 'kind': describeError(e)},
+    if (sections.contains(BackupSection.font.key)) {
+      await _snapshotDirInto(
+        snapRoot: snapRoot,
+        sourceRelative: fontsDir,
+        dirName: fontsDir,
+        section: BackupSection.font.key,
+      );
+    }
+    if (sections.contains(BackupSection.plugins.key)) {
+      await _snapshotDirInto(
+        snapRoot: snapRoot,
+        sourceRelative: 'plugins/storage',
+        dirName: _pluginStorageSnapshotDir,
+        section: BackupSection.plugins.key,
+      );
+    }
+  }
+
+  /// 把一个目录整目录复制进快照目录。
+  Future<void> _snapshotDirInto({
+    required Directory snapRoot,
+    required String sourceRelative,
+    required String dirName,
+    required String section,
+  }) async {
+    try {
+      final dir = Directory((await _file(sourceRelative)).path);
+      if (!await dir.exists()) return;
+      final snapDir = Directory(
+        '${snapRoot.path}${Platform.pathSeparator}$dirName',
+      );
+      await snapDir.create(recursive: true);
+      await for (final entity in dir.list()) {
+        if (entity is! File) continue;
+        await entity.copy(
+          '${snapDir.path}${Platform.pathSeparator}${entity.uri.pathSegments.last}',
         );
       }
+    } catch (e) {
+      AppLogger.instance.warn(
+        LogModule.storage,
+        '恢复前快照失败（不影响恢复）',
+        fields: {'section': section, 'kind': describeError(e)},
+      );
     }
   }
 
   // ---- 底层读写 ----
+
+  /// 紧凑 JSON 文本（备份包里不追求可读性，宁可省体积）。
+  static String _jsonText(Object data) => jsonEncode(data);
 
   Future<dynamic> _readJson(String relative) async {
     final store = JsonFileStore(await _file(relative));
@@ -404,71 +688,5 @@ class BackupRepository {
     final copy = Map<String, dynamic>.from(settings);
     copy.remove('webdav');
     return copy;
-  }
-
-  Future<Map<String, dynamic>?> _readFont() async {
-    try {
-      final dir = await _file('fonts');
-      final fontDir = Directory(dir.path);
-      if (!await fontDir.exists()) return null;
-      await for (final entity in fontDir.list()) {
-        if (entity is File) {
-          final bytes = await entity.readAsBytes();
-          return {
-            'name': entity.uri.pathSegments.last,
-            'base64': base64Encode(bytes),
-          };
-        }
-      }
-    } catch (e) {
-      AppLogger.instance.warn(
-        LogModule.storage,
-        '读取自定义字体失败',
-        fields: {'kind': describeError(e)},
-      );
-    }
-    return null;
-  }
-
-  Future<bool> _writeFont(Map<String, dynamic> font) async {
-    final name = font['name'] as String?;
-    final b64 = font['base64'] as String?;
-    if (name == null || b64 == null) return false;
-    // 防目录穿越：字体名只允许是纯文件名。
-    if (name.contains('/') || name.contains(r'\') || name == '..') {
-      return false;
-    }
-    try {
-      final dir = await _file('fonts');
-      final fontDir = Directory(dir.path);
-      await fontDir.create(recursive: true);
-      final target = File('${fontDir.path}${Platform.pathSeparator}$name');
-
-      // 先完整写入临时文件再 rename：写到一半失败时旧字体仍在，
-      // 不会出现「清空了目录、新字体又没写成功」的净丢失。
-      final tmp = File('${target.path}.restoring');
-      await tmp.writeAsBytes(base64Decode(b64), flush: true);
-      await tmp.rename(target.path);
-
-      // 只删与本次目标不同的旧字体，保留一份（与 app_font 导入逻辑一致）。
-      await for (final entity in fontDir.list()) {
-        if (entity is! File) continue;
-        final fileName = entity.uri.pathSegments.last;
-        if (entity.path == target.path) continue;
-        if (fileName.endsWith('.restoring')) continue;
-        try {
-          await entity.delete();
-        } catch (_) {}
-      }
-      return true;
-    } catch (e) {
-      AppLogger.instance.error(
-        LogModule.storage,
-        '恢复字体失败',
-        fields: {'name': name, 'kind': describeError(e)},
-        exception: e,
-      );
-      return false;
-    }
   }
 }

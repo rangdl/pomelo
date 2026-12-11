@@ -365,6 +365,11 @@ class WebDavClient {
     }
   }
 
+  /// 删除远端文件（公开版，语义同 [_deleteQuietly]）。
+  ///
+  /// 供「清理旧版备份文件」这类调用方使用：删不掉不该让整个流程失败。
+  Future<void> delete(String relativePath) => _deleteQuietly(relativePath);
+
   /// 远端文件是否存在。
   Future<bool> exists(String relativePath) async {
     final res = await _send(

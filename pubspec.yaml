@@ -7,6 +7,9 @@ environment:
   sdk: ^3.13.7
 
 dependencies:
+  # zip 打包：备份改为「按功能分类的多个文件 → 压缩成单个 zip」后需要它。
+  # 之前只是 image 包带进来的传递依赖，这里提升为直接依赖。
+  archive: ^4.7.1
   audio_service: ^0.18.19
   # Windows 的系统媒体控制（SMTC）实现。audio_service 自身不含 Windows 平台
   # 实现，没有它时 BaseAudioHandler 在 Windows 上只是空转：媒体键、系统播放
