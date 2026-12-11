@@ -4,6 +4,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../shared/logging/app_logger.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/platform/window_host.dart';
 import '../../../shared/settings/equalizer.dart';
@@ -760,11 +761,34 @@ final lyricLinesProvider = FutureProvider<List<LyricLine>>((ref) async {
   if (item == null) return const [];
   final result = await ref.read(playerActionsProvider).fetchLyric(item);
   if (result == null || result.content.trim().isEmpty) return const [];
-  return LrcParser.parse(
+
+  final lines = LrcParser.parse(
     result.content,
     translation: result.translation,
     wordByWord: result.wordByWord,
   );
+
+  // 逐字歌词是「静默降级」的：插件没返回、格式不对、宿主没解析出来，
+  // 表现完全一样——都是没有逐字高亮。用户报「这首歌明明有逐字」时，
+  // 这条日志是唯一能区分是哪一环断掉的线索。
+  final wordLines = lines.where((l) => l.hasWordTiming).length;
+  AppLogger.instance.debug(
+    LogModule.lyric,
+    '歌词解析结果',
+    fields: {
+      'plugin': item.pluginId ?? '',
+      'title': elide(item.title, max: 40),
+      'lines': '${lines.length}',
+      // 有 wordByWord 字段但 wordLines 为 0 → 解析没认出来；
+      // wordByWord 为空 → 插件压根没返回。
+      'wordByWord': result.wordByWord == null
+          ? 'none'
+          : elide(result.wordByWord!, max: 120),
+      'wordLines': '$wordLines',
+    },
+  );
+
+  return lines;
 });
 
 /// 启动时把已保存的均衡器设置重新下发一次。
