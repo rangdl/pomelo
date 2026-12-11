@@ -490,7 +490,51 @@ class PmCompat {
     /** RSA PKCS#1 加密文本，返回 hex（部分接口要求）。 */
     rsaEncryptHex: function (text, pem) {
       return pmB64ToHex(crypto.rsaEncrypt(text, pem));
-    }
+    },
+    /** base64 → 字节数组。处理二进制格式（如加密的歌词文件）时用。 */
+    b64ToBytes: pmB64ToBytes,
+    /** 字节数组 → base64。 */
+    bytesToB64: pmBytesToB64
+  };
+
+  // 压缩/解压。复用 LX 兼容层已有的 LxZlib 原生桥，不新增宿主能力。
+  //
+  // 用途：酷狗 KRC 歌词是「异或 + zlib」的二进制，插件拿到 base64 密文后
+  // 必须自己解压才能拿到明文。没有这个能力时只能用服务端的 decode 参数，
+  // 但酷狗服务端并不理会该参数，始终返回密文。
+  //
+  // 入参与返回值都是 base64 字符串，避免字节数组跨 JS/Dart 边界的编码问题。
+  var zlib = {
+    /** 解压 base64 数据，返回 base64 结果。自动识别 gzip 与 zlib 头。 */
+    inflate: function (dataB64) {
+      var res = pmCallBridge('LxZlib', {
+        op: 'inflate',
+        data: String(dataB64)
+      });
+      var parsed = null;
+      try { parsed = JSON.parse(res); } catch (e) {}
+      if (!parsed || parsed.error) {
+        throw new Error((parsed && parsed.error) || 'zlib inflate 失败');
+      }
+      return parsed.data;
+    },
+    /** 压缩 base64 数据，返回 base64 结果。 */
+    deflate: function (dataB64) {
+      var res = pmCallBridge('LxZlib', {
+        op: 'deflate',
+        data: String(dataB64)
+      });
+      var parsed = null;
+      try { parsed = JSON.parse(res); } catch (e) {}
+      if (!parsed || parsed.error) {
+        throw new Error((parsed && parsed.error) || 'zlib deflate 失败');
+      }
+      return parsed.data;
+    },
+    /** base64 → UTF-8 文本。 */
+    b64ToUtf8: pmB64ToUtf8,
+    /** UTF-8 文本 → base64。 */
+    utf8ToB64: pmUtf8ToB64
   };
 
   function cachePrefix(sourceKey) {
@@ -633,6 +677,7 @@ class PmCompat {
       sourceKey: sourceKey == null ? undefined : sourceKey,
       http: http,
       crypto: crypto,
+      zlib: zlib,
       cache: makeCache(sourceKey || ''),
       storage: storage,
       log: {
