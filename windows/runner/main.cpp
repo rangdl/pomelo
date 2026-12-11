@@ -2,6 +2,7 @@
 #include <flutter/flutter_view_controller.h>
 #include <shobjidl.h>
 #include <windows.h>
+#include <shobjidl_core.h>
 
 #include "flutter_window.h"
 #include "utils.h"

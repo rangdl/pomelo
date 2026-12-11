@@ -213,9 +213,13 @@ class _VolumePopoverState extends ConsumerState<VolumePopover> {
                 ),
               ),
               const SizedBox(height: AppSpacing.xs),
+              // 不要给这个按钮加 tooltip：面板挂在 [CompositedTransformFollower]
+              // 上，Tooltip 的 OverlayPortal 在布局期要算穿过 RenderFollowerLayer
+              // 的变换，算不出来会抛「paint transform cannot be reliably computed」
+              // 并连带撞上 `debugNeedsLayout` 断言。无障碍文案改由 Icon 的
+              // semanticLabel 提供。
               IconButton(
                 visualDensity: VisualDensity.compact,
-                tooltip: volume <= 0 ? '取消静音' : '静音',
                 color: scheme.primary,
                 onPressed: () async {
                   await widget.source.onToggleMute();
@@ -228,6 +232,7 @@ class _VolumePopoverState extends ConsumerState<VolumePopover> {
                       : volume < 50
                       ? Icons.volume_down_rounded
                       : Icons.volume_up_rounded,
+                  semanticLabel: volume <= 0 ? '取消静音' : '静音',
                 ),
               ),
             ],

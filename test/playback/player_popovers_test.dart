@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -88,6 +89,67 @@ void main() {
 
     expect(reported, isNotNull, reason: '拖动结束应上报新音量');
     expect(reported!, greaterThan(50), reason: '向上拖应调大音量');
+  });
+
+  testWidgets('音量面板：悬停静音按钮不抛断言（面板在 CompositedTransformFollower 里）', (
+    tester,
+  ) async {
+    final ctrl = StreamController<double>.broadcast();
+    addTearDown(ctrl.close);
+    ctrl.add(50);
+
+    // 与 DesktopPlayerLayout 同构：面板由 PopoverLayer 放在
+    // CompositedTransformFollower 里。这个位置下任何 OverlayPortal（Tooltip
+    // 就是）都算不出穿过 RenderFollowerLayer 的变换，布局期会直接抛异常，
+    // 连带撞上 `debugNeedsLayout` 断言。这里用悬停 + 点击把那条路径走一遍。
+    final link = LayerLink();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [settingsStoreProvider.overrideWithValue(store)],
+        child: MaterialApp(
+          home: Scaffold(
+            body: Stack(
+              fit: StackFit.expand,
+              children: [
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: CompositedTransformTarget(
+                    link: link,
+                    child: const SizedBox(width: 48, height: 48),
+                  ),
+                ),
+                PopoverLayer(
+                  link: link,
+                  onDismiss: () {},
+                  child: VolumePopover(
+                    source: VolumePopoverSource(
+                      volumeStream: ctrl.stream,
+                      initialVolume: 50,
+                      onChanged: (_) async {},
+                      onToggleMute: () async {},
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await gesture.addPointer(location: Offset.zero);
+    addTearDown(gesture.removePointer);
+    await gesture.moveTo(tester.getCenter(find.byType(IconButton)));
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(tester.takeException(), isNull, reason: '悬停不应触发断言');
+
+    await tester.tap(find.byType(IconButton));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull, reason: '点静音不应触发断言');
   });
 
   testWidgets('倍速面板：默认 1.0x，档位齐全', (tester) async {
