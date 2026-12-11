@@ -145,9 +145,16 @@ class LrcParser {
     return lines;
   }
 
-  /// 逐字标签 `<mm:ss.xxx>`。时间是**绝对时间**（相对歌曲起点），
-  /// 不是相对行首的偏移——网易云 YRC、酷狗 KRC 转换后都是这个形态。
-  static final RegExp _wordTag = RegExp(r'<(\d+):(\d+)(?:[.:](\d+))?>');
+  /// 逐字标签 `<mm:ss.xxx>` 或 `<mm:ss.xxx,duration_ms>`。
+  ///
+  /// 时间是**绝对时间**（相对歌曲起点），不是相对行首的偏移——网易云 YRC、
+  /// 酷狗 KRC 转换后都是这个形态。
+  ///
+  /// 时长为可选扩展：标准增强 LRC 只有起点，但扫光需要真实时长（见
+  /// [_parseWords]）。插件支持时会给，不支持的仍然走回退估算。
+  static final RegExp _wordTag = RegExp(
+    r'<(\d+):(\d+)(?:[.:](\d+))?(?:,(\d+))?>',
+  );
 
   /// 从行内文本中抽出逐字片段。
   ///
@@ -155,10 +162,18 @@ class LrcParser {
   /// 没有逐字信息：只有一个标签通常是「整句一个时间戳」的等价写法，
   /// 当成逐字反而会让整行在第一个字时全亮。
   ///
-  /// **时长取到下一个字起点的距离**：增强 LRC 的字标签只带起始时间，但扫光
-  /// 羽化要按「字宽 + 时长」自适应（慢字窄、快字宽）。不给时长的话羽化只能
-  /// 落固定基线，长音和短音的过渡带一样宽，观感会糊。最后一个字没有下一个
-  /// 字可参照，保持 [Duration.zero]，由渲染层退化为保守值。
+  /// **时长优先用标签自带的值**：KRC / YRC 的原始数据里每个字都有作者标注
+  /// 的真实演唱时长，插件转换时应把它带上。真实时长是渲染层判断「这个字
+  /// 唱完没有」的唯一可靠依据——靠「到下一个字起点的距离」猜会出两个问题：
+  ///
+  /// 1. **每行最后一个字没有下一个字可参照**，只能退化成固定值，而它可能是
+  ///    整行最长的一个长音（实测「夢」551ms 之后的行末字常是 400ms 以上）；
+  /// 2. **字与字之间有间隔时**，间隔会被算进前一个字的时长。
+  ///
+  /// 两种情况都表现为「字已经唱过去了，光带还没扫完」。
+  ///
+  /// 标签不带时长时（老插件、手写 LRC）退回估算：取到下一个字起点的距离。
+  /// 最后一个字仍然无法估算，保持 [Duration.zero] 由渲染层兜底。
   static List<LyricWord> _parseWords(String body) {
     final matches = _wordTag.allMatches(body).toList();
     if (matches.length < 2) return const [];
@@ -169,17 +184,29 @@ class LrcParser {
       final text = body.substring(m.end, end);
       if (text.isEmpty) continue;
       final time = _timeOf(m);
-      final next = i + 1 < matches.length ? _timeOf(matches[i + 1]) : null;
-      final gap = next == null ? Duration.zero : next - time;
-      words.add(
-        LyricWord(
-          time,
-          text,
-          duration: gap > Duration.zero ? gap : Duration.zero,
-        ),
-      );
+      words.add(LyricWord(time, text, duration: _durationOf(m, i, matches)));
     }
     return words;
+  }
+
+  /// 取一个字标签的时长。
+  ///
+  /// 标签自带时长（第 4 组）时直接用——这是插件从 KRC / YRC 带过来的真实
+  /// 演唱时长。没有时退回到下一个字起点的距离（老插件、手写 LRC 走这条）。
+  /// 最后一个字且标签无时长时返回 [Duration.zero]，由渲染层兜底。
+  static Duration _durationOf(
+    RegExpMatch m,
+    int index,
+    List<RegExpMatch> matches,
+  ) {
+    final explicit = int.tryParse(m.group(4) ?? '');
+    if (explicit != null && explicit > 0) {
+      return Duration(milliseconds: explicit);
+    }
+    final next = index + 1 < matches.length ? matches[index + 1] : null;
+    if (next == null) return Duration.zero;
+    final gap = _timeOf(next) - _timeOf(m);
+    return gap > Duration.zero ? gap : Duration.zero;
   }
 
   static Duration _timeOf(RegExpMatch m) {

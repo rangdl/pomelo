@@ -72,19 +72,43 @@ void _wordTimingTests() {
     expect(line.words.last.time, const Duration(milliseconds: 13700));
   });
 
-  test('逐字时长取到下一个字起点的距离', () {
-    // 扫光羽化要按「字宽 + 时长」自适应，时长缺失时慢字和快字的过渡带一样宽。
+  test('逐字标签自带时长时直接用（行末字也是真实时长）', () {
+    // KRC / YRC 有作者标注的真实演唱时长，插件转换时带上；行末字不能因为
+    // 「没有下一个字」就变成 0 —— 那会让长音提前唱完、光带拖在后面。
+    final line = LrcParser.parseLines(
+      '[01:02.220]<01:02.220,551>夢<01:02.771,368>な<01:03.139,153>ら<01:03.292,456>ば',
+    ).single;
+    expect(line.words[0].duration, const Duration(milliseconds: 551));
+    expect(line.words[1].duration, const Duration(milliseconds: 368));
+    expect(
+      line.words[3].duration,
+      const Duration(milliseconds: 456),
+      reason: '行末字的真实时长',
+    );
+  });
+
+  test('标签无时长时退回「到下一个字起点」的估算', () {
+    // 老插件、手写增强 LRC 走这条。最后一个字仍然拿不到，保持 0 由渲染层兜底。
     final line = LrcParser.parseLines(
       '[00:12.500]<00:12.500>運<00:12.800>命<00:13.200>の<00:13.700>華',
     ).single;
     expect(line.words[0].duration, const Duration(milliseconds: 300));
     expect(line.words[1].duration, const Duration(milliseconds: 400));
     expect(line.words[2].duration, const Duration(milliseconds: 500));
+    expect(line.words.last.duration, Duration.zero);
+  });
+
+  test('自带时长优先于估算（即使估算值不同）', () {
+    // 字间有间隔的场景：估算是 900ms（含间隔），真实时长只有 400ms。
+    final line = LrcParser.parseLines(
+      '[00:01.000]<00:01.000,400>甲<00:01.900,400>乙',
+    ).single;
     expect(
-      line.words.last.duration,
-      Duration.zero,
-      reason: '最后一个字没有下一个字可参照，留给渲染层保守处理',
+      line.words[0].duration,
+      const Duration(milliseconds: 400),
+      reason: '必须用真实时长，不能把字间间隔算进来',
     );
+    expect(line.words[1].duration, const Duration(milliseconds: 400));
   });
 
   test('只有行级时间戳时没有逐字时间轴', () {

@@ -216,13 +216,27 @@ class _SweepPainter extends CustomPainter {
   Duration _durationOf(int index) {
     final word = line.words[index];
     if (word.duration > Duration.zero) return word.duration;
-    // 增强 LRC 不带时长：用下一个字的起点，最后一个字给一个保守值。
+    // 走到这里说明解析层也没拿到时长：老插件、手写增强 LRC，或行末字。
+    //
+    // 回退顺序：
+    // 1. 到下一个字起点的距离——对中间字是合理近似；
+    // 2. 最后一个字没有下一个字，取这一行里其他字时长的中位数，
+    //    比写死 300ms 贴近实际（写死会让长音提前唱完，光带拖在后面）；
+    // 3. 整行只有一个字时再用 300ms。
     final next = index + 1 < line.words.length
         ? line.words[index + 1].time
         : null;
     if (next != null) {
       final d = next - word.time;
       if (d > Duration.zero) return d;
+    }
+    final known = <int>[
+      for (final w in line.words)
+        if (w.duration.inMilliseconds > 0) w.duration.inMilliseconds,
+    ];
+    if (known.isNotEmpty) {
+      known.sort();
+      return Duration(milliseconds: known[known.length ~/ 2]);
     }
     return const Duration(milliseconds: 300);
   }
