@@ -73,6 +73,20 @@ class JsonFileStore {
     }
   }
 
+  /// 文件存在且内容是可解析的 JSON（不校验 schemaVersion，回退只关心
+  /// 「能不能读出来」）。
+  Future<bool> _isUsable(File f) async {
+    if (!await f.exists()) return false;
+    try {
+      final raw = await f.readAsString();
+      if (raw.trim().isEmpty) return false;
+      jsonDecode(raw);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<bool> _writeNow(Object? data) async {
     try {
       await file.parent.create(recursive: true);
@@ -80,8 +94,12 @@ class JsonFileStore {
         jsonEncode({'schemaVersion': schemaVersion, 'data': data}),
         flush: true,
       );
-      // 保留上一份可用内容，主文件写坏时仍能回退。
-      if (await file.exists()) {
+      // 保留上一份**可用**的内容，主文件写坏时仍能回退。
+      //
+      // 必须确认旧内容还能解析再覆盖 `.bak`：主文件可能已被截断（进程被杀
+      // / 磁盘写满），此时无脑复制会把好备份换成坏内容——下一次写入若再
+      // 失败，主文件与备份同时不可用，数据彻底丢失。
+      if (await _isUsable(file)) {
         try {
           await file.copy(_backup.path);
         } catch (_) {

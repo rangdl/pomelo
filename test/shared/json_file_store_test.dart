@@ -48,6 +48,26 @@ void main() {
     expect(await store.read(), {'v': 1});
   });
 
+  test('主文件已损坏时，新写入不得用坏内容覆盖 .bak', () async {
+    await store.write({'v': 1});
+    await store.write({'v': 2}); // .bak = {"v":1}，是好数据
+    // 模拟进程被杀 / 磁盘写满留下的半个文件。
+    await file.writeAsString('{ 坏了');
+
+    await store.write({'v': 3});
+
+    // 主文件已是新内容，但关键在 .bak 仍保留着最后一份**可解析**的数据：
+    // 若这次写入之后主文件再坏，还能回退到 {"v":1}（第二次写入时备份的）。
+    final bak = File('${file.path}.bak');
+    expect(jsonDecode(await bak.readAsString()), {
+      'schemaVersion': JsonFileStore.schemaVersion,
+      'data': {'v': 1},
+    });
+    // 备份内容必须还能被 read 回退使用。
+    await file.writeAsString('{ 又坏了');
+    expect(await store.read(), {'v': 1});
+  });
+
   test('来自更高版本的数据视为不可用', () async {
     await file.writeAsString(
       jsonEncode({
