@@ -124,6 +124,41 @@ void main() {
     expect(sources.single.pluginId, 'lx');
   });
 
+  test('迁移后写入 track_search_keys，迁入的曲目能参与模糊匹配', () async {
+    await writeJson('favorites.json', [
+      {
+        'id': 'abc',
+        'title': '晴天',
+        'artists': ['周杰伦'],
+        'pluginId': 'pm.kugou',
+        'sourceKey': 'kg',
+        'raw': {'hash': 'abc'},
+      },
+      {
+        'id': 'xyz',
+        'title': '夜曲',
+        'artists': ['周杰伦'],
+        'pluginId': 'pm.qq',
+        'sourceKey': 'tx',
+        'raw': {'songmid': 'xyz'},
+      },
+    ]);
+
+    final result = await migrator.run();
+    expect(result.favorites, 2);
+
+    // 每首迁入的曲目都必须有匹配键，否则入库的候选裁剪永远查不到它，
+    // 用户会看到同一首歌在收藏里是旧的、搜索里是新的两份。
+    final keys = await db.select(db.trackSearchKeys).get();
+    expect(keys.length, 2);
+    for (final row in keys) {
+      expect(row.titleKey, isNotEmpty, reason: 'titleKey 为空会导致候选裁剪失效');
+      expect(row.artistKey, isNotEmpty);
+      expect(row.titleFirstChar, isNotEmpty);
+    }
+    expect(keys.map((k) => k.titleKey).toSet(), {'晴天', '夜曲'});
+  });
+
   test('插件记录整条 JSON 迁入并保留 enabled', () async {
     await writeJson('plugins/plugins.json', [
       {

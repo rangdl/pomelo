@@ -8,6 +8,7 @@ import '../../../shared/logging/app_logger.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/storage/json_file_store.dart';
 import '../../plugins/compat/track_adapter.dart';
+import '../../plugins/compat/track_matcher.dart';
 import '../../plugins/domain/plugin_record.dart';
 import 'database.dart';
 
@@ -256,7 +257,29 @@ class JsonToSqliteMigrator {
             );
       }
     }
+    await _writeSearchKeys(id, track);
     return id;
+  }
+
+  /// 写归一化匹配键。
+  ///
+  /// 入库的模糊匹配靠 `track_search_keys` 做候选裁剪，这张表没写就等于
+  /// 该曲目在「跨插件同曲」判定里永远缺席——迁移过来的收藏与历史将无法
+  /// 与新搜索到的同曲合并，用户会看到同一首歌两份记录。
+  Future<void> _writeSearchKeys(int trackId, Track track) async {
+    final keys = computeMatchKeys(title: track.title, artists: track.artists);
+    await _db
+        .into(_db.trackSearchKeys)
+        .insertOnConflictUpdate(
+          TrackSearchKeysCompanion.insert(
+            trackId: Value(trackId),
+            titleKey: keys.titleKey,
+            artistKey: keys.artistKey,
+            titleFirstChar: keys.titleFirstChar,
+            durationMs: Value(track.duration?.inMilliseconds),
+            versionTag: Value(keys.versionTag),
+          ),
+        );
   }
 
   Future<int> _importPlugins(List<Map<String, dynamic>> entries) async {
