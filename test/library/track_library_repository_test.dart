@@ -159,6 +159,56 @@ void main() {
     expect(again.track.id, first.track.id);
   });
 
+  test('内存索引命中时也要落库：补全字段不能只活在返回值里', () async {
+    // 首次入库：只有标题与歌手，没有封面。
+    final first = await repo.save(
+      Track(
+        id: 'abc',
+        title: '晴天',
+        artists: const ['周杰伦'],
+        trackSources: [
+          TrackSource(
+            id: 'abc',
+            pluginId: 'pm.kugou',
+            sourceKey: 'kg',
+            raw: {'id': 'abc'},
+          ),
+        ],
+      ),
+    );
+    final trackId = int.parse(first.track.id);
+    expect(repo.lookupIdentity('kg:abc'), trackId, reason: '应已进入内存索引');
+
+    // 同会话内再次入库同一 identity，这次带封面、专辑与时长。
+    // 它会命中内存索引——命中路径同样必须落库，否则 UI 此刻看着有封面，
+    // 重启后库里仍然是空的。
+    final second = await repo.save(
+      Track(
+        id: 'abc',
+        title: '晴天',
+        artists: const ['周杰伦'],
+        album: '叶惠美',
+        artwork: 'https://img/cover.jpg',
+        duration: const Duration(seconds: 269),
+        trackSources: [
+          TrackSource(
+            id: 'abc',
+            pluginId: 'pm.kugou',
+            sourceKey: 'kg',
+            raw: {'id': 'abc'},
+          ),
+        ],
+      ),
+    );
+    expect(second.kind, MatchKind.exact);
+    expect(second.track.id, first.track.id);
+
+    final loaded = await repo.loadTrack(trackId);
+    expect(loaded!.artwork, 'https://img/cover.jpg', reason: '补全字段要落库');
+    expect(loaded.album, '叶惠美');
+    expect(loaded.duration, const Duration(seconds: 269));
+  });
+
   /// identity 是计算属性，入库前与读回后必须给出同一个值。
   ///
   /// 回归：读回来源时曾用一条与入库侧不一致的规则重算命名空间，

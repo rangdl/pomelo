@@ -152,11 +152,12 @@ class TrackLibraryRepository {
     if (cachedId != null) {
       final existing = await loadTrack(cachedId);
       if (existing != null) {
-        return SaveResult(
-          track: existing.mergeWith(track),
-          kind: MatchKind.exact,
-          score: 1.0,
-        );
+        // 命中内存索引也要**落库**，不能只返回合并结果：
+        // 这次带来的新来源（另一插件的同曲）与补全的展示字段（封面、
+        // 时长等）如果只存在于返回值里，UI 看着是对的，重启就没了。
+        // 直接复用 _mergeInto，与「精确查库」路径保持同一套写入语义。
+        final merged = await _mergeInto(cachedId, track, MatchKind.exact, 1.0);
+        return SaveResult(track: merged, kind: MatchKind.exact, score: 1.0);
       }
       _identityIndex.remove(source.identity);
     }
