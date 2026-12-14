@@ -397,16 +397,9 @@ class PomeloPluginRuntime {
       raw = _pmPage(result);
     } else {
       final result = await invoke('search', [query, page, type]);
-      if (result is Map<String, dynamic>) {
-        final data = result['data'];
-        raw = (
-          // 与 MusicFree 同构：缺省视为已到末页，只有显式 false 才继续翻页。
-          isEnd: result['isEnd'] != false,
-          data: data is List ? _maps(data) : const <Map<String, dynamic>>[],
-        );
-      } else {
-        raw = (isEnd: true, data: const <Map<String, dynamic>>[]);
-      }
+      // MusicFree 规范允许 `{isEnd, data}` 与裸数组两种形态；老插件里
+      // 直接 `return list` 很常见，只认 Map 会让它们的搜索结果全部丢失。
+      raw = _pageResult(result, dataKey: 'data', altKeys: const ['musicList']);
     }
     return (data: _toHostItems(raw.data, type), isEnd: raw.isEnd);
   }

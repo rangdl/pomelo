@@ -115,7 +115,51 @@ void main() {
     // isEnd 缺省视为已到末页。
     expect((await rt.search('x', type: 'music')).isEnd, isTrue);
   });
+
+  test('search 返回裸数组时不被丢弃', () async {
+    // 老 MusicFree 插件里直接 `return list` 很常见。以前只认 Map，
+    // 这类插件的搜索结果会全部丢失（表现为「搜索无结果」）。
+    final rt = await PomeloPluginRuntime.create();
+    addTearDown(rt.dispose);
+    await rt.loadPlugin(_bareListSearchScript, name: 'bare-list');
+
+    final result = await rt.search('x');
+    expect(result.data, isNotEmpty);
+    expect((result.data.first as Track).title, '裸数组里的歌');
+  });
+
+  test('search 返回 {musicList} 时也能取到', () async {
+    final rt = await PomeloPluginRuntime.create();
+    addTearDown(rt.dispose);
+    await rt.loadPlugin(_musicListSearchScript, name: 'music-list');
+
+    final result = await rt.search('x');
+    expect(result.data, isNotEmpty);
+    expect((result.data.first as Track).title, 'musicList 里的歌');
+  });
 }
+
+/// 直接返回数组的搜索实现。
+const _bareListSearchScript = r'''
+module.exports = {
+  platform: '裸数组',
+  version: '1.0.0',
+  async search() {
+    return [{ id: '1', title: '裸数组里的歌', artist: 'a' }];
+  },
+};
+''';
+
+/// 用 `musicList` 作为数据键的老写法。
+const _musicListSearchScript = r'''
+module.exports = {
+  platform: 'musicList',
+  version: '1.0.0',
+  async search() {
+    return { isEnd: true, musicList: [{ id: '1', title: 'musicList 里的歌', artist: 'a' }] };
+  },
+};
+''';
 
 /// 回显实参个数与 musicItem.sourceKey。
 const _argEchoScript = r'''
