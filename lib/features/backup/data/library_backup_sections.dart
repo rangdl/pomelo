@@ -184,27 +184,33 @@ class LibraryBackupSections {
   /// 覆盖插件记录。
   ///
   /// 按数组顺序写 `position`：备份里的排列就是用户当时看到的顺序。
+  ///
+  /// **必须在事务里**：先删后插，中间任何一条失败（payload 含不可序列化
+  /// 的值、磁盘错误）都会让用户的插件列表停在一个空壳或半套状态。放进
+  /// 事务后失败即整体回滚，旧列表原样保留。
   Future<void> importPlugins(List<dynamic> entries) async {
-    await _db.delete(_db.plugins).go();
-    var position = 0;
-    for (final item in entries) {
-      if (item is! Map) continue;
-      final id = '${item['id'] ?? ''}';
-      if (id.isEmpty) continue;
-      await _db
-          .into(_db.plugins)
-          .insertOnConflictUpdate(
-            PluginsCompanion.insert(
-              id: id,
-              payload: jsonEncode({
-                for (final e in item.entries) '${e.key}': e.value,
-              }),
-              enabled: Value(item['enabled'] != false),
-              position: Value(position),
-            ),
-          );
-      position++;
-    }
+    await _db.transaction(() async {
+      await _db.delete(_db.plugins).go();
+      var position = 0;
+      for (final item in entries) {
+        if (item is! Map) continue;
+        final id = '${item['id'] ?? ''}';
+        if (id.isEmpty) continue;
+        await _db
+            .into(_db.plugins)
+            .insertOnConflictUpdate(
+              PluginsCompanion.insert(
+                id: id,
+                payload: jsonEncode({
+                  for (final e in item.entries) '${e.key}': e.value,
+                }),
+                enabled: Value(item['enabled'] != false),
+                position: Value(position),
+              ),
+            );
+        position++;
+      }
+    });
   }
 
   /// 覆盖播放快照。
