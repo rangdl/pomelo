@@ -51,7 +51,8 @@ String _debugSendNativeCallback() {
     return "";
 }
 
-final String xhrJsCode = """
+final String xhrJsCode =
+    """
 function XMLHttpRequest() {
   this._send_native = XMLHttpRequestExtension_send_native;
   this._httpMethod = null;
@@ -380,14 +381,16 @@ Future<XhrResponsePayload> _executeXhrRequest(XhrPendingCall call) async {
       if (b64 is String && b64.isNotEmpty) {
         final bytes = base64Decode(b64);
         if (hasFile) {
-          req.files.add(http.MultipartFile.fromBytes(
-            name,
-            bytes,
-            filename: '$filename',
-            contentType: contentType == null
-                ? null
-                : http.MediaType.parse('$contentType'),
-          ));
+          req.files.add(
+            http.MultipartFile.fromBytes(
+              name,
+              bytes,
+              filename: '$filename',
+              contentType: contentType == null
+                  ? null
+                  : http.MediaType.parse('$contentType'),
+            ),
+          );
         } else {
           req.fields[name] = utf8.decode(bytes, allowMalformed: true);
         }
@@ -421,8 +424,8 @@ Future<XhrResponsePayload> _executeXhrRequest(XhrPendingCall call) async {
     }
   });
 
-  final bytes = call.bodyBytes ??
-      (call.body == null ? null : utf8.encode(call.body!));
+  final bytes =
+      call.bodyBytes ?? (call.body == null ? null : utf8.encode(call.body!));
   if (bytes != null && method != 'HEAD') {
     request.contentLength = bytes.length;
     request.add(bytes);
@@ -490,12 +493,13 @@ extension JavascriptRuntimeXhrExtension on JavascriptRuntime {
         try {
           // 已被 abort 的请求直接跳过。
           if (_isAborted(this, pendingCall.idRequest)) return;
-          final Duration callTimeout = (pendingCall.timeoutMs != null &&
-                  pendingCall.timeoutMs! > 0)
+          final Duration callTimeout =
+              (pendingCall.timeoutMs != null && pendingCall.timeoutMs! > 0)
               ? Duration(milliseconds: pendingCall.timeoutMs!)
               : _xhrRequestTimeout;
-          final response = await _executeXhrRequest(pendingCall)
-              .timeout(callTimeout);
+          final response = await _executeXhrRequest(
+            pendingCall,
+          ).timeout(callTimeout);
           // 请求完成时若在期间被 abort，丢弃结果，不回灌。
           if (_isAborted(this, pendingCall.idRequest)) return;
           // 二进制响应（如图片/加密音频）不能强解成 UTF-8；按响应头 charset 解码，
@@ -539,13 +543,24 @@ extension JavascriptRuntimeXhrExtension on JavascriptRuntime {
             "globalThis.xhrRequests[${pendingCall.idRequest}].callback($responseInfo, $responseTextLiteral, $errorLiteral);",
           );
         } catch (e) {
-          // 网络异常（DNS 失败、连接超时等）不能让 Future 未捕获地抛到 Flutter
-          // 层（否则会刷 Unhandled Exception 并可能拖垮调试会话），交回 JS 侧的
-          // onerror，由插件的 fetch/axios 自行处理失败。
+          // Pomelo: 超时与网络错误必须分开回灌。
+          //
+          // 原先两者都走下面这段，回灌的 error 是 `e.toString()`（形如
+          // `TimeoutException after 0:00:30`），而 JS 侧的 ontimeout 分支
+          // 判的是 `error === "timeout"`，永远不成立——插件的 XHR
+          // ontimeout 回调从来没被触发过，axios/fetch 只能靠自己的
+          // 超时兜底，或者在没有任何回调的情况下一直挂着。
+          //
+          // 这里把 TimeoutException 单独识别出来，按 JS 侧约定的字面量
+          // `"timeout"` 回灌；其余异常仍走 onerror。
+          final isTimeout = e is TimeoutException;
+          final errorLiteral = isTimeout
+              ? '"timeout"'
+              : jsonEncode(e.toString());
           try {
             this.evaluate(
               "globalThis.xhrRequests[${pendingCall.idRequest}].callback("
-              "{statusCode: 0, statusText: '', responseHeaders: []}, null, ${jsonEncode(e.toString())});",
+              "{statusCode: 0, statusText: '', responseHeaders: []}, null, $errorLiteral);",
             );
           } catch (_) {
             // 请求已不存在（插件实例销毁）时忽略。
@@ -723,7 +738,7 @@ class XmlHttpRequestResponse {
       'responseText': responseText,
       'bodyB64': bodyB64,
       'responseInfo': responseInfo!.toJson(),
-      'error': error
+      'error': error,
     };
   }
 }

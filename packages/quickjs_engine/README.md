@@ -333,6 +333,23 @@ flutter clean
 flutter run
 ```
 
+## Pomelo 本地改动
+
+本包在主仓库里是 vendored 副本，下面的改动**不在上游**。升级上游时按清单
+逐条重新应用；代码里每处都带 `Pomelo:` 注释，`grep -rn "Pomelo:" lib/` 可定位。
+
+### 1. XHR 超时与网络错误分开回灌（`lib/extensions/xhr.dart`）
+
+**改了什么**：`_executeXhrRequest` 外层 catch 里识别 `TimeoutException`，
+按 JS 侧约定的字面量 `"timeout"` 回灌 error；其余异常仍回灌 `e.toString()`。
+
+**为什么**：原来两者都回灌 `e.toString()`（`TimeoutException after 0:00:30`），
+而 JS 侧 `XMLHttpRequest.callback` 的 ontimeout 分支判的是
+`error === "timeout"`，永远不成立。结果是插件的 `xhr.ontimeout` 从未被调用，
+axios / fetch 只能靠自己的超时兜底，或者请求无声挂起。
+
+**升级时**：检查上游是否已修复该分支；若已修复，删除这段改动。
+
 ## Acknowledgements
 
 - [`flutter_js`][upstream] by Ábner Oliveira — the bridge architecture,
