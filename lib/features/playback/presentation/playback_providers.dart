@@ -22,6 +22,7 @@ import '../data/media_proxy_server.dart';
 import '../data/playback_store.dart';
 import '../domain/play_mode.dart';
 import '../domain/play_queue.dart';
+import '../domain/playback_position_sampler.dart';
 import '../domain/playback_snapshot.dart';
 
 // 启动快照的注入点定义在 domain 层，这里重新导出：
@@ -496,8 +497,9 @@ final playbackPersistenceProvider = Provider<void>((ref) {
   Timer? trailing;
   DateTime? lastPositionWrite;
 
-  /// 最后一次已知的播放位置（来自位置流）。
-  Duration? lastPosition;
+  /// 位置采样：判断位置流里的一条值该不该记进游标（见
+  /// [PlaybackPositionSampler] 的注释，那里解释了切歌窗口的旧曲尾巴）。
+  final sampler = PlaybackPositionSampler();
 
   /// 队列内容是否待写。
   bool queueDirty = false;
@@ -536,7 +538,7 @@ final playbackPersistenceProvider = Provider<void>((ref) {
       savePlaybackCursor(
         queueIndex: index,
         // 优先用位置流给出的值：暂停瞬间引擎的 state.position 可能滞后为 0。
-        position: lastPosition ?? player.displayPosition,
+        position: sampler.last ?? player.displayPosition,
         duration: resolveDuration(),
         mode: ref.read(playModeProvider),
         database: ref.read(libraryDatabaseProvider),
@@ -620,8 +622,8 @@ final playbackPersistenceProvider = Provider<void>((ref) {
     scheduleStructural(queue: false);
   });
   ref.listen(nowPlayingProvider, (previous, next) {
-    // 切歌后旧位置不再适用，先清掉，等新曲的位置事件补上。
-    lastPosition = null;
+    // 切歌后旧位置不再适用：清掉并丢弃下一条在途位置（旧曲的尾巴）。
+    sampler.onTrackChanged();
     scheduleStructural(queue: false);
   });
 
@@ -629,8 +631,7 @@ final playbackPersistenceProvider = Provider<void>((ref) {
   // 磁盘上仍是上一次队列变化时的 0，重启后就从 0 开始。
   final player = ref.read(audioPlayerProvider);
   final posSub = player.positionStream.listen((pos) {
-    if (pos < Duration.zero || pos == lastPosition) return;
-    lastPosition = pos;
+    if (!sampler.accept(pos)) return;
     cursorDirty = true;
     schedulePositionWrite();
   });
