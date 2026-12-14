@@ -44,20 +44,23 @@ class _SearchViewState extends ConsumerState<SearchView> {
   /// 输入防抖：停止输入 450ms 后再真正发起搜索。
   Timer? _debounce;
 
+  /// 搜索页的类型标签。
+  ///
+  /// **不含 `lyric`**：歌词搜索的结果是 [LyricCandidate]，不是曲目，
+  /// 无法在「单曲列表」里展示；歌词版本选择走播放页的歌词来源按钮
+  /// （见 `lyric_controls.dart` 的 `LyricSourceButton`），那里能按候选
+  /// 逐条试听并选定版本。放在这里只会得到一个永远为空的标签页。
   static const _allTypes = <(String, String)>[
     ('music', '单曲'),
     ('sheet', '歌单'),
     ('artist', '歌手'),
     ('album', '专辑'),
-    ('lyric', '歌词'),
   ];
 
   /// 当前选中插件支持的搜索类型标签（未声明 supportedSearchType 时展示常规类型）。
   List<(String, String)> _typesFor(PluginRecord plugin) {
     final allowed = plugin.supportedSearchTypes;
-    if (allowed.isEmpty) {
-      return _allTypes.where((t) => t.$1 != 'lyric').toList();
-    }
+    if (allowed.isEmpty) return _allTypes;
     return _allTypes.where((t) => allowed.contains(t.$1)).toList();
   }
 
@@ -309,7 +312,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
                         );
                 }
                 return switch (_type) {
-                  'music' || 'lyric' => _trackResults(items),
+                  'music' => _trackResults(items),
                   _ => _collectionResults(items),
                 };
               },

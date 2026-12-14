@@ -294,6 +294,19 @@ void main() {
       );
     });
 
+    test('搜索页的类型标签不得包含 lyric', () {
+      // 歌词搜索返回的是 LyricCandidate，不是 Track；放在搜索页的「单曲列表」
+      // 里会被 whereType<Track>() 全部过滤掉，变成一个永远为空的标签页。
+      // 歌词版本选择走播放页的歌词来源按钮。
+      final source = File('lib/features/search/presentation/search_view.dart')
+          .readAsStringSync();
+      expect(
+        RegExp(r"\('lyric',\s*'").hasMatch(source),
+        isFalse,
+        reason: '搜索页不要提供 lyric 标签，它只会渲染出空列表。',
+      );
+    });
+
     test('页面层不得裸比较 MediaQuery 尺寸（断点只能来自 window_class.dart）', () {
       final pattern = RegExp(
         r'MediaQuery\.(sizeOf|size)\b|MediaQuery\.of\([\w.]*\)\.size\b',
