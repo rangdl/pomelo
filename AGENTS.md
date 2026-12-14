@@ -29,7 +29,8 @@ Isolate 里的 QuickJS 引擎中，支持自有的 PM 格式以及 MusicFree、�
 | 要碰的东西 | 先读 |
 |---|---|
 | 任何 UI / 布局 / 新页面 | [ARCHITECTURE.md](ARCHITECTURE.md) §2（断点与分层规则） |
-| 分层、依赖方向、拆文件 | [ARCHITECTURE.md](ARCHITECTURE.md) §1.1、§6.4、§6.5 |
+| 分层、依赖方向、拆文件 | [ARCHITECTURE.md](ARCHITECTURE.md) §1.1、§6.4、§6.6 |
+| **播放 / 取链 / open 相关（任何改动）** | [ARCHITECTURE.md](ARCHITECTURE.md) §6.5（播放流程的固定形态，**必读**） |
 | 间距离散值、圆角、字号 | [UI_DESIGN.md](UI_DESIGN.md)、`lib/shared/ui/tokens.dart` |
 | 插件运行时 / 插件格式 | [docs/plugin-format.md](docs/plugin-format.md)、[docs/compat/](docs/compat/) |
 | 写测试 / 跑测试 | [docs/testing.md](docs/testing.md) |
@@ -71,7 +72,18 @@ Isolate 里的 QuickJS 引擎中，支持自有的 PM 格式以及 MusicFree、�
     `pageBottomPadding` 内部按窗口分级自动只算播放胶囊——页面**不要**自己
     判断断点去决定要不要传 `hasNavigation`。
 
-以上第 3、6、8、10 条以及「页面层不得裸比 MediaQuery 尺寸」由
+11. **播放流程的形态是固定的，不要往里面加步骤。**
+    点播放只做三步：`构造本地代理地址 → 交给 mpv → 结束`。
+    取链、兜底、边播边存都在代理的 HTTP 请求里完成。
+    - 不许在播放流程里 `await` 取链（`prefetchAudio` 只能 `unawaited`）；
+    - 不许在 `open()` 之后加「确认加载」的等待、轮询或重开；
+    - 判断「真的放出来了」只认**位置从 0 推进到非零**，不认 `open()` 返回
+      或 `playing == true`（后两者在 mpv 根本没拉流时同样成立）。
+    详见 [ARCHITECTURE.md](ARCHITECTURE.md) §6.5 与
+    [docs/pitfalls.md](docs/pitfalls.md) §16。这条被改歪过两次，两次都
+    上过真机才被发现。
+
+以上第 3、6、8、10、11 条以及「页面层不得裸比 MediaQuery 尺寸」由
 `test/architecture/layer_rules_test.dart` 在 CI 中检查。**新增分层规则先加测试**，
 否则规则会在几次提交内失守。
 

@@ -147,6 +147,21 @@ class PlayerActions {
   }
 
   /// [playItem] 的实际流程（已进入 trace zone）。
+  ///
+  /// **流程形态是固定的，改动前先读 ARCHITECTURE.md §6.5。**
+  ///
+  /// ```
+  /// 构造本地代理地址 → 交给 mpv → 结束
+  /// ```
+  ///
+  /// 取链、兜底、边播边存全在代理的 HTTP 请求里完成，这里**不等待、不确认**：
+  ///
+  /// - 不许 `await` 取链（`prefetchAudio` 只能 `unawaited`）；
+  /// - 不许在 open 之后加「确认加载」的等待或重开；
+  /// - 判断「真的放出来了」只认位置推进，不认 `open()` 返回或 `playing`。
+  ///
+  /// 这几条都被打破过，后果分别是「界面已切歌、播放还在等取链」和
+  /// 「失败被伪装成成功、永远转圈」（docs/pitfalls.md §16）。
   Future<void> _playItemBody(
     Track item, {
     required bool auto,

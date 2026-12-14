@@ -300,6 +300,65 @@ void main() {
       expect(advanced, isTrue, reason: '唯一的清零点应位于位置推进回调内。');
     });
 
+    test('播放流程不许等取链、不许在 open 之后确认加载', () {
+      // ARCHITECTURE.md §6.5 / docs/pitfalls.md §16。
+      //
+      // 点播放只做三步：构造代理地址 → 交给 mpv → 结束。
+      // 这两类代码都真实出现过，并且都上过真机才被发现：
+      //   - `await prefetchAudio()` 让播放流程等取链，界面已切歌还在等；
+      //   - `_openAndVerify` 打开后等 2.5 秒「确认时长」，超时判据是
+      //     `player.playing`，而它在 mpv 根本没拉流时同样是 true，
+      //     于是失败被当成成功、界面永远转圈。
+      final source = File(
+        'lib/features/playback/application/player_actions.dart',
+      ).readAsStringSync();
+
+      // 先剥掉注释再检查：文件里有多处文档在描述「不许 await prefetchAudio」，
+      // 不剥离会把说明文字本身当成违规代码。
+      final code = source
+          .split('\n')
+          .where((line) {
+            final t = line.trimLeft();
+            return !t.startsWith('//') && !t.startsWith('///');
+          })
+          .join('\n');
+
+      expect(
+        RegExp(r'\bawait\b\s+\w+\.prefetchAudio\(').hasMatch(code),
+        isFalse,
+        reason:
+            '不许 await 取链：prefetchAudio 只能是 unawaited(...)。'
+            '慢音源会把播放流程拖到几十秒，而界面早已切成新歌。',
+      );
+
+      final forbidden = <String>[
+        '_openAndVerify',
+        '_waitForDuration',
+        'waitForPlayerInitialization',
+      ];
+      for (final name in forbidden) {
+        expect(
+          RegExp('\\b$name\\b').hasMatch(source),
+          isFalse,
+          reason:
+              '「打开后再确认加载」这套已经删掉了，不要加回来（$name）。'
+              '引擎准备好与否由引擎自己的状态表达，播放层不轮询、不重开。',
+        );
+      }
+
+      // 取链被 await 的另一种写法：直接等 resolver.resolve 再 open。
+      // 代理路径上不允许（直连回退路径是唯一例外，它没有代理那一层）。
+      final proxyBranch = RegExp(
+        r"if \(proxy != null && _canProxyTrack\(item\)\) \{[\s\S]*?\n    \}",
+      ).firstMatch(source)?.group(0);
+      expect(proxyBranch, isNotNull, reason: '找不到代理路径分支，测试需要同步更新。');
+      expect(
+        RegExp(r'await\s+_resolver\.resolve\(').hasMatch(proxyBranch!),
+        isFalse,
+        reason: '代理路径不许自己取链——取链发生在代理的 HTTP 请求里。',
+      );
+    });
+
     test('搜索页的类型标签不得包含 lyric', () {
       // 歌词搜索返回的是 LyricCandidate，不是 Track；放在搜索页的「单曲列表」
       // 里会被 whereType<Track>() 全部过滤掉，变成一个永远为空的标签页。

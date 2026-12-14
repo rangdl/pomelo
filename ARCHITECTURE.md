@@ -269,7 +269,46 @@ PM 为自有格式,规范见 [docs/plugin-format.md](docs/plugin-format.md),模�
 **加新能力时的判断**:需要播放器状态 → `PlayerActions`;只需要插件返回
 数据 → `PluginContentService`;两者都不需要、只是地址解析 → `SourceResolver`。
 
-### 6.5 大文件的拆分原则
+### 6.5 播放流程的固定形态(不要改)
+
+点播放只做三步:
+
+```
+构造本地代理地址 → 交给 mpv → 结束
+```
+
+```dart
+// features/playback/application/player_actions.dart
+final url = proxy.registerTrack(cacheKey, item: item, quality: quality);
+unawaited(proxy.prefetchAudio(cacheKey));   // 预热，绝不 await
+await _openSource(item, ResolvedSource(url));  // 只把地址交给引擎
+```
+
+**取链、兜底、边播边存全部在代理的 HTTP 请求里完成**,播放层不参与。
+这条边界一旦被打破,就会出现「界面切成新歌了,播放流程还在等取链」,
+以及更糟的「把失败伪装成成功」——历史上这两种都发生过
+(见 [docs/pitfalls.md](docs/pitfalls.md) §16)。
+
+几条硬约束:
+
+1. **不许在播放流程里 `await` 取链。** `prefetchAudio` 只能是
+   `unawaited(...)`:它只是提前通知代理「这首可能要播」,慢音源不该
+   拖住打开动作。
+2. **不许在 open 之后加「确认加载」的等待。** 没有
+   `openAndVerify` / `waitForDuration` 这类东西。引擎准备好与否由引擎
+   自己的状态表达,播放层不轮询、不重开。
+3. **判断「真的放出来了」只认位置推进。** 强度顺序:
+   `open()` 返回(命令发出去了) < `playing == true`(播放指令下发了)
+   < **位置从 0 推进到非零**(数据真的读到并解码了)。只有最后一条
+   能用来清失败计数,对应 `AudioPlayerService.onPlaybackAdvanced`。
+4. **代理不可用时的直连回退路径**是唯一允许「先取链再 open」的地方——
+   它本来就没有代理那一层,取链没法下沉。
+
+前三条由 `test/architecture/layer_rules_test.dart` 守护:
+`notePlaybackSucceeded` 在播放层只允许出现一处,且必须位于位置推进回调内。
+新增「成功」出口时先问自己:这处代码真的知道出声了吗?
+
+### 6.6 大文件的拆分原则
 
 超过约 600 行的文件在 code review 里会被问「为什么还没拆」。拆分按职责,
 不按行数硬切:
