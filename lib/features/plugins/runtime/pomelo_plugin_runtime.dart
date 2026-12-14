@@ -413,9 +413,7 @@ class PomeloPluginRuntime {
         if (!isPm) return const <Object>[];
         return [
           for (final item in items)
-            if (lyricCandidateFromPlugin(item, pluginId: pluginId)
-                case final candidate?)
-              candidate,
+            ?lyricCandidateFromPlugin(item, pluginId: pluginId),
         ];
       case 'sheet':
         return [

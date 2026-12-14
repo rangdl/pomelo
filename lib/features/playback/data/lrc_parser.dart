@@ -11,6 +11,8 @@
 ///
 /// 另支持：一行多行级时间标签（同一句重复出现）、元信息行忽略、
 /// 翻译与音译按时间戳对齐到主歌词行。
+library;
+
 import '../domain/lyric_format.dart';
 import 'timed_lyric_parser.dart';
 

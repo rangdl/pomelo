@@ -56,12 +56,10 @@ class LibraryStore {
 
   Future<List<Track>> addFavorites(Iterable<Track> items) =>
       _serialized('favorites', () async {
-        final before = (await _repo.loadLibrary('favorite')).length;
         for (final track in items) {
           await _repo.save(track, kind: 'favorite');
         }
-        final list = await _repo.loadLibrary('favorite');
-        return list.length == before ? list : list;
+        return _repo.loadLibrary('favorite');
       });
 
   Future<bool> isFavorite(Track track) async {
