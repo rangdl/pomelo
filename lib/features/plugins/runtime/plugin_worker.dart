@@ -1156,10 +1156,14 @@ $source
     final text = result.stringResult;
     if (text == 'undefined' || text == 'null') return null;
     try {
-      final decoded = jsonDecode(text);
-      // evaluate 可能把字符串结果再包一层引号，先解包一次。
-      if (decoded is String) return jsonDecode(decoded);
-      return decoded;
+      // 只解一层。`JSON.stringify` 的产物本身就是目标值的序列化形式：
+      // 值是字符串时得到 `"abc"`，解一次就是 `abc`。
+      //
+      // 不要「再解一次以防 evaluate 多包一层」：evaluate 返回的就是上面
+      // 那句 JSON.stringify 的结果，不存在额外包装。多解一层会把内容恰好
+      // 是合法 JSON 的字符串（如插件上报的错误信息 `{"code":1}`）变成
+      // Map，调用方按 String 判断时会认不出来，错误信息就此丢失。
+      return jsonDecode(text);
     } catch (_) {
       return text;
     }
