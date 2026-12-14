@@ -271,27 +271,33 @@ void main() {
       );
     });
 
-    test('播放成功路径必须成对调用 notePlaybackSucceeded', () {
-      // 代理的连续失败计数只由「真的出声了」清零。重试成功也是出声，
-      // 漏掉这一步会让计数继续累计，几首之后被判失败并触发跳歌。
-      // 历史回归：两条重试成功路径都漏了，只有首次成功调了。
-      final file = File(
+    test('失败计数的清零只走「位置真的推进」这一条路', () {
+      // 代理的连续失败计数只由「真的出声了」清零。
+      //
+      // 历史教训：曾经用 `open()` 返回成功、或 `playing == true` 来判定成功，
+      // 两者在 mpv 根本没去拉流时同样成立——播放层无法从这两处可靠地知道
+      // 「有没有出声」。现在唯一依据是引擎位置从 0 推进（见
+      // `AudioPlayerService.onPlaybackAdvanced`），播放层任何地方都不许再
+      // 自己调 notePlaybackSucceeded，否则计数会在真正失败时被误清零。
+      final source = File(
         'lib/features/playback/application/player_actions.dart',
-      );
-      final source = file.readAsStringSync();
-      final succeeded = RegExp(r'_onPlaybackSucceeded\(item\)')
-          .allMatches(source)
-          .length;
-      final noted = RegExp(r'notePlaybackSucceeded\(cacheKey')
+      ).readAsStringSync();
+      final noted = RegExp(r'notePlaybackSucceeded\(')
           .allMatches(source)
           .length;
       expect(
         noted,
-        succeeded,
+        1,
         reason:
-            '每个 _onPlaybackSucceeded 出口都应同时调用 notePlaybackSucceeded，'
-            '当前 $succeeded 个成功出口只有 $noted 个清了失败计数。',
+            '播放层只保留一处清零（位置推进回调里），当前有 $noted 处。'
+            '若新增了成功出口，请确认它是否真的知道「出声了」——'
+            'open 返回成功与 playing == true 都不算。',
       );
+      // 那一处必须在「位置推进」的回调里，而不是某个播放分支的尾部。
+      final advanced = RegExp(
+        r'void _onPlaybackAdvanced\(\)[\s\S]*?notePlaybackSucceeded\(',
+      ).hasMatch(source);
+      expect(advanced, isTrue, reason: '唯一的清零点应位于位置推进回调内。');
     });
 
     test('搜索页的类型标签不得包含 lyric', () {

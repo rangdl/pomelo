@@ -432,6 +432,16 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
   /// 上层据此区分「正常播完」与「流被截断」——后者不该当作播完跳下一首。
   void Function(PlaybackCompleted event)? onPlaybackCompleted;
 
+  /// 本曲位置是否已经推进过（每曲只报一次「真的播出来了」）。
+  bool _hasAdvanced = false;
+
+  /// 本曲确实出声了：位置从 0 开始推进到了非零值。
+  ///
+  /// 这是比「open 返回成功」严格得多的判据，用于让代理的连续失败计数归零。
+  /// 不订阅 mpv 的 error 流、也不看 `playing`：前者噪声太大，后者在 mpv 还没
+  /// 真正拉流时就已经是 true。
+  void Function()? onPlaybackAdvanced;
+
   void _wireStreams() {
     // mpv 的位置/时长流是单订阅的，整个应用只能 listen 一次：
     // 这里统一订阅，既广播给系统状态栏，也转发给 UI 用的广播流。
@@ -442,6 +452,16 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
         if (_progressGate.shouldSuppressRewind(v)) return;
         if (_player.state.playing && v > _lastProgressPosition) {
           _lastProgressPosition = v;
+        }
+        // 位置真的在推进 = 引擎确实从链路里读到了数据并解码出来。
+        //
+        // 这是**唯一**可靠的「放出来了」信号：`open()` 返回只说明命令发出去
+        // 了，`playing == true` 也只是「已下发播放指令」，两者都能在 mpv 根本
+        // 没去拉流时成立。只有位置推进说明音频数据真的被读到并播了出来。
+        // 用于给代理的连续失败计数归零，以及标记本曲已进入可播状态。
+        if (v > Duration.zero && !_hasAdvanced) {
+          _hasAdvanced = true;
+          onPlaybackAdvanced?.call();
         }
         _positionCtrl.add(v);
         _broadcastPositionOnly();
@@ -596,6 +616,8 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
       _progressGate.beginTrack();
       _lastProgressPosition = Duration.zero;
       _engineReportedCompleted = false;
+      // 新曲尚未证明能播：要等位置真的推进才算「放出来了」。
+      _hasAdvanced = false;
       // 播放前申请音频焦点（同时把 AudioAttributes 落成 music）。
       await _requestFocus();
       await _player.open(Media(url, httpHeaders: headers), play: true);

@@ -207,28 +207,24 @@ class PlayerActions {
         // 连续失败计数在代理里做，它得知道这次是不是自动连播。
         auto: auto,
       );
-      // 先把链接取好再 open：冷启动首次播放时链接还没缓存，代理要现取链
-      // （含兜底，数秒），mpv 等不到首字节就报 “Failed to open”——表现为
-      // 「冷启动点播放失败、再点一次正常」。这一步失败不致命，交给下面
-      // 的 open 流程照常处理（代理自己还会再取一次）。
-      await proxy.prefetchAudio(cacheKey);
+      // 预热取链：**不 await**。它只是提前告诉代理「这首可能要播，先准备
+      // 链接」，让链接命中的概率更高；mpv 该什么时候打开就什么时候打开。
+      //
+      // 以前这里是 `await prefetchAudio()`，等于让播放流程去等取链——取链
+      // 是代理那一层的事，慢音源会把它拖到几十秒，而界面上已经切成新歌了。
+      unawaited(proxy.prefetchAudio(cacheKey));
       if (_gen.isStale(generation)) return;
       try {
-        await _openAndVerify(
-          item,
-          ResolvedSource(url),
-          refetch: null,
-          isStale: () => _gen.isStale(generation),
-        );
+        // 只负责把虚拟地址交给引擎。取链、兜底、边播边存全在代理里发生，
+        // 播放层不停下来确认「引擎有没有读到」——那属于引擎自己的事。
+        await _openSource(item, ResolvedSource(url));
         if (_gen.isStale(generation)) return;
         _ref.read(playbackStageProvider.notifier).reset();
         _recordHistory(item);
         _onPlaybackSucceeded(item);
-        // 真的出声了才清零连续失败计数（代理只见过取链，见不到这一步）。
-        proxy.notePlaybackSucceeded(cacheKey, auto: auto);
         AppLogger.instance.info(
           LogModule.playback,
-          '已开始播放',
+          '已发起播放',
           fields: {..._resolver.trackFields(item)},
           trace: trace,
         );
@@ -239,35 +235,8 @@ class PlayerActions {
         return;
       } catch (e) {
         if (_gen.isStale(generation)) return;
-        // 链接缓存一定清（廉价，且多半是它过期）；但音频文件只在「确实命中过
-        // 本地缓存」时才清——open 失败也可能只是引擎/网络瞬时问题，不该无脑
-        // 删掉几十 MB 完好缓存、逼着重下。
-        final wasLocal = proxy.hadLocalAudio(cacheKey);
-        MediaLinkCache.instance?.remove(cacheKey);
-        if (wasLocal) await proxy.evictAudio(cacheKey);
-        if (_gen.isStale(generation)) return;
-        try {
-          final retryUrl = proxy.registerTrack(
-            cacheKey,
-            item: item,
-            quality: _ref.read(audioQualityProvider).musicFreeValue,
-            auto: auto,
-          );
-          await _openSource(item, ResolvedSource(retryUrl));
-          if (_gen.isStale(generation)) return;
-          _ref.read(playbackStageProvider.notifier).reset();
-          _recordHistory(item);
-          _onPlaybackSucceeded(item);
-          // 重试成功同样是「真的出声了」，必须清掉连续失败计数；
-          // 漏掉这一步会让代理那边继续累计，几次重试后判定失败并跳歌。
-          proxy.notePlaybackSucceeded(cacheKey, auto: auto);
-          unawaited(prefetchNext());
-          return;
-        } catch (e2) {
-          if (_gen.isStale(generation)) return;
-          _reportPlayFailure(item, '$e2', auto: auto);
-          return;
-        }
+        _reportPlayFailure(item, '$e', auto: auto);
+        return;
       }
     }
 
@@ -313,51 +282,24 @@ class PlayerActions {
     }
     if (_gen.isStale(generation)) return;
 
+    // 直连路径：取链（代理不可用时只能自己来）→ 把地址交给引擎。
+    // 取链是这条回退路径没法回避的，它本来就没有代理那一层。
     try {
-      await _openAndVerify(
-        item,
-        source,
-        refetch: () => _resolver.resolve(
-          repo,
-          item,
-          forceRefresh: true,
-          onStage: reportStage,
-        ),
-        isStale: () => _gen.isStale(generation),
-      );
+      await _openSource(item, source);
       if (_gen.isStale(generation)) return;
       _ref.read(playbackStageProvider.notifier).reset();
       _recordHistory(item);
       _onPlaybackSucceeded(item);
-      MediaProxyServer.instance?.notePlaybackSucceeded(cacheKey, auto: auto);
+      AppLogger.instance.info(
+        LogModule.playback,
+        '已发起播放',
+        fields: {..._resolver.trackFields(item)},
+        trace: trace,
+      );
       unawaited(prefetchNext());
     } catch (e) {
       if (_gen.isStale(generation)) return;
-      final wasLocal =
-          MediaProxyServer.instance?.hadLocalAudio(cacheKey) ?? false;
-      MediaLinkCache.instance?.remove(cacheKey);
-      if (wasLocal) await MediaProxyServer.instance?.evictAudio(cacheKey);
-      if (_gen.isStale(generation)) return;
-      try {
-        final retry = await _resolver.resolve(
-          repo,
-          item,
-          forceRefresh: true,
-          onStage: reportStage,
-        );
-        if (_gen.isStale(generation)) return;
-        await _openSource(item, retry);
-        if (_gen.isStale(generation)) return;
-        _ref.read(playbackStageProvider.notifier).reset();
-        _recordHistory(item);
-        _onPlaybackSucceeded(item);
-        // 与代理路径一致：重试成功要清掉连续失败计数。
-        MediaProxyServer.instance?.notePlaybackSucceeded(cacheKey, auto: auto);
-        unawaited(prefetchNext());
-      } catch (e2) {
-        if (_gen.isStale(generation)) return;
-        _reportPlayFailure(item, '$e2', auto: auto);
-      }
+      _reportPlayFailure(item, '$e', auto: auto);
     }
   }
 
@@ -380,51 +322,6 @@ class PlayerActions {
   bool _canProxyTrack(Track item) {
     final owner = item.pluginId ?? '';
     return owner.isNotEmpty;
-  }
-
-  /// 打开媒体并确认引擎真的拿到了它（时长已解析）。
-  ///
-  /// iOS 重启后首次 open 偶发「返回成功但 duration 恒为 0」，之后无论怎么
-  /// 点播放都没声音也没时长。这里在 open 后短暂等待时长；拿不到就用强制
-  /// 刷新重新取链再 open 一次，避免卡在坏状态。
-  ///
-  /// [isStale] 用于代次守卫：`refetch()` 可能走完整条兜底链（数十秒），期间
-  /// 用户若点了新歌，旧请求不能再 `open` 旧曲顶掉新播放。返回 true 即放弃。
-  Future<void> _openAndVerify(
-    Track item,
-    ResolvedSource source, {
-    Future<ResolvedSource> Function()? refetch,
-    bool Function()? isStale,
-  }) async {
-    final player = _ref.read(audioPlayerProvider);
-    await _openSource(item, source);
-    // 引擎解析出时长即认为加载完成。
-    if (await _waitForDuration(player, const Duration(milliseconds: 2500))) {
-      return;
-    }
-    // 已经出声在播、只是容器时长没解析出来：不重开（会打断播放），
-    // 交给 UI 侧用元信息时长兜底显示。
-    if (player.playing) return;
-    if (refetch == null) return;
-    // 没时长且没在播：重新取链再 open 一次（部分网络流首次 open 偶发解析失败）。
-    final retry = await refetch();
-    // 取链期间已切到别的歌：丢弃这次重试，避免旧曲覆盖新播放。
-    if (isStale?.call() == true) return;
-    await _openSource(item, retry);
-    await _waitForDuration(player, const Duration(milliseconds: 1500));
-  }
-
-  /// 轮询等待引擎解析出时长（或被用户暂停），最多 [timeout]。
-  Future<bool> _waitForDuration(
-    AudioPlayerService player,
-    Duration timeout,
-  ) async {
-    final deadline = DateTime.now().add(timeout);
-    while (DateTime.now().isBefore(deadline)) {
-      if (player.duration > Duration.zero) return true;
-      await Future<void>.delayed(const Duration(milliseconds: 150));
-    }
-    return player.duration > Duration.zero;
   }
 
   /// 用已解析出的地址打开播放器（含本地代理登记与封面地址改写）。
@@ -1304,6 +1201,21 @@ class PlayerActions {
   ///
   /// 兜底只在目标插件开启了「允许被兜底调用」时参与；全部失败统一报
   /// 「无法获取有效的播放链接」。
+
+  /// 引擎确认本曲真的出声了（位置从 0 推进到非零）。
+  ///
+  /// 这是「连续失败计数归零」的唯一依据。不能用 `open()` 返回、也不能用
+  /// `playing == true`：两者在 mpv 根本没拉流时同样成立，拿它们当成功会让
+  /// 「一直失败却永远攒不到上限」。
+  void _onPlaybackAdvanced() {
+    final item = _ref.read(nowPlayingProvider);
+    if (item == null) return;
+    MediaProxyServer.instance?.notePlaybackSucceeded(
+      _resolver.mediaKey(item),
+      auto: true,
+    );
+    _ref.read(playbackStageProvider.notifier).reset();
+  }
 }
 
 final playerActionsProvider = Provider<PlayerActions>((ref) {
@@ -1321,6 +1233,8 @@ final playerActionsProvider = Provider<PlayerActions>((ref) {
   player.skipCallback = (next) {
     actions.skip(next: next);
   };
+  // 「真的出声了」以位置推进为准，用于让代理的连续失败计数归零。
+  player.onPlaybackAdvanced = actions._onPlaybackAdvanced;
 
   // 把「取链 + 兜底」注入本地代理：播放器只拿虚拟路径，代理自己决定
   // 用本地缓存、链接缓存还是现取链。
