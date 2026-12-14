@@ -16,6 +16,31 @@ import '../domain/playback_progress_gate.dart';
 import 'duck_volume_controller.dart';
 import 'equalizer_backend.dart';
 
+/// 打断结束时是否应自动续播。
+///
+/// 只有「暂停由系统打断造成」且「用户没在暂停期间动过手」两个条件同时
+/// 成立才续播：
+///
+/// | 场景 | interrupted | userPaused | 结果 |
+/// |---|---|---|---|
+/// | 来电打断 → 挂断 | true  | false | 续播 |
+/// | 用户暂停 → 来电 → 挂断 | false | true  | 保持暂停 |
+/// | 导航播报打断 → 结束 | true  | false | 续播 |
+/// | 拔耳机 | （置 userPaused） | true | 保持暂停 |
+///
+/// 单独用 `!userPaused` 判断是错的：打断/拔耳机是直接调引擎 pause 的，
+/// 不会置 `userPaused`，用户此前的暂停会被打断结束覆盖成「继续播放」。
+bool shouldResumeAfterInterruption({
+  required bool interrupted,
+  required bool userPaused,
+  required AudioInterruptionType type,
+  required bool playing,
+}) =>
+    interrupted &&
+    !userPaused &&
+    type == AudioInterruptionType.pause &&
+    !playing;
+
 /// 基于 media_kit + audio_service 的播放器封装。
 ///
 /// 同时承担两个角色：
@@ -185,10 +210,14 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
         if (!event.begin) {
           // 打断结束：先把 duck 期间降下去的音量还原，再处理播放恢复。
           _restoreDuckedVolume();
-          // 打断结束且是被系统暂停（非用户操作）时恢复播放。
-          if (!_userPaused &&
-              event.type == AudioInterruptionType.pause &&
-              !_player.state.playing) {
+          // 只在「这次暂停是系统打断造成的」且用户没动过手时恢复。
+          if (shouldResumeAfterInterruption(
+            interrupted: _interrupted,
+            userPaused: _userPaused,
+            type: event.type,
+            playing: _player.state.playing,
+          )) {
+            _interrupted = false;
             _player.play();
           }
           return;
@@ -197,13 +226,25 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
           _player.setVolume(_duck.onDuckStart(_player.state.volume));
         } else {
           // pause / unknown：直接暂停，避免和其它音频混播。
-          if (_player.state.playing) _player.pause();
+          // 记下「这次是系统打断」，打断结束后才有依据决定是否续播。
+          if (_player.state.playing) {
+            _interrupted = true;
+            _player.pause();
+          }
         }
       });
 
       // 拔耳机等 becoming noisy 事件：暂停。
+      //
+      // 同样置 `_interrupted`：拔耳机后打断结束会自动续播，声音直接外放，
+      // 是用户最不希望发生的情况之一。置位后「用户没动过手才恢复」的
+      // 判据仍然成立，但拔耳机属于「用户主动停止外放」，不应自动恢复，
+      // 因此这里额外把 `_userPaused` 也置上。
       _noisySub = session.becomingNoisyEventStream.listen((_) {
-        if (_player.state.playing) _player.pause();
+        if (_player.state.playing) {
+          _userPaused = true;
+          _player.pause();
+        }
       });
     } catch (e) {
       AppLogger.instance.warn(
@@ -550,6 +591,7 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
     }
     try {
       _userPaused = false;
+      _interrupted = false;
       // 换曲：复位进度闸门与「提前结束」判定所依赖的快照。
       _progressGate.beginTrack();
       _lastProgressPosition = Duration.zero;
@@ -589,6 +631,15 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
   /// 是否由用户主动暂停（用于区分「用户暂停」与「播放卡死」）。
   bool _userPaused = false;
   bool get userPaused => _userPaused;
+
+  /// 当前暂停是否由系统打断（来电、其它 App 抢占焦点）造成。
+  ///
+  /// 只有它和 `_userPaused` 同时为假时才在打断结束后自动续播：
+  /// - 打断暂停 → 打断结束：续播（用户没动过手，打断是暂时的）；
+  /// - 用户暂停 → 打断 → 打断结束：保持暂停（用户的选择优先）。
+  ///
+  /// 用户任何主动操作（play / pause / stop / 换曲）都会清掉它。
+  bool _interrupted = false;
 
   /// 更新队列位置（通知栏「上一首/下一首」高亮用）。
   void updateQueueIndex(int index) {
@@ -685,6 +736,7 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
   @override
   Future<void> play() async {
     _userPaused = false;
+    _interrupted = false;
     await _requestFocus();
     await _player.play();
   }
@@ -692,6 +744,7 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
   @override
   Future<void> pause() async {
     _userPaused = true;
+    _interrupted = false;
     await _player.pause();
     await _abandonFocus();
   }
@@ -702,6 +755,7 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
     // 停止后引擎里不再有可用媒体，清掉标记，下次播放会重新解析。
     _loadedId = null;
     _userPaused = false;
+    _interrupted = false;
     await _abandonFocus();
     mediaItem.add(null);
     await super.stop();
