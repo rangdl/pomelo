@@ -31,7 +31,21 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
         // 均衡器探测与下发要靠读回 `af` 校验，而 mpv 的滤镜初始化失败只会
         // 打一条 warn 日志、不会抛异常。只订阅 error 级别时看不到这条线索，
         // 出问题只能靠猜。提到 warn 的代价是日志量略增，换来可诊断性。
-        configuration: const PlayerConfiguration(logLevel: MPVLogLevel.warn),
+        //
+        // [PlayerConfiguration.async] 必须关掉（默认 true）。
+        //
+        // 开启时 media_kit 的 `_command` / `_setProperty` 走 `mpv_*_async`，
+        // 然后 `await` 一个由 mpv 事件循环填充的 `Completer`——**没有超时**。
+        // 而 `open` / `stop` / `play` / `seek` 全程持有 `NativePlayer.lock`
+        // （static，所有 Player 实例共用）。App 长时间在后台被系统冻结时
+        // 事件投递中断，回执永远不来，锁就被永久占住：之后每一首歌的 open
+        // 都排在它后面，表现为「回到前台后一直在加载，切歌也放不出来」。
+        // 关掉后这两处改走同步的 `mpv_command` / `mpv_set_property`，不再
+        // 等回执，锁必然释放；事件循环停摆也不影响命令下发。
+        configuration: const PlayerConfiguration(
+          logLevel: MPVLogLevel.warn,
+          async: false,
+        ),
       ) {
     _wireWindowsMediaControls();
     _tuneNetwork();
