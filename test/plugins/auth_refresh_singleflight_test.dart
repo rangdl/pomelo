@@ -57,4 +57,40 @@ pm.definePlugin({
     // 续期只发生一次（单飞），不是两个请求各刷一次。
     expect(refreshes, 1, reason: '并发续期应合并成一次');
   }, timeout: const Timeout(Duration(minutes: 2)));
+
+  // MusicFree 格式：错误对象同样带 code，宿主要能识别出 AUTH_EXPIRED。
+  const musicFreeSource = r'''
+var expired = 1;
+module.exports = {
+  platform: 'mf-auth',
+  version: '1.0.0',
+  async search() {
+    if (expired > 0) {
+      expired--;
+      var e = new Error('授权已过期');
+      e.code = 'AUTH_EXPIRED';
+      throw e;
+    }
+    return { isEnd: true, data: [{ id: '1', title: '续期后的歌', artist: 'a' }] };
+  },
+  async loginRefresh() {
+    return { status: 'confirmed', credentials: { token: 'new' } };
+  },
+};
+''';
+
+  test('MusicFree 插件的 AUTH_EXPIRED 也能识别并续期', () async {
+    // 回归：MusicFree 调用路径曾只回传 e.message，把 code 丢掉，
+    // 于是这类插件的 AUTH_EXPIRED 永远识别不出来，续期链路形同虚设。
+    final rt = await PomeloPluginRuntime.create();
+    addTearDown(rt.dispose);
+    var refreshes = 0;
+    rt.onAuthRefreshed = (_, _) async => refreshes++;
+    await rt.loadPlugin(musicFreeSource, name: 'mf-auth.js');
+    expect(rt.supportsLoginRefresh, isTrue);
+
+    final result = await rt.search('a');
+    expect(result.data, isNotEmpty);
+    expect(refreshes, 1);
+  }, timeout: const Timeout(Duration(minutes: 2)));
 }

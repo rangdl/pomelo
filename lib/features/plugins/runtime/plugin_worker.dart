@@ -938,7 +938,17 @@ $source
           __lastResult = (r === undefined ? null : r);
         } catch (e) {
           if (globalThis.__invokeGen !== $gen) return;
-          __lastError = (e && e.message) ? e.message : String(e);
+          // 与 PM 路径同构：错误码必须一起回传。
+          //
+          // 原先只记 message，于是 MusicFree 插件抛的 `AUTH_EXPIRED`
+          // 到宿主侧就成了普通字符串，AUTH 自动续期这条链路对它们
+          // 完全失效（永远识别不出该续期）。
+          var hasCode = !!(e && e.code);
+          __lastError = {
+            message: (e && e.message) ? e.message : String(e),
+            code: hasCode ? String(e.code) : 'UPSTREAM_ERROR',
+            retryable: hasCode ? !!(e && e.retryable) : true
+          };
         }
       })();
     ''');
@@ -957,7 +967,15 @@ $source
           'JSON.stringify({r: globalThis.__lastResult, e: globalThis.__lastError})',
         );
         final map = jsonDecode(state.stringResult) as Map<String, dynamic>;
-        if (map['e'] != null) throw StateError('插件方法异常: ${map['e']}');
+        final error = map['e'];
+        if (error is Map) {
+          throw PluginCallException(
+            '${error['message'] ?? '插件方法异常'}',
+            code: error['code'] is String ? error['code'] as String : null,
+            retryable: error['retryable'] == true,
+          );
+        }
+        if (error != null) throw StateError('插件方法异常: $error');
         final value = map['r'];
         if (value is Map && value['__unsupported'] == true) {
           throw UnsupportedError('插件未实现 $method');
