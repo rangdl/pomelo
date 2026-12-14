@@ -91,7 +91,9 @@ class PomeloPluginRuntime {
   )?
   onAuthRefreshed;
 
-  bool _refreshing = false;
+  /// 进行中的续期。并发遇到 AUTH_EXPIRED 时共用同一个 Future，
+  /// 而不是各自失败。
+  Future<bool>? _refreshInFlight;
 
   /// 创建实例：拉取 fetch polyfill 后启动插件 worker。
   static Future<PomeloPluginRuntime> create({
@@ -294,8 +296,7 @@ class PomeloPluginRuntime {
       final canRefresh =
           method != 'loginRefresh' &&
           e.code == 'AUTH_EXPIRED' &&
-          supportsLoginRefresh &&
-          !_refreshing;
+          supportsLoginRefresh;
       if (!canRefresh) rethrow;
       final refreshed = await _refreshAuth(timeout);
       if (!refreshed) rethrow;
@@ -318,9 +319,18 @@ class PomeloPluginRuntime {
   }
 
   /// 用插件实现的 `loginRefresh` 续期，成功后回灌 JS 状态并持久化。
-  Future<bool> _refreshAuth(Duration timeout) async {
-    if (_refreshing) return false;
-    _refreshing = true;
+  ///
+  /// **单飞**：并发调用里第一个触发续期的请求真正去刷新，其余请求等同一个
+  /// Future 的结果。原来的实现用 `bool _refreshing` 做互斥，并发方看到
+  /// 别人正在刷新就 `return false`，于是「续期其实成功了，但它自己的
+  /// AUTH_EXPIRED 仍被重抛」——批量取链时会出现随机几首失败。
+  Future<bool> _refreshAuth(Duration timeout) {
+    return _refreshInFlight ??= _doRefreshAuth(timeout).whenComplete(() {
+      _refreshInFlight = null;
+    });
+  }
+
+  Future<bool> _doRefreshAuth(Duration timeout) async {
     try {
       final raw = await _invokeRaw('loginRefresh', const [{}], timeout);
       final map = raw is Map ? raw.cast<String, dynamic>() : null;
@@ -343,8 +353,6 @@ class PomeloPluginRuntime {
         exception: e,
       );
       return false;
-    } finally {
-      _refreshing = false;
     }
   }
 
