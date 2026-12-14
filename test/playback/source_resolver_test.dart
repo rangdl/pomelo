@@ -33,12 +33,7 @@ void main() {
     title: title,
     artists: [artist],
     trackSources: [
-      TrackSource(
-        id: id,
-        pluginId: pluginId,
-        sourceKey: sourceKey,
-        idSpace: SourceIdSpace.shared,
-      ),
+      TrackSource(id: id, pluginId: pluginId, sourceKey: sourceKey),
     ],
   );
 
@@ -65,19 +60,12 @@ void main() {
       );
     });
 
-    test('私有源：不同插件的同名曲目不会撞键', () {
+    test('无 sourceKey 的来源：不同插件的同名曲目不会撞键', () {
       Track private(String pluginId) => Track(
         id: 't1',
         title: '歌名',
         artists: const ['歌手'],
-        trackSources: [
-          TrackSource(
-            id: 't1',
-            pluginId: pluginId,
-            sourceKey: 'kw',
-            idSpace: SourceIdSpace.private,
-          ),
-        ],
+        trackSources: [TrackSource(id: 't1', pluginId: pluginId)],
       );
       expect(
         resolver.mediaKey(private('p1'), AudioQuality.high),

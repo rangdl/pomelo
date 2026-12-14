@@ -654,7 +654,6 @@ class PluginRepository {
               p.canProvideMediaSource &&
               !p.disableResolve &&
               p.id != excludeId &&
-              (!p.isPm || p.isSharedSourceKey(sourceKey)) &&
               effectiveSourceKeys(p).contains(sourceKey),
         )
         .toList();

@@ -100,7 +100,6 @@ class TrackLibraryRepository {
           id: r.sourceId,
           pluginId: r.pluginId,
           sourceKey: r.sourceKey,
-          idSpace: _idSpaceOf(r),
           raw: _decodeRaw(r.raw),
           variants: bySource[r.id] ?? const <TrackVariant>[],
         ),
@@ -562,15 +561,6 @@ class TrackLibraryRepository {
       releaseDate: row.releaseDate,
       trackSources: sources,
     );
-  }
-
-  static SourceIdSpace _idSpaceOf(TrackSourceRow row) {
-    final key = row.sourceKey;
-    if (key == null || key.isEmpty) return SourceIdSpace.private;
-    // PM 的 sourceKey 一律视为共享；MusicFree / LX 没有 sourceKey。
-    return row.pluginId.startsWith('lx:')
-        ? SourceIdSpace.shared
-        : SourceIdSpace.shared;
   }
 
   static Map<String, Object?> _decodeRaw(String text) {

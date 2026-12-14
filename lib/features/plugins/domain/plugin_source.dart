@@ -6,17 +6,11 @@ class PluginSource {
     required this.key,
     required this.name,
     this.qualities = const [],
-    this.idSpace = 'private',
   });
 
   final String key;
   final String name;
   final List<String> qualities;
-
-  /// `shared` 表示该 key 是公共命名空间；`private`（缺省）表示私域。
-  final String idSpace;
-
-  bool get isShared => idSpace == 'shared';
 
   static PluginSource? fromJson(dynamic raw) {
     if (raw is! Map) return null;
@@ -27,7 +21,6 @@ class PluginSource {
       name: '${raw['name'] ?? key}'.trim(),
       qualities:
           (raw['qualities'] as List?)?.map((e) => '$e').toList() ?? const [],
-      idSpace: raw['idSpace'] == 'shared' ? 'shared' : 'private',
     );
   }
 
@@ -35,6 +28,5 @@ class PluginSource {
     'key': key,
     'name': name,
     'qualities': qualities,
-    'idSpace': idSpace,
   };
 }

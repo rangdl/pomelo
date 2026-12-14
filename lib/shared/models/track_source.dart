@@ -8,18 +8,6 @@
 /// 其它代码需要通过 `compat/track_adapter.dart` 的 payload 函数还原它。
 library;
 
-/// 音源 key 的命名空间。
-///
-/// 只有 PM 插件有真实的值；MusicFree / LX 的条目不带 `sourceKey`，
-/// identity 走「插件私有」分支。
-enum SourceIdSpace {
-  /// 公共命名空间：同一 sourceKey 在不同插件间视为同一份曲目 id。
-  shared,
-
-  /// 插件私有：sourceKey 只在本插件内有意义。
-  private,
-}
-
 /// 一个音质档位的描述。
 ///
 /// 档位统一为 `128k / 320k / flac / flac24bit`；MusicFree 的
@@ -159,7 +147,6 @@ class TrackSource {
     required this.id,
     this.pluginId,
     this.sourceKey,
-    this.idSpace = SourceIdSpace.private,
     this.raw = const <String, Object?>{},
     this.variants = const <TrackVariant>[],
   });
@@ -173,9 +160,6 @@ class TrackSource {
   /// 音源标识；MusicFree / LX 为空。
   final String? sourceKey;
 
-  /// sourceKey 的命名空间。PM 插件的 `shared` 源可跨插件命中同一首歌。
-  final SourceIdSpace idSpace;
-
   /// 插件原始条目。
   ///
   /// **可丢弃**：反序列化失败、插件版本不匹配时可以置空，此时该来源仍可展示，
@@ -188,19 +172,17 @@ class TrackSource {
 
   /// 宿主去重键：完全由本来源自己的字段拼出，不查插件、不落盘。
   ///
-  /// - PM 共享源：`kg:123` —— 多个声明 `kg@shared` 的插件视为同一首；
-  /// - PM 私有源：`<pluginId>:kg:123`；
-  /// - MusicFree / LX：`<pluginId>:123`。
+  /// 规则只有一条：**`sourceKey` 一致即视为同一份曲目 id**，与插件格式无关。
+  ///
+  /// - 有 `sourceKey`：`kg:123` —— 多个声明 `kg` 的插件视为同一首；
+  /// - 没有 `sourceKey`（MusicFree / LX）：`<pluginId>:123`，插件内隔离。
   String get identity {
     if (id.isEmpty) return '';
     final key = sourceKey;
-    final hasKey = key != null && key.isNotEmpty;
-    if (hasKey && idSpace == SourceIdSpace.shared) return '$key:$id';
+    if (key != null && key.isNotEmpty) return '$key:$id';
     final plugin = pluginId;
-    if (plugin != null && plugin.isNotEmpty) {
-      return hasKey ? '$plugin:$key:$id' : '$plugin:$id';
-    }
-    return hasKey ? '$key:$id' : id;
+    if (plugin != null && plugin.isNotEmpty) return '$plugin:$id';
+    return id;
   }
 
   /// 按用户偏好挑一个可用档位；没有匹配的档位时返回 null。
@@ -218,14 +200,12 @@ class TrackSource {
     String? id,
     String? pluginId,
     String? sourceKey,
-    SourceIdSpace? idSpace,
     Map<String, Object?>? raw,
     List<TrackVariant>? variants,
   }) => TrackSource(
     id: id ?? this.id,
     pluginId: pluginId ?? this.pluginId,
     sourceKey: sourceKey ?? this.sourceKey,
-    idSpace: idSpace ?? this.idSpace,
     raw: raw ?? this.raw,
     variants: variants ?? this.variants,
   );
@@ -234,7 +214,6 @@ class TrackSource {
     'id': id,
     if (pluginId != null) 'pluginId': pluginId,
     if (sourceKey != null) 'sourceKey': sourceKey,
-    'idSpace': idSpace.name,
     'raw': raw,
     if (variants.isNotEmpty) 'variants': [for (final v in variants) v.toJson()],
   };
@@ -251,9 +230,6 @@ class TrackSource {
       id: id,
       pluginId: pluginId.isEmpty ? null : pluginId,
       sourceKey: sourceKey.isEmpty ? null : sourceKey,
-      idSpace: raw['idSpace'] == 'shared'
-          ? SourceIdSpace.shared
-          : SourceIdSpace.private,
       raw: rawPayload is Map
           ? <String, Object?>{
               for (final entry in rawPayload.entries)

@@ -36,7 +36,6 @@ void main() {
         id: sourceId,
         pluginId: pluginId,
         sourceKey: sourceKey,
-        idSpace: SourceIdSpace.shared,
         raw: {'id': sourceId},
         variants: const [
           TrackVariant(qualityKey: kQuality320k, bitrate: 320, format: 'mp3'),
@@ -158,6 +157,56 @@ void main() {
     );
     expect(again.kind, MatchKind.exact);
     expect(again.track.id, first.track.id);
+  });
+
+  /// identity 是计算属性，入库前与读回后必须给出同一个值。
+  ///
+  /// 回归：读回来源时曾用一条与入库侧不一致的规则重算命名空间，
+  /// 让读回后的 identity 与入库前不一致——同一首歌在「搜索结果」与「库内曲目」之间
+  /// 变成两个身份，收藏/历史去重与切源全部失配。
+  ///
+  /// 现在 identity 只由 `sourceKey` 是否非空决定（见 docs/local-library-plan.md §2.2），
+  /// 与插件格式无关，也就不存在读回时猜错的可能。这里守住的是这个不变量本身。
+  group('来源 identity 往返一致', () {
+    Track sourceTrack({
+      required String pluginId,
+      required String sourceKey,
+      String sourceId = 'abc',
+    }) => Track(
+      id: sourceId,
+      title: '晴天',
+      artists: const ['周杰伦'],
+      trackSources: [
+        TrackSource(
+          id: sourceId,
+          pluginId: pluginId,
+          sourceKey: sourceKey.isEmpty ? null : sourceKey,
+          raw: {'id': sourceId},
+        ),
+      ],
+    );
+
+    test('带 sourceKey：无论插件 id 形态，往返都是 sourceKey:id', () async {
+      for (final pluginId in ['pm.1a2b3c4d', 'lx:kw', 'mf.foo']) {
+        final input = sourceTrack(pluginId: pluginId, sourceKey: 'kw');
+        expect(input.identity, 'kw:abc', reason: '入库前：$pluginId');
+
+        final saved = await repo.save(input);
+        final loaded = await repo.loadTrack(int.parse(saved.track.id));
+
+        expect(loaded!.identity, 'kw:abc', reason: '读回后：$pluginId');
+      }
+    });
+
+    test('无 sourceKey：往返都是 pluginId:id', () async {
+      final input = sourceTrack(pluginId: 'pm.1a2b3c4d', sourceKey: '');
+      expect(input.identity, 'pm.1a2b3c4d:abc');
+
+      final saved = await repo.save(input);
+      final loaded = await repo.loadTrack(int.parse(saved.track.id));
+
+      expect(loaded!.identity, 'pm.1a2b3c4d:abc');
+    });
   });
 
   test('清空历史不影响曲目与收藏', () async {

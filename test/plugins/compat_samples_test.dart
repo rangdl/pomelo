@@ -40,7 +40,6 @@ void main() {
         platform: 'tx',
         primarySourceKey: 'tx',
         isPm: true,
-        sharedSourceKeys: {'tx'},
       );
       final track = trackFromPlugin(const {
         'id': 's1',
@@ -78,7 +77,7 @@ void main() {
         'source': 'tx',
       }, origin: origin);
 
-      // 规则已简化：PM 的 sourceKey 一律视为共享，不再按 idSpace 分叉。
+      // sourceKey 非空即共享，与插件格式无关。
       expect(track.identity, 'tx:s2');
     });
   });

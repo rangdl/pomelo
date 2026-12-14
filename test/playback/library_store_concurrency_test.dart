@@ -19,14 +19,7 @@ class _FakePathProvider extends PathProviderPlatform {
 Track track(String id) => Track(
   id: id,
   title: id,
-  trackSources: [
-    TrackSource(
-      id: id,
-      pluginId: 'p',
-      sourceKey: 'kw',
-      idSpace: SourceIdSpace.shared,
-    ),
-  ],
+  trackSources: [TrackSource(id: id, pluginId: 'p', sourceKey: 'kw')],
 );
 
 void main() {

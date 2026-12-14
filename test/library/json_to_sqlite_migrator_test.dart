@@ -55,7 +55,6 @@ void main() {
               'id': 'abc',
               'pluginId': 'pm.kugou',
               'sourceKey': 'kg',
-              'idSpace': 'shared',
               'raw': {'hash': 'abc'},
               'variants': [
                 {'qualityKey': '320k', 'bitrate': 320, 'format': 'mp3'},

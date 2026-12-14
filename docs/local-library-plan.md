@@ -578,7 +578,7 @@ enum SourceState {
   active,         // 插件存在且启用
   pluginMissing,  // 插件已卸载
   pluginDisabled, // 插件存在但被禁用
-  invalid,        // 插件更新后 sourceKey / idSpace 与记录不符
+  invalid,        // 插件更新后 sourceKey 与记录不符
 }
 
 SourceState stateOf(TrackSource source, List<PluginRecord> plugins) {

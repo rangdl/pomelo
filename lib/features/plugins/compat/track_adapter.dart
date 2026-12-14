@@ -14,7 +14,6 @@ class TrackOrigin {
     required this.platform,
     this.primarySourceKey,
     this.isPm = false,
-    this.sharedSourceKeys = const <String>{},
   });
 
   /// 宿主内稳定的插件 id。
@@ -26,14 +25,11 @@ class TrackOrigin {
   /// 插件的主音源 key；聚合插件为空。
   final String? primarySourceKey;
 
-  /// 是否 PM 插件：决定 identity 的命名空间。
+  /// 是否 PM 插件。
   ///
-  /// MusicFree / LX 条目不带 `sourceKey`，identity 走 `pluginId:id`；
-  /// PM 插件一律带 `sourceKey`，identity 走 `sourceKey:id`。
+  /// 仅用于判定「来源是否由宿主生成」，**不参与 identity 计算**：
+  /// identity 只看 `sourceKey` 是否非空（见 [TrackSource.identity]）。
   final bool isPm;
-
-  /// PM 声明的公共命名空间音源。
-  final Set<String> sharedSourceKeys;
 
   factory TrackOrigin.of(PluginRecord plugin) {
     return TrackOrigin(
@@ -41,10 +37,6 @@ class TrackOrigin {
       platform: plugin.platform,
       primarySourceKey: source_keys.primarySourceKey(plugin),
       isPm: plugin.isPm,
-      sharedSourceKeys: {
-        for (final source in plugin.sources)
-          if (source.isShared) source.key,
-      },
     );
   }
 }
@@ -73,12 +65,6 @@ Track trackFromPlugin(Map raw, {required TrackOrigin origin}) {
         id: id,
         pluginId: pluginId,
         sourceKey: sourceKey,
-        // PM 插件的 sourceKey 一律视为共享命名空间（用户已确认：同 sourceKey
-        // 的不同插件认为 id 语义一致）；MusicFree / LX 没有 sourceKey，
-        // identity 走 pluginId:id，命名空间无意义。
-        idSpace: origin.isPm && sourceKey != null && sourceKey.isNotEmpty
-            ? SourceIdSpace.shared
-            : SourceIdSpace.private,
         raw: {...asStringMap(raw), 'platform': origin.platform},
         variants: variantsOf(raw),
       ),
@@ -148,16 +134,9 @@ Track trackFromJson(Map json) {
   final raw = json['raw'];
   final pluginId = textOf(json['pluginId']);
   final sourceKey = textOf(json['sourceKey']);
-  final identity = textOf(json['identity']);
   final id = textOf(json['id']);
-  // 旧格式没存 idSpace：identity 形如 `kg:123`（即 sourceKey:id）说明
-  // 它是共享源，否则是私有。
-  final idSpace =
-      sourceKey.isNotEmpty &&
-          identity.startsWith('$sourceKey:') &&
-          identity != ''
-      ? SourceIdSpace.shared
-      : SourceIdSpace.private;
+  // 旧格式里落盘的 `identity` 直接忽略：identity 现在是计算属性，
+  // 由 `(sourceKey, id)` 或 `(pluginId, id)` 现算（见 docs/local-library-plan.md §2.2）。
   return Track(
     id: id,
     title: textOf(json['title']),
@@ -176,7 +155,6 @@ Track trackFromJson(Map json) {
               id: id,
               pluginId: pluginId.isEmpty ? null : pluginId,
               sourceKey: sourceKey.isEmpty ? null : sourceKey,
-              idSpace: idSpace,
               raw: raw is Map ? asStringMap(raw) : const <String, Object?>{},
               variants: _legacyVariants(json),
             ),
@@ -215,14 +193,7 @@ Track trackFromLegacy(Map json) {
   final sourceKey = textOf(json['_sourceKey']).isNotEmpty
       ? textOf(json['_sourceKey'])
       : textOf(json['lxSource']);
-  final identity = textOf(json['_identity']);
   final id = textOf(json['id']);
-  final idSpace =
-      sourceKey.isNotEmpty &&
-          identity.startsWith('$sourceKey:') &&
-          identity != ''
-      ? SourceIdSpace.shared
-      : SourceIdSpace.private;
   return Track(
     id: id,
     title: stripMarkup(firstText(json, const ['title', 'name'])),
@@ -239,7 +210,6 @@ Track trackFromLegacy(Map json) {
               id: id,
               pluginId: pluginId.isEmpty ? null : pluginId,
               sourceKey: sourceKey.isEmpty ? null : sourceKey,
-              idSpace: idSpace,
               raw: item,
               variants: _legacyVariants(json),
             ),

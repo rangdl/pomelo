@@ -238,9 +238,6 @@ class PluginRecord {
     return null;
   }
 
-  /// 某音源 key 是否为公共命名空间。
-  bool isSharedSourceKey(String key) => sourceOf(key)?.isShared == true;
-
   /// 主源 key（PM 取第一个声明源）。
   String? get primarySourceKey => sources.isNotEmpty ? sources.first.key : null;
 

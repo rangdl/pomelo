@@ -16,24 +16,13 @@ void main() {
         id: '42',
         pluginId: 'pm.kugou',
         sourceKey: 'kg',
-        idSpace: SourceIdSpace.shared,
       );
       expect(source.identity, 'kg:42');
     });
 
     test('同 sourceKey 的两个 PM 插件得到同一个 identity', () {
-      const a = TrackSource(
-        id: '42',
-        pluginId: 'pm.kugou-a',
-        sourceKey: 'kg',
-        idSpace: SourceIdSpace.shared,
-      );
-      const b = TrackSource(
-        id: '42',
-        pluginId: 'pm.kugou-b',
-        sourceKey: 'kg',
-        idSpace: SourceIdSpace.shared,
-      );
+      const a = TrackSource(id: '42', pluginId: 'pm.kugou-a', sourceKey: 'kg');
+      const b = TrackSource(id: '42', pluginId: 'pm.kugou-b', sourceKey: 'kg');
       expect(a.identity, b.identity);
     });
 
@@ -42,14 +31,15 @@ void main() {
       expect(source.identity, 'mf.foo:abc');
     });
 
-    test('PM 私有源：带插件 id 前缀', () {
+    test('有 sourceKey 就是共享：不区分插件格式与来源声明', () {
+      // 规则只有一条（docs/local-library-plan.md §2.2）：sourceKey 非空即共享。
+      // 插件在 sources[] 里声明的 shared/private 只影响兜底选源，不影响 identity。
       const source = TrackSource(
         id: 'abc',
         pluginId: 'pm.bar',
         sourceKey: 'demo',
-        idSpace: SourceIdSpace.private,
       );
-      expect(source.identity, 'pm.bar:demo:abc');
+      expect(source.identity, 'demo:abc');
     });
 
     test('id 为空时 identity 为空串', () {
@@ -111,7 +101,6 @@ void main() {
             id: 'abc',
             pluginId: 'pm.kugou',
             sourceKey: 'kg',
-            idSpace: SourceIdSpace.shared,
             raw: {'hash': 'abc'},
             variants: [
               TrackVariant(
@@ -142,8 +131,7 @@ void main() {
         'raw': {'hash': 'abc'},
       });
       expect(restored.trackSources.length, 1);
-      // 旧 identity 形如 `kg:abc`，据此反推为共享源。
-      expect(restored.primarySource!.idSpace, SourceIdSpace.shared);
+      // 旧格式落盘的 `identity` 被忽略：identity 现在由 sourceKey 现算。
       expect(restored.identity, 'kg:abc');
     });
 
@@ -167,12 +155,7 @@ void main() {
         artists: ['周杰伦'],
         album: '叶惠美',
         trackSources: [
-          TrackSource(
-            id: 'abc',
-            pluginId: 'pm.kugou',
-            sourceKey: 'kg',
-            idSpace: SourceIdSpace.shared,
-          ),
+          TrackSource(id: 'abc', pluginId: 'pm.kugou', sourceKey: 'kg'),
         ],
       );
       const incoming = Track(
@@ -182,12 +165,7 @@ void main() {
         album: '', // 空，应被 base 的「叶惠美」保留
         duration: Duration(seconds: 269), // base 没有，应补上
         trackSources: [
-          TrackSource(
-            id: 'xyz',
-            pluginId: 'pm.qq',
-            sourceKey: 'tx',
-            idSpace: SourceIdSpace.shared,
-          ),
+          TrackSource(id: 'xyz', pluginId: 'pm.qq', sourceKey: 'tx'),
         ],
       );
       final merged = base.mergeWith(incoming);
@@ -205,24 +183,14 @@ void main() {
         id: '1',
         title: '晴天',
         trackSources: [
-          TrackSource(
-            id: 'abc',
-            pluginId: 'pm.kugou',
-            sourceKey: 'kg',
-            idSpace: SourceIdSpace.shared,
-          ),
+          TrackSource(id: 'abc', pluginId: 'pm.kugou', sourceKey: 'kg'),
         ],
       );
       const dup = Track(
         id: '1',
         title: '晴天',
         trackSources: [
-          TrackSource(
-            id: 'abc',
-            pluginId: 'pm.kugou-2',
-            sourceKey: 'kg',
-            idSpace: SourceIdSpace.shared,
-          ),
+          TrackSource(id: 'abc', pluginId: 'pm.kugou-2', sourceKey: 'kg'),
         ],
       );
       expect(base.mergeWith(dup).trackSources.length, 1);

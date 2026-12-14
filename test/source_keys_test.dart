@@ -129,7 +129,7 @@ void main() {
   });
 
   group('PM identity', () {
-    PluginRecord pmPlugin({String id = 'pm.a', String idSpace = 'shared'}) {
+    PluginRecord pmPlugin({String id = 'pm.a'}) {
       return PluginRecord(
         id: id,
         name: id,
@@ -138,11 +138,11 @@ void main() {
         source: '',
         format: PluginFormat.pm,
         sourceKeys: const ['demo'],
-        sources: [PluginSource(key: 'demo', name: 'Demo', idSpace: idSpace)],
+        sources: const [PluginSource(key: 'demo', name: 'Demo')],
       );
     }
 
-    test('shared 源：identity = sourceKey:id，可跨插件合并', () {
+    test('带 sourceKey：identity = sourceKey:id，可跨插件合并', () {
       final track = trackFromPlugin({
         'id': '42',
         'title': 'a',
@@ -151,15 +151,14 @@ void main() {
       expect(track.identity, 'demo:42');
     });
 
-    test('PM 源不区分 shared/private：identity 一律 sourceKey:id', () {
-      // 规则已简化（见 docs/local-library-plan.md §2.2）：PM 插件的 sourceKey
-      // 一律视为共享命名空间，同 sourceKey 的不同插件认为 id 语义一致。
-      // 因此 private 源也得到 `demo:42`，不再带插件前缀。
+    test('同 sourceKey 的不同 PM 插件得到同一个 identity', () {
+      // 规则（docs/local-library-plan.md §2.2）：sourceKey 非空即共享，
+      // 与插件格式、来源声明都无关。
       final track = trackFromPlugin({
         'id': '42',
         'title': 'a',
         'source': 'demo',
-      }, origin: TrackOrigin.of(pmPlugin(id: 'pm.b', idSpace: 'private')));
+      }, origin: TrackOrigin.of(pmPlugin(id: 'pm.b')));
       expect(track.identity, 'demo:42');
     });
 

@@ -82,7 +82,6 @@ void main() {
     expect(definition.capabilities, contains('playback'));
     expect(definition.permissions, contains('network'));
     expect(definition.sources.single.key, 'demo');
-    expect(definition.sources.single.isShared, isTrue);
     expect(definition.searchTypes, contains('music'));
     expect(definition.settingsSchema.length, 3);
 

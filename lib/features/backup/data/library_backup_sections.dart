@@ -552,7 +552,6 @@ class LibraryBackupSections {
             id: s.sourceId,
             pluginId: s.pluginId,
             sourceKey: s.sourceKey,
-            idSpace: SourceIdSpace.shared,
             raw: _decodeMap(s.raw) ?? const {},
             variants: bySource[s.id] ?? const <TrackVariant>[],
           ),
