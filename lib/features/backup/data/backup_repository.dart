@@ -479,8 +479,22 @@ class BackupRepository {
   /// 字体与插件存储目录仍从文件快照复制。
   Future<void> _rollbackSections(List<String> sectionKeys) async {
     final snapRoot = await _snapshotDir();
+    // 只回滚真正失败的那几项。
+    //
+    // 原来无条件调 `library.restoreSnapshot(...)`，而它恢复的是全部四个
+    // section——只失败「字体」时，用户刚刚成功恢复的收藏、历史、插件、
+    // 播放也会被一起退回旧状态，等于恢复了又撤销。
+    final libraryKeys = sectionKeys
+        .where(
+          (k) =>
+              k == BackupSection.favorites.key ||
+              k == BackupSection.history.key ||
+              k == BackupSection.plugins.key ||
+              k == BackupSection.playback.key,
+        )
+        .toSet();
     final library = _library;
-    if (library != null) {
+    if (library != null && libraryKeys.isNotEmpty) {
       final snapFile = File(
         '${snapRoot.path}${Platform.pathSeparator}$_librarySnapshotName',
       );
@@ -490,7 +504,7 @@ class BackupRepository {
           if (decoded is Map) {
             await library.restoreSnapshot(<String, dynamic>{
               for (final e in decoded.entries) '${e.key}': e.value,
-            });
+            }, only: libraryKeys);
           }
         } catch (e) {
           AppLogger.instance.warn(

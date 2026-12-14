@@ -245,23 +245,37 @@ class LibraryBackupSections {
   /// 用快照覆盖回库（尽力而为，逐项 try）。
   ///
   /// 收藏与历史一起恢复（两者共享 `tracks` 表，见 [importLibrary]）。
-  Future<void> restoreSnapshot(Map<String, dynamic> snapshot) async {
+  ///
+  /// [only] 限定这次要回滚的 section（`favorite` / `history` / `plugins` /
+  /// `playback`）。为 null 表示全部——启动前的整份回滚用这个。
+  /// **部分恢复失败时务必传具体集合**：不传会把用户已经成功恢复的其它
+  /// section 一并退回旧状态。
+  Future<void> restoreSnapshot(
+    Map<String, dynamic> snapshot, {
+    Set<String>? only,
+  }) async {
+    bool wanted(String key) => only == null || only.contains(key);
+
     final favorites = snapshot['favorites'];
     final historyEntries = snapshot['history'];
-    if (favorites is List || historyEntries is List) {
-      await _tryRestore(
-        () => importLibrary(
-          favorites: favorites is List ? favorites : null,
-          history: historyEntries is List ? historyEntries : null,
-        ),
-      );
+    // 收藏与历史共享 tracks 表，只要其中一个要回滚就一起走 importLibrary，
+    // 否则另一个 kind 的曲目会被当成孤儿删掉。
+    if (wanted(favorite) || wanted(history)) {
+      if (favorites is List || historyEntries is List) {
+        await _tryRestore(
+          () => importLibrary(
+            favorites: favorites is List ? favorites : null,
+            history: historyEntries is List ? historyEntries : null,
+          ),
+        );
+      }
     }
     final plugins = snapshot['plugins'];
-    if (plugins is List) {
+    if (wanted('plugins') && plugins is List) {
       await _tryRestore(() => importPlugins(plugins));
     }
     final playback = snapshot['playback'];
-    if (playback is Map) {
+    if (wanted('playback') && playback is Map) {
       await _tryRestore(
         () => importPlayback(Map<String, dynamic>.from(playback)),
       );
