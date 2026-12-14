@@ -938,6 +938,9 @@ class MediaProxyServer {
       url: remoteUrl,
       cacheId: entry.cacheId,
       headers: headers,
+      // cacheKey 必须带上：_proxyAudio 靠它上报链接过期进度并回调
+      // onLinkExpired。漏传时 entry.cacheKey 恒为 null，两件事都不会发生。
+      cacheKey: cacheKey,
     );
     final expired = await _proxyAudio(request, resolvedEntry, file);
     // 链接过期：就地淘汰缓存并重新取链（可能走兜底），对播放器透明。
@@ -952,6 +955,7 @@ class MediaProxyServer {
         url: retried.url,
         cacheId: entry.cacheId,
         headers: retried.headers,
+        cacheKey: cacheKey,
       );
       // 第二次仍过期就不再重试（避免死循环），直接让播放器拿到 404，
       // 否则这条响应永远不会被关闭，iOS 上会不断泄漏文件句柄。
