@@ -344,7 +344,7 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
       }
     }
     ref.invalidate(_hasPasswordProvider);
-    if (mounted) TopToast.show('已保存连接配置');
+    if (mounted) TopToast.success('已保存连接配置');
   }
 
   Future<void> _testConnection() async {
@@ -358,7 +358,7 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
     setState(() => _busy = true);
     try {
       await _service(config, pwd).testConnection();
-      if (mounted) TopToast.show('连接成功');
+      if (mounted) TopToast.success('连接成功');
     } catch (e) {
       if (mounted) TopToast.error('连接失败：${_msg(e)}');
     } finally {
@@ -385,7 +385,7 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
         setState(() {
           _lastResult = '上次备份：${bundle.contains.length} 项 · ${_formatNow()}';
         });
-        TopToast.show('备份成功');
+        TopToast.success('备份成功');
       }
     } catch (e) {
       if (mounted) TopToast.error('备份失败：${_msg(e)}');
@@ -459,7 +459,7 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
               '上次恢复：成功 ${result.written.length} 项 / 失败 ${result.failed.length} 项 · ${_formatNow()}',
         );
       } else {
-        TopToast.show('已恢复 ${result.written.length} 项，请重启应用');
+        TopToast.success('已恢复 ${result.written.length} 项，请重启应用');
         setState(
           () =>
               _lastResult = '上次恢复：${result.written.length} 项 · ${_formatNow()}',

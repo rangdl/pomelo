@@ -59,7 +59,7 @@ class _PluginManagerScreenState extends ConsumerState<PluginManagerScreen> {
       await action();
       ref.invalidate(pluginListProvider);
     } catch (e) {
-      if (mounted) _toast('失败: $e');
+      if (mounted) _toast('失败: $e', isError: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -71,24 +71,32 @@ class _PluginManagerScreenState extends ConsumerState<PluginManagerScreen> {
       await action();
       ref.invalidate(pluginListProvider);
     } catch (e) {
-      if (mounted) _toast('失败: $e');
+      if (mounted) _toast('失败: $e', isError: true);
     }
   }
 
-  void _toast(String message) => TopToast.show(message);
+  void _toast(String message, {bool isError = false, bool isSuccess = false}) {
+    if (isError) {
+      TopToast.error(message);
+    } else if (isSuccess) {
+      TopToast.success(message);
+    } else {
+      TopToast.info(message);
+    }
+  }
 
   /// 更新地址未必是 JS 直链（可能是发布页/仓库/主页），统一支持浏览器打开。
   Future<void> _openInBrowser(String url) async {
     final uri = Uri.tryParse(url);
     if (uri == null || !(uri.isScheme('http') || uri.isScheme('https'))) {
-      _toast('更新地址无效: $url');
+      _toast('更新地址无效: $url', isError: true);
       return;
     }
     try {
       final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
-      if (!ok) _toast('无法打开浏览器');
+      if (!ok) _toast('无法打开浏览器', isError: true);
     } catch (e) {
-      _toast('无法打开浏览器: $e');
+      _toast('无法打开浏览器: $e', isError: true);
     }
   }
 
@@ -99,7 +107,7 @@ class _PluginManagerScreenState extends ConsumerState<PluginManagerScreen> {
       update = await repo.checkUpdate(plugin);
     } catch (e) {
       if (mounted) {
-        _toast('检查更新失败: $e（可尝试"在浏览器打开更新地址"）');
+        _toast('检查更新失败: $e（可尝试"在浏览器打开更新地址"）', isError: true);
       }
       if (mounted) setState(() => _busy = false);
       return;
@@ -144,7 +152,7 @@ class _PluginManagerScreenState extends ConsumerState<PluginManagerScreen> {
         fallbackName: plugin.platform,
       );
       ref.invalidate(pluginRuntimeProvider(r.id));
-      if (mounted) _toast('已更新: ${plugin.displayName}');
+      if (mounted) _toast('已更新: ${plugin.displayName}', isSuccess: true);
     });
   }
 
@@ -201,7 +209,7 @@ class _PluginManagerScreenState extends ConsumerState<PluginManagerScreen> {
       await repo.moveTo(oldIndex, newIndex);
       ref.invalidate(pluginListProvider);
     } catch (e) {
-      if (mounted) _toast('排序失败: $e');
+      if (mounted) _toast('排序失败: $e', isError: true);
     }
   }
 

@@ -138,7 +138,7 @@ class FavoriteButton extends ConsumerWidget {
       onPressed: () async {
         final nowFav = await ref.read(favoritesProvider.notifier).toggle(item);
         if (context.mounted) {
-          TopToast.show(nowFav ? '已收藏' : '已取消收藏');
+          TopToast.success(nowFav ? '已收藏' : '已取消收藏');
         }
       },
     );

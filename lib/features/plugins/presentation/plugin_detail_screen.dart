@@ -196,8 +196,7 @@ class _PluginDetailScreenState extends ConsumerState<PluginDetailScreen> {
       await _run((repo) => repo.clearAuth(plugin.id));
       ref.invalidate(pluginRuntimeProvider(plugin.id));
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('已退出登录')));
+      TopToast.success('已退出登录');
       return;
     }
 
@@ -212,8 +211,7 @@ class _PluginDetailScreenState extends ConsumerState<PluginDetailScreen> {
     );
     ref.invalidate(pluginRuntimeProvider(plugin.id));
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('登录成功')));
+    TopToast.success('登录成功');
   }
 
   @override

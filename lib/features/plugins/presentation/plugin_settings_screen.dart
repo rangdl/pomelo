@@ -119,7 +119,7 @@ class _PluginSettingsScreenState extends ConsumerState<PluginSettingsScreen> {
       // 设置影响插件初始化，重载运行时后才会生效。
       ref.invalidate(pluginRuntimeProvider(widget.pluginId));
       if (!mounted) return;
-      TopToast.show('已保存');
+      TopToast.success('已保存');
       Navigator.of(context).pop();
     } catch (e) {
       if (mounted) TopToast.error('保存失败：$e');

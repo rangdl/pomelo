@@ -38,7 +38,7 @@ class _PluginAbilitiesScreenState extends ConsumerState<PluginAbilitiesScreen> {
           .run(plugin)
           .timeout(const Duration(seconds: 60));
       ref.read(pluginCheckResultsProvider.notifier).put(report);
-      TopToast.show(
+      TopToast.success(
         '${plugin.displayName}：${report.passed}/${report.total} 项可用',
       );
     } catch (e) {

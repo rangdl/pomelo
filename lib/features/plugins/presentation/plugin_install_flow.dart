@@ -48,7 +48,15 @@ class PluginInstallFlow {
     importController.dispose();
   }
 
-  void _toast(String message) => TopToast.show(message);
+  void _toast(String message, {bool isError = false, bool isSuccess = false}) {
+    if (isError) {
+      TopToast.error(message);
+    } else if (isSuccess) {
+      TopToast.success(message);
+    } else {
+      TopToast.info(message);
+    }
+  }
 
   /// 从本地文件安装插件脚本（.js / .txt）。
   ///
@@ -68,7 +76,7 @@ class PluginInstallFlow {
     try {
       file = await openFile(acceptedTypeGroups: const [typeGroup]);
     } catch (e) {
-      _toast('打开文件选择器失败: $e');
+      _toast('打开文件选择器失败: $e', isError: true);
       return;
     }
     if (file == null) return;
@@ -77,7 +85,7 @@ class PluginInstallFlow {
     try {
       source = await file.readAsString();
     } catch (e) {
-      _toast('读取文件失败: $e');
+      _toast('读取文件失败: $e', isError: true);
       return;
     }
     final base = file.name.replaceAll(
@@ -129,7 +137,7 @@ class PluginInstallFlow {
                 '',
               ),
       );
-      if (r != null) _toast('已安装${_typeOf(r)}: ${r.name}');
+      if (r != null) _toast('已安装${_typeOf(r)}: ${r.name}', isSuccess: true);
     });
   }
 
@@ -203,13 +211,13 @@ class PluginInstallFlow {
       tracks = await ref.read(playerActionsProvider).importShared(url.trim());
     } catch (e) {
       onBusy(false);
-      _toast('导入失败: $e');
+      _toast('导入失败: $e', isError: true);
       return;
     }
     onBusy(false);
 
     if (tracks.isEmpty) {
-      _toast('没有插件能导入该链接');
+      _toast('没有插件能导入该链接', isError: true);
       return;
     }
     await _showImportedTracks(tracks);
@@ -232,7 +240,7 @@ class PluginInstallFlow {
                     final added = await ref
                         .read(favoritesProvider.notifier)
                         .addAll(tracks);
-                    TopToast.show(added > 0 ? '已收藏 $added 首' : '这些歌曲已在收藏中');
+                    TopToast.success(added > 0 ? '已收藏 $added 首' : '这些歌曲已在收藏中');
                   },
                   icon: const Icon(Icons.favorite_rounded, size: 18),
                   label: const Text('全部收藏'),
@@ -260,7 +268,7 @@ class PluginInstallFlow {
   /// 安装一段脚本源码（文件与网络导入共用）。
   Future<void> _installSource(String source, {String? fallbackName}) async {
     if (source.trim().isEmpty) {
-      _toast('脚本内容为空');
+      _toast('脚本内容为空', isError: true);
       return;
     }
     await _run(() async {
@@ -270,7 +278,7 @@ class PluginInstallFlow {
         source,
         fallbackName: fallbackName,
       );
-      if (r != null) _toast('已安装${_typeOf(r)}: ${r.name}');
+      if (r != null) _toast('已安装${_typeOf(r)}: ${r.name}', isSuccess: true);
     });
   }
 
@@ -377,7 +385,7 @@ class PluginInstallFlow {
       await action();
       ref.invalidate(pluginListProvider);
     } catch (e) {
-      _toast('$e');
+      _toast('$e', isError: true);
     } finally {
       onBusy(false);
     }

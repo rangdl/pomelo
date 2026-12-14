@@ -121,7 +121,7 @@ class _FallbackChainScreenState extends ConsumerState<FallbackChainScreen> {
     if (picked == null || picked.trim().isEmpty) return;
     final key = picked.trim();
     if (existing.contains(key)) {
-      TopToast.show('该兜底链已存在');
+      TopToast.warning('该兜底链已存在');
       return;
     }
     _key = key;
@@ -199,7 +199,7 @@ class _FallbackChainScreenState extends ConsumerState<FallbackChainScreen> {
               icon: const Icon(Icons.restart_alt_rounded),
               onPressed: () {
                 ref.read(circuitBreakerProvider).reset();
-                TopToast.show('已重置全部熔断状态');
+                TopToast.success('已重置全部熔断状态');
               },
             ),
             const SizedBox(width: AppSpacing.xs),
@@ -266,7 +266,7 @@ class _FallbackChainScreenState extends ConsumerState<FallbackChainScreen> {
     if (next == null || next.isEmpty || next == key) return;
     final chains = ref.read(fallbackChainsProvider);
     if (chains.hasKey(next)) {
-      TopToast.show('该名称已被占用');
+      TopToast.warning('该名称已被占用');
       return;
     }
     // 重命名 = 用新 key 写入同样的顺序，再删掉旧 key。

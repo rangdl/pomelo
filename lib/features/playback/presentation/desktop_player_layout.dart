@@ -114,7 +114,7 @@ class _DesktopPlayerLayoutState extends ConsumerState<DesktopPlayerLayout> {
       return;
     }
     notifier.start(Duration(minutes: minutes));
-    TopToast.show('$minutes 分钟后暂停播放');
+    TopToast.info('$minutes 分钟后暂停播放');
   }
 
   /// 刷新播放链接：先确认再执行，避免误点把正在放的歌打断。

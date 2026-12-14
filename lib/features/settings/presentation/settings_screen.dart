@@ -135,7 +135,7 @@ class SettingsScreen extends ConsumerWidget {
     if (!ok || !context.mounted) return;
     await ref.read(settingsResetServiceProvider).resetToDefaults();
     if (!context.mounted) return;
-    TopToast.show('已还原默认设置');
+    TopToast.success('已还原默认设置');
   }
 }
 

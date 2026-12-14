@@ -487,11 +487,19 @@ class _SearchViewState extends ConsumerState<SearchView> {
       await ref.read(playerActionsProvider).playFromList(tracks, index);
     } catch (e) {
       if (!mounted) return;
-      _toast('播放失败: $e');
+      _toast('播放失败: $e', isError: true);
     }
   }
 
-  void _toast(String message) => TopToast.show(message);
+  void _toast(String message, {bool isError = false, bool isSuccess = false}) {
+    if (isError) {
+      TopToast.error(message);
+    } else if (isSuccess) {
+      TopToast.success(message);
+    } else {
+      TopToast.info(message);
+    }
+  }
 }
 
 /// 纯文字筛选标签。

@@ -135,3 +135,29 @@ abstract final class AppOverlay {
   /// 播放页封面投影。
   static const Color coverShadow = Color(0x66000000);
 }
+
+/// 顶部提示浮层(`TopToast`)的结构尺寸与节奏。
+///
+/// 与 [AppEqualizer] 同理:这些是某个具体控件的尺寸,不是通用间距,
+/// 混进 [AppSpacing] 会让"间距阶梯"失去含义。
+abstract final class AppToast {
+  /// 内容自适应宽度的上限。
+  ///
+  /// 短消息按内容收缩,长消息到这个宽度后换行——不再横贯整个宽屏窗口。
+  static const double maxWidth = 420;
+
+  /// 级别图标尺寸。
+  static const double iconSize = 18;
+
+  /// 淡入 / 淡出时长。
+  static const Duration animationDuration = Duration(milliseconds: 200);
+
+  /// 信息与成功提示的停留时长。
+  static const Duration infoDuration = Duration(seconds: 3);
+
+  /// 需要留意的提示的停留时长。
+  static const Duration warningDuration = Duration(seconds: 4);
+
+  /// 错误提示的停留时长:要够把一行报错读完。
+  static const Duration errorDuration = Duration(seconds: 5);
+}

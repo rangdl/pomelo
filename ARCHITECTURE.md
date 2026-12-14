@@ -147,6 +147,11 @@ StatefulShellRoute.indexedStack        # 一级导航壳(3 个入口)
    宽屏（medium / expanded）的导航在左侧侧栏、屏幕底部只有播放胶囊，
    该函数内部按窗口分级自动区分，页面不要自己判断断点。
    禁止写死留白常量，`test/architecture/layer_rules_test.dart` 会检查。
+5. **轻提示统一走 `TopToast`**（`lib/shared/widgets/top_toast.dart`，渲染基于
+   `toastification`）。四个级别 `info` / `success` / `warning` / `error` 显式选择，
+   不要用字符串或布尔值拼级别。位置固定在右上角、宽度按内容自适应。
+   禁止直接调 `ScaffoldMessenger.showSnackBar`——SnackBar 在底部，会被播放胶囊
+   与导航胶囊遮挡。样式与时长约束见 [UI_DESIGN.md](UI_DESIGN.md) §5.9。
 
 ## 3. 主题系统
 

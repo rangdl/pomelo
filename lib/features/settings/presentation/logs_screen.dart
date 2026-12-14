@@ -91,7 +91,15 @@ class LogsScreen extends ConsumerStatefulWidget {
 class _LogsScreenState extends ConsumerState<LogsScreen> {
   bool _busy = false;
 
-  void _toast(String message) => TopToast.show(message);
+  void _toast(String message, {bool isError = false, bool isSuccess = false}) {
+    if (isError) {
+      TopToast.error(message);
+    } else if (isSuccess) {
+      TopToast.success(message);
+    } else {
+      TopToast.info(message);
+    }
+  }
 
   /// 当前筛选后的日志（旧 → 新）。
   List<LogRecord> _visible(LogFilter filter) {
@@ -105,12 +113,12 @@ class _LogsScreenState extends ConsumerState<LogsScreen> {
 
   Future<void> _copy(List<LogRecord> records) async {
     if (records.isEmpty) {
-      _toast('暂无日志可复制');
+      _toast('暂无日志可复制', isError: true);
       return;
     }
     final text = records.map((r) => r.formatLine()).join('\n');
     await Clipboard.setData(ClipboardData(text: text));
-    if (mounted) _toast('已复制 ${records.length} 条日志');
+    if (mounted) _toast('已复制 ${records.length} 条日志', isSuccess: true);
   }
 
   /// [origin] 是触发导出的控件在屏幕上的矩形，iPad 分享面板要锚在它上面，
@@ -137,7 +145,7 @@ class _LogsScreenState extends ConsumerState<LogsScreen> {
         );
         if (location == null || !mounted) return;
         final count = await AppLogger.instance.exportTo(File(location.path));
-        if (mounted) _toast('已导出 $count 行日志');
+        if (mounted) _toast('已导出 $count 行日志', isSuccess: true);
       } else {
         // 移动端没有「另存为」对话框（file_selector 在 Android/iOS 上
         // 根本没实现 getSaveLocation，调用会抛 UnimplementedError）。
@@ -154,7 +162,7 @@ class _LogsScreenState extends ConsumerState<LogsScreen> {
             sharePositionOrigin: origin,
           ),
         );
-        if (mounted) _toast('已生成 $count 行日志');
+        if (mounted) _toast('已生成 $count 行日志', isSuccess: true);
       }
     } catch (e) {
       AppLogger.instance.error(
@@ -163,7 +171,7 @@ class _LogsScreenState extends ConsumerState<LogsScreen> {
         fields: {'kind': describeError(e)},
         exception: e,
       );
-      if (mounted) _toast('导出失败: $e');
+      if (mounted) _toast('导出失败: $e', isError: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -184,7 +192,7 @@ class _LogsScreenState extends ConsumerState<LogsScreen> {
     if (!confirmed || !mounted) return;
     await AppLogger.instance.clear();
     if (!mounted) return;
-    _toast('日志已清空');
+    _toast('日志已清空', isSuccess: true);
   }
 
   @override

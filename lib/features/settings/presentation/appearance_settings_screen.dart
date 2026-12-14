@@ -216,7 +216,9 @@ class AppearanceSettingsScreen extends ConsumerWidget {
         await notifier.useBundled();
       case 'custom':
         final ok = await notifier.useCustom();
-        if (!ok && context.mounted) _toast(context, '还没有可用的自定义字体，请先导入');
+        if (!ok && context.mounted) {
+          _toast(context, '还没有可用的自定义字体，请先导入', isError: true);
+        }
     }
   }
 
@@ -233,7 +235,7 @@ class AppearanceSettingsScreen extends ConsumerWidget {
     try {
       file = await openFile(acceptedTypeGroups: const [typeGroup]);
     } catch (e) {
-      if (context.mounted) _toast(context, '打开文件选择器失败: $e');
+      if (context.mounted) _toast(context, '打开文件选择器失败: $e', isError: true);
       return;
     }
     if (file == null || !context.mounted) return;
@@ -241,10 +243,28 @@ class AppearanceSettingsScreen extends ConsumerWidget {
         .read(appFontProvider.notifier)
         .importFont(File(file.path), originalName: file.name);
     if (!context.mounted) return;
-    _toast(context, ok ? '已应用字体：${file.name}' : '字体加载失败，请确认文件是有效的字体');
+    _toast(
+      context,
+      ok ? '已应用字体：${file.name}' : '字体加载失败，请确认文件是有效的字体',
+      isError: !ok,
+      isSuccess: ok,
+    );
   }
 
-  void _toast(BuildContext context, String message) => TopToast.show(message);
+  void _toast(
+    BuildContext context,
+    String message, {
+    bool isError = false,
+    bool isSuccess = false,
+  }) {
+    if (isError) {
+      TopToast.error(message);
+    } else if (isSuccess) {
+      TopToast.success(message);
+    } else {
+      TopToast.info(message);
+    }
+  }
 }
 
 /// 主题色色板圆:44 直径,选中时中心打勾。

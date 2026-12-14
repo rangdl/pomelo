@@ -210,7 +210,7 @@ class _StorageSettingsScreenState extends ConsumerState<StorageSettingsScreen> {
       await action();
       ref.invalidate(cacheUsageProvider);
       if (mounted) {
-        TopToast.show('已清除$label');
+        TopToast.success('已清除$label');
       }
     } catch (e) {
       // 清理是破坏性操作：失败要明确告知，而不是静默失败。

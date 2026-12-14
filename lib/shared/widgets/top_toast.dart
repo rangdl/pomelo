@@ -1,155 +1,188 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
+import 'package:toastification/toastification.dart';
 
 import '../ui/tokens.dart';
 
 /// 顶部提示浮层。
 ///
 /// 页面底部常驻播放胶囊，SnackBar 无论 floating 还是 fixed 都会被它挡住或
-/// 顶得很难看；这里统一改用屏幕顶部的轻量浮层：不挤占布局、不遮播放器。
+/// 顶得很难看；这里统一改用屏幕**右上角**的轻量浮层：不挤占布局、不遮播放器。
 ///
-/// 全局只有一个实例（挂在 MaterialApp.builder 上），后一条提示直接替换前一条。
-class TopToastHost extends StatefulWidget {
+/// 渲染交给 `toastification`：动画、自动消失、悬停暂停、点击关闭这些
+/// 交互细节不必自己再写一遍。宿主只做三件事：
+///
+/// 1. 把包的位置与宽度约束成「右上角、内容自适应」——包本身按固定宽度
+///    铺满浮层盒子，不在这里收窄，短提示会变成一条横贯屏幕的长条；
+/// 2. 把配色换成项目的 `colorScheme`，不跟随包自带的蓝/绿/红；
+/// 3. 同一时刻只保留一条提示（新提示替换旧提示），避免连点后堆叠。
+///
+/// 级别方法见 [TopToast]：`info` / `success` / `warning` / `error`。
+class TopToastHost extends StatelessWidget {
   const TopToastHost({super.key, required this.child});
 
   final Widget child;
 
   @override
-  State<TopToastHost> createState() => _TopToastHostState();
-}
-
-/// 当前挂载的提示浮层（全局唯一）。
-_TopToastHostState? _current;
-
-void _registerTopToast(_TopToastHostState state) => _current = state;
-
-void _unregisterTopToast(_TopToastHostState state) {
-  if (identical(_current, state)) _current = null;
-}
-
-class _TopToastHostState extends State<TopToastHost> {
-  static const Duration _visible = Duration(seconds: 3);
-
-  String? _message;
-  bool _isError = false;
-  Timer? _timer;
-
-  @override
-  void initState() {
-    super.initState();
-    _registerTopToast(this);
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    _unregisterTopToast(this);
-    super.dispose();
-  }
-
-  /// 显示一条提示；新提示立即覆盖旧提示并重置计时。
-  void show(String message, {bool isError = false}) {
-    if (!mounted) return;
-    _timer?.cancel();
-    setState(() {
-      _message = message;
-      _isError = isError;
-    });
-    _timer = Timer(_visible, () {
-      if (!mounted) return;
-      setState(() => _message = null);
-    });
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final message = _message;
-    final topInset = MediaQuery.of(context).padding.top;
-    return Stack(
-      children: [
-        widget.child,
-        if (message != null)
-          Positioned(
-            top: topInset + AppSpacing.sm,
-            left: AppSpacing.page,
-            right: AppSpacing.page,
-            child: SafeArea(
-              bottom: false,
-              child: IgnorePointer(
-                child: Material(
-                  color: Colors.transparent,
-                  child: AnimatedOpacity(
-                    opacity: 1,
-                    duration: const Duration(milliseconds: 160),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.lg,
-                        vertical: AppSpacing.md,
-                      ),
-                      decoration: BoxDecoration(
-                        color: _isError
-                            ? scheme.errorContainer
-                            : scheme.inverseSurface,
-                        borderRadius: AppRadius.cardBorder,
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.16),
-                            blurRadius: 16,
-                            offset: const Offset(0, 4),
-                          ),
-                        ],
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            _isError
-                                ? Icons.error_outline_rounded
-                                : Icons.info_outline_rounded,
-                            size: 18,
-                            color: _isError
-                                ? scheme.onErrorContainer
-                                : scheme.onInverseSurface,
-                          ),
-                          const SizedBox(width: AppSpacing.sm),
-                          Expanded(
-                            child: Text(
-                              message,
-                              maxLines: 3,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: AppText.rowSubtitle,
-                                color: _isError
-                                    ? scheme.onErrorContainer
-                                    : scheme.onInverseSurface,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-      ],
+    return ToastificationWrapper(
+      config: const ToastificationConfig(
+        // 右上角：桌面端不压住左侧导航栏，移动端不压住标题。
+        alignment: Alignment.topRight,
+        // 浮层盒子的宽度上限。窄屏时由布局约束自动收窄（见类注释），
+        // 宽屏时到上限为止，提示不会再横贯整个窗口。
+        itemWidth: AppToast.maxWidth,
+        // 「同一时刻只有一条」由 [TopToast._show] 先 dismissAll 保证，
+        // 不依赖 maxToastLimit：见那里的说明。
+        animationDuration: AppToast.animationDuration,
+        // 左右留出与页面一致的边距；顶部安全区由包内部叠加 viewPadding 处理。
+        marginBuilder: _marginBuilder,
+      ),
+      child: child,
     );
   }
 }
 
-/// 顶部提示句柄：`TopToast.show('已重置')`。
-class TopToast {
+EdgeInsetsGeometry _marginBuilder(
+  BuildContext context,
+  AlignmentGeometry alignment,
+) => const EdgeInsets.only(
+  top: AppSpacing.sm,
+  left: AppSpacing.md,
+  right: AppSpacing.md,
+);
+
+/// 提示级别。级别只影响图标、配色与停留时长，调用方式完全一致。
+enum TopToastLevel { info, success, warning, error }
+
+extension on TopToastLevel {
+  IconData get icon => switch (this) {
+    TopToastLevel.info => Icons.info_outline_rounded,
+    TopToastLevel.success => Icons.check_circle_outline_rounded,
+    TopToastLevel.warning => Icons.warning_amber_rounded,
+    TopToastLevel.error => Icons.error_outline_rounded,
+  };
+
+  Duration get duration => switch (this) {
+    TopToastLevel.info || TopToastLevel.success => AppToast.infoDuration,
+    TopToastLevel.warning => AppToast.warningDuration,
+    TopToastLevel.error => AppToast.errorDuration,
+  };
+}
+
+/// 顶部提示入口。
+///
+/// ```dart
+/// TopToast.success('已保存');
+/// TopToast.error('保存失败：$e');
+/// ```
+///
+/// 四个级别都显式提供，不要在调用点用字符串或布尔值拼级别。
+abstract final class TopToast {
   const TopToast._();
 
-  /// 当前挂载的浮层（由 [TopToastHost] 在 initState 注册）。
-  static _TopToastHostState? get _host => _current;
+  static void info(String message) => _show(message, TopToastLevel.info);
 
-  static void show(String message) => _host?.show(message);
+  static void success(String message) => _show(message, TopToastLevel.success);
 
-  static void error(String message) => _host?.show(message, isError: true);
+  static void warning(String message) => _show(message, TopToastLevel.warning);
 
-  /// 用 ScaffoldMessenger 的调用点统一改走这里，避免底部提示被播放胶囊遮挡。
-  static void showOn(BuildContext context, String message) => show(message);
+  static void error(String message) => _show(message, TopToastLevel.error);
+
+  /// 立即收起当前提示（切页、退出登录等场景用）。
+  static void dismiss() => toastification.dismissAll(delayForAnimation: false);
+
+  static void _show(String message, TopToastLevel level) {
+    // 先收起上一条，再显示新的：`maxToastLimit: 1` 不够用——包的
+    // `_addItemToList` 在插入后按 `notifications.length > limit` 移除
+    // `notifications.last`，而新条插在头部，两者只差一帧时会出现
+    // 「旧的还在播退出动画、新的还没进场」的空窗。显式收起更可控。
+    toastification.dismissAll(delayForAnimation: false);
+    toastification.showCustom(
+      alignment: Alignment.topRight,
+      animationDuration: AppToast.animationDuration,
+      autoCloseDuration: level.duration,
+      builder: (context, item) =>
+          _TopToastCard(item: item, message: message, level: level),
+    );
+  }
+}
+
+/// 单条提示的卡片。
+///
+/// 外层 [Align] 让卡片靠右并**按内容收缩**：提示短时是一枚小胶囊，
+/// 长时到宽度上限后换行，而不是铺满整个浮层盒子。
+class _TopToastCard extends StatelessWidget {
+  const _TopToastCard({
+    required this.item,
+    required this.message,
+    required this.level,
+  });
+
+  final ToastificationItem item;
+  final String message;
+  final TopToastLevel level;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final isError = level == TopToastLevel.error;
+    // 中性级别用反色表面（与 Material SnackBar 同一套语义，深浅主题都有足够
+    // 对比度）；错误用 errorContainer 强化。不引入表外颜色（UI_DESIGN §2）。
+    final background = isError ? scheme.errorContainer : scheme.inverseSurface;
+    final foreground = isError
+        ? scheme.onErrorContainer
+        : scheme.onInverseSurface;
+    final iconColor = isError ? scheme.onErrorContainer : scheme.inversePrimary;
+
+    return Align(
+      alignment: AlignmentDirectional.centerEnd,
+      child: MouseRegion(
+        // 鼠标停在提示上时暂停计时，读完再走。
+        onEnter: (_) {
+          if (item.isStarted) item.pause();
+        },
+        onExit: (_) {
+          if (item.timeStatus == ToastTimeStatus.paused) item.start();
+        },
+        child: Semantics(
+          liveRegion: true,
+          container: true,
+          label: message,
+          child: Material(
+            color: background,
+            borderRadius: AppRadius.cardBorder,
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              // 点一下立即收起，不用等计时结束。
+              onTap: () => toastification.dismiss(item),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.lg,
+                  vertical: AppSpacing.md,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(level.icon, size: AppToast.iconSize, color: iconColor),
+                    const SizedBox(width: AppSpacing.sm),
+                    Flexible(
+                      child: Text(
+                        message,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: AppText.rowTitle,
+                          color: foreground,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

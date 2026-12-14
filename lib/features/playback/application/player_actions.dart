@@ -81,7 +81,7 @@ class PlayerActions {
         results.set(AsyncValue.error(e, st));
       } else {
         _searchHasMore = false;
-        _toast('加载更多失败: $e');
+        _toast('加载更多失败: $e', isError: true);
       }
     }
   }
@@ -168,7 +168,7 @@ class PlayerActions {
     } catch (e) {
       if (_gen.isStale(generation)) return;
       _markPlaybackFailed();
-      _toast('播放失败: ${item.title}（插件仓库不可用）');
+      _toast('播放失败: ${item.title}（插件仓库不可用）', isError: true);
       AppLogger.instance.error(
         LogModule.playback,
         '插件仓库初始化失败，放弃本次播放',
@@ -301,7 +301,7 @@ class PlayerActions {
           exception: e2,
           trace: trace,
         );
-        _toast('播放失败: ${item.title}（$e2）');
+        _toast('播放失败: ${item.title}（$e2）', isError: true);
         if (auto) {
           MediaProxyServer.instance?.notePlaybackFailed(cacheKey, auto: auto);
         }
@@ -799,7 +799,7 @@ class PlayerActions {
   void _onResolveFailuresExhausted(int limit) {
     _skipAfterFailureTimer?.cancel();
     unawaited(_ref.read(audioPlayerProvider).pause());
-    _toast('连续 $limit 首取链失败，已停止播放');
+    _toast('连续 $limit 首取链失败，已停止播放', isError: true);
     AppLogger.instance.error(
       LogModule.playback,
       '连续取链失败达到上限，停止播放',
@@ -886,7 +886,7 @@ class PlayerActions {
         },
         exception: error,
       );
-      _toast(_failureHint(kind, message));
+      _toast(_failureHint(kind, message), isError: true);
       return;
     }
 
@@ -959,7 +959,7 @@ class PlayerActions {
         'retryAfter': '${_failSkipDelay.inSeconds}s',
       },
     );
-    _toast('播放失败: $message，${_failSkipDelay.inSeconds} 秒后跳下一首');
+    _toast('播放失败: $message，${_failSkipDelay.inSeconds} 秒后跳下一首', isError: true);
     final items = _ref.read(playQueueProvider);
     if (items.length <= 1) return;
     _skipAfterFailureTimer?.cancel();
@@ -978,7 +978,7 @@ class PlayerActions {
   void _awaitNetworkAndRetry(Track item) {
     _cancelRecovery();
     _networkWaitTrackId = item.id;
-    _toast('网络已断开，恢复后自动继续播放');
+    _toast('网络已断开，恢复后自动继续播放', isError: true);
     AppLogger.instance.warn(
       LogModule.playback,
       '断网导致播放失败，等待网络恢复',
@@ -1137,7 +1137,7 @@ class PlayerActions {
         // 回滚 busy，并把失败提示给用户；不能把异常抛给未捕获区
         // （player_screen 的「刷新」按钮没有 catch）。
         _markPlaybackFailed();
-        _toast('刷新播放链接失败: ${item.title}（插件仓库不可用）');
+        _toast('刷新播放链接失败: ${item.title}（插件仓库不可用）', isError: true);
         AppLogger.instance.error(
           LogModule.playback,
           '刷新时插件仓库初始化失败',
@@ -1156,7 +1156,7 @@ class PlayerActions {
       } catch (e) {
         if (_gen.isStale(generation)) return false;
         _markPlaybackFailed();
-        _toast('刷新播放链接失败: ${item.title}（$e）');
+        _toast('刷新播放链接失败: ${item.title}（$e）', isError: true);
         return false;
       }
       if (_gen.isStale(generation)) return false;
@@ -1191,9 +1191,13 @@ class PlayerActions {
     }
   }
 
-  void _toast(String message) {
+  void _toast(String message, {bool isError = false}) {
     // 底部有播放胶囊，提示统一走顶部浮层。
-    TopToast.show(message);
+    if (isError) {
+      TopToast.error(message);
+    } else {
+      TopToast.info(message);
+    }
   }
 
   // ---------------------------------------------------------------------------

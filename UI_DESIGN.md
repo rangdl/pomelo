@@ -159,6 +159,26 @@ final picked = await showSelectionSheet<T>(
 [now_playing_bar.dart](lib/features/playback/presentation/now_playing_bar.dart) `FloatingNowPlaying`.
 除这两处外,任何页面不得再使用 `GlassContainer` / `BackdropFilter`。
 
+### 5.9 轻提示(所有「已保存 / 失败」类提示唯一入口)
+
+```dart
+TopToast.info('解析中: …');       // 中性过程提示
+TopToast.success('已保存');        // 操作成功
+TopToast.warning('该名称已被占用'); // 需要留意但不阻断
+TopToast.error('保存失败：$e');    // 操作失败
+```
+
+- 位置固定在**右上角**,宽度**按内容自适应**(上限 `AppToast.maxWidth` 420),
+  短消息是小胶囊、长消息换行,不横贯窗口。
+- 停留时长按级别:info/success 3s、warning 4s、error 5s(`AppToast`)。
+  鼠标悬停暂停计时,点击立即收起。
+- 同一时刻只保留一条:新提示替换旧提示。
+- 配色只用 `colorScheme`(错误 = `errorContainer`,其余 = `inverseSurface`),
+  不跟随 toastification 自带的蓝/绿/红。
+- **禁止**再直接调 `ScaffoldMessenger.showSnackBar`:SnackBar 在底部,会被
+  迷你播放胶囊与导航胶囊遮挡。参照实现:
+  [top_toast.dart](lib/shared/widgets/top_toast.dart)。
+
 ## 6. 布局与自适应(视觉侧)
 
 1. 一级页面**不带** `Scaffold`/`AppBar`;二级全屏页自带 `Scaffold + AppBar + 返回`(路由规则见 ARCHITECTURE.md §2.3)。

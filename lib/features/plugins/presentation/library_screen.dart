@@ -68,7 +68,7 @@ class LibraryScreen extends ConsumerWidget {
                             await ref.read(favoritesProvider.notifier).clear();
                           }
                           if (context.mounted) {
-                            TopToast.show(onHistory ? '已清空播放历史' : '已清空收藏');
+                            TopToast.success(onHistory ? '已清空播放历史' : '已清空收藏');
                           }
                         },
                         itemBuilder: (context) => [
