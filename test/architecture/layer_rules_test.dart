@@ -271,6 +271,29 @@ void main() {
       );
     });
 
+    test('播放成功路径必须成对调用 notePlaybackSucceeded', () {
+      // 代理的连续失败计数只由「真的出声了」清零。重试成功也是出声，
+      // 漏掉这一步会让计数继续累计，几首之后被判失败并触发跳歌。
+      // 历史回归：两条重试成功路径都漏了，只有首次成功调了。
+      final file = File(
+        'lib/features/playback/application/player_actions.dart',
+      );
+      final source = file.readAsStringSync();
+      final succeeded = RegExp(r'_onPlaybackSucceeded\(item\)')
+          .allMatches(source)
+          .length;
+      final noted = RegExp(r'notePlaybackSucceeded\(cacheKey')
+          .allMatches(source)
+          .length;
+      expect(
+        noted,
+        succeeded,
+        reason:
+            '每个 _onPlaybackSucceeded 出口都应同时调用 notePlaybackSucceeded，'
+            '当前 $succeeded 个成功出口只有 $noted 个清了失败计数。',
+      );
+    });
+
     test('页面层不得裸比较 MediaQuery 尺寸（断点只能来自 window_class.dart）', () {
       final pattern = RegExp(
         r'MediaQuery\.(sizeOf|size)\b|MediaQuery\.of\([\w.]*\)\.size\b',

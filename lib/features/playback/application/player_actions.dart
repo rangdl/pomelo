@@ -258,6 +258,9 @@ class PlayerActions {
           _ref.read(playbackStageProvider.notifier).reset();
           _recordHistory(item);
           _onPlaybackSucceeded(item);
+          // 重试成功同样是「真的出声了」，必须清掉连续失败计数；
+          // 漏掉这一步会让代理那边继续累计，几次重试后判定失败并跳歌。
+          proxy.notePlaybackSucceeded(cacheKey, auto: auto);
           unawaited(prefetchNext());
           return;
         } catch (e2) {
@@ -348,6 +351,8 @@ class PlayerActions {
         _ref.read(playbackStageProvider.notifier).reset();
         _recordHistory(item);
         _onPlaybackSucceeded(item);
+        // 与代理路径一致：重试成功要清掉连续失败计数。
+        MediaProxyServer.instance?.notePlaybackSucceeded(cacheKey, auto: auto);
         unawaited(prefetchNext());
       } catch (e2) {
         if (_gen.isStale(generation)) return;
