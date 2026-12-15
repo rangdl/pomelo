@@ -26,7 +26,6 @@ void main() {
     List<String> artists = const ['周杰伦'],
     Duration? duration = const Duration(seconds: 269),
   }) => Track(
-    id: sourceId,
     title: title,
     artists: artists,
     album: '叶惠美',
@@ -56,7 +55,7 @@ void main() {
     expect(second.kind, MatchKind.exact);
     expect(second.track.id, first.track.id);
 
-    final loaded = await repo.loadTrack(int.parse(second.track.id));
+    final loaded = await repo.loadTrack(second.track.id!);
     // 来源 id 相同、sourceKey 相同 → identity 相同 → 不追加第二条来源。
     expect(loaded!.trackSources.length, 1);
   });
@@ -73,7 +72,7 @@ void main() {
     expect(second.kind, MatchKind.rule);
     expect(second.track.id, first.track.id);
 
-    final loaded = await repo.loadTrack(int.parse(first.track.id));
+    final loaded = await repo.loadTrack(first.track.id!);
     expect(loaded!.trackSources.length, 2);
     expect(loaded.trackSources.map((s) => s.identity).toSet(), {
       'kg:abc',
@@ -115,32 +114,42 @@ void main() {
     expect(second.track.id, first.track.id);
   });
 
-  test('收藏与历史分别记录，同一首歌只入库一次', () async {
-    await repo.save(
+  test('收藏与播放记录分表：同一首歌收藏两次只留一条，播放记录逐次累加', () async {
+    final first = await repo.addFavorite(
       track(pluginId: 'pm.kugou', sourceKey: 'kg', sourceId: 'abc'),
-      kind: 'favorite',
     );
-    await repo.save(
+    await repo.addFavorite(
       track(pluginId: 'pm.qq', sourceKey: 'tx', sourceId: 'xyz'),
-      kind: 'favorite',
     );
-    await repo.save(
+    await repo.addFavorite(
       track(pluginId: 'pm.qq', sourceKey: 'tx', sourceId: 'xyz'),
-      kind: 'history',
     );
 
-    final favorites = await repo.loadLibrary('favorite');
-    final history = await repo.loadLibrary('history');
+    final favorites = await repo.loadFavorites();
     expect(favorites.length, 1, reason: '同一首歌收藏两次只应有一条');
-    expect(history.length, 1);
     expect(favorites.single.trackSources.length, 2);
+
+    final id = first.id!;
+    await repo.recordPlay(
+      trackId: id,
+      playedAt: DateTime(2026, 3, 7, 10),
+      listened: const Duration(seconds: 40),
+      validPlay: true,
+    );
+    await repo.recordPlay(
+      trackId: id,
+      playedAt: DateTime(2026, 3, 7, 11),
+      listened: const Duration(seconds: 20),
+    );
+    final history = await repo.loadHistory();
+    expect(history.length, 1, reason: '历史按曲目去重');
   });
 
   test('档位随来源落库并能读回', () async {
     final saved = await repo.save(
       track(pluginId: 'pm.kugou', sourceKey: 'kg', sourceId: 'abc'),
     );
-    final loaded = await repo.loadTrack(int.parse(saved.track.id));
+    final loaded = await repo.loadTrack(saved.track.id!);
     final variants = loaded!.primarySource!.variants;
     expect(variants.length, 1);
     expect(variants.single.qualityKey, kQuality320k);
@@ -163,7 +172,6 @@ void main() {
     // 首次入库：只有标题与歌手，没有封面。
     final first = await repo.save(
       Track(
-        id: 'abc',
         title: '晴天',
         artists: const ['周杰伦'],
         trackSources: [
@@ -176,15 +184,12 @@ void main() {
         ],
       ),
     );
-    final trackId = int.parse(first.track.id);
+    final trackId = first.track.id!;
     expect(repo.lookupIdentity('kg:abc'), trackId, reason: '应已进入内存索引');
 
     // 同会话内再次入库同一 identity，这次带封面、专辑与时长。
-    // 它会命中内存索引——命中路径同样必须落库，否则 UI 此刻看着有封面，
-    // 重启后库里仍然是空的。
     final second = await repo.save(
       Track(
-        id: 'abc',
         title: '晴天',
         artists: const ['周杰伦'],
         album: '叶惠美',
@@ -210,20 +215,12 @@ void main() {
   });
 
   /// identity 是计算属性，入库前与读回后必须给出同一个值。
-  ///
-  /// 回归：读回来源时曾用一条与入库侧不一致的规则重算命名空间，
-  /// 让读回后的 identity 与入库前不一致——同一首歌在「搜索结果」与「库内曲目」之间
-  /// 变成两个身份，收藏/历史去重与切源全部失配。
-  ///
-  /// 现在 identity 只由 `sourceKey` 是否非空决定（见 docs/local-library-plan.md §2.2），
-  /// 与插件格式无关，也就不存在读回时猜错的可能。这里守住的是这个不变量本身。
   group('来源 identity 往返一致', () {
     Track sourceTrack({
       required String pluginId,
       required String sourceKey,
       String sourceId = 'abc',
     }) => Track(
-      id: sourceId,
       title: '晴天',
       artists: const ['周杰伦'],
       trackSources: [
@@ -242,7 +239,7 @@ void main() {
         expect(input.identity, 'kw:abc', reason: '入库前：$pluginId');
 
         final saved = await repo.save(input);
-        final loaded = await repo.loadTrack(int.parse(saved.track.id));
+        final loaded = await repo.loadTrack(saved.track.id!);
 
         expect(loaded!.identity, 'kw:abc', reason: '读回后：$pluginId');
       }
@@ -253,25 +250,49 @@ void main() {
       expect(input.identity, 'pm.1a2b3c4d:abc');
 
       final saved = await repo.save(input);
-      final loaded = await repo.loadTrack(int.parse(saved.track.id));
+      final loaded = await repo.loadTrack(saved.track.id!);
 
       expect(loaded!.identity, 'pm.1a2b3c4d:abc');
     });
   });
 
   test('清空历史不影响曲目与收藏', () async {
-    await repo.save(
+    final saved = await repo.addFavorite(
       track(pluginId: 'pm.kugou', sourceKey: 'kg', sourceId: 'abc'),
-      kind: 'favorite',
     );
-    await repo.save(
-      track(pluginId: 'pm.kugou', sourceKey: 'kg', sourceId: 'abc'),
-      kind: 'history',
+    await repo.recordPlay(
+      trackId: saved.id!,
+      playedAt: DateTime.now(),
+      listened: const Duration(seconds: 30),
     );
-    await repo.clearLibrary('history');
-    expect(await repo.loadLibrary('history'), isEmpty);
-    expect((await repo.loadLibrary('favorite')).length, 1);
-    expect(await repo.loadTrack(1), isNotNull);
+    await repo.clearHistory();
+    expect(await repo.loadHistory(), isEmpty);
+    expect((await repo.loadFavorites()).length, 1);
+    expect(await repo.loadTrack(saved.id!), isNotNull);
+  });
+
+  test('历史列表按最近播放时间排序并支持分页', () async {
+    for (var i = 0; i < 35; i++) {
+      final saved = await repo.save(
+        track(
+          pluginId: 'pm.kugou',
+          sourceKey: 'kg',
+          sourceId: 's$i',
+          title: '歌$i',
+        ),
+      );
+      await repo.recordPlay(
+        trackId: saved.track.id!,
+        playedAt: DateTime(2026, 3, 1).add(Duration(minutes: i)),
+        listened: const Duration(seconds: 30),
+      );
+    }
+    final firstPage = await repo.loadHistory(limit: 30, offset: 0);
+    expect(firstPage.length, 30);
+    expect(firstPage.first.title, '歌34');
+    final secondPage = await repo.loadHistory(limit: 30, offset: 30);
+    expect(secondPage.length, 5);
+    expect(secondPage.last.title, '歌0');
   });
 
   test('切换来源：priority 置顶，首选来源随之改变', () async {
@@ -280,7 +301,7 @@ void main() {
     );
     await repo.save(track(pluginId: 'pm.qq', sourceKey: 'tx', sourceId: 'xyz'));
 
-    final trackId = int.parse(saved.track.id);
+    final trackId = saved.track.id!;
     final before = await repo.loadTrack(trackId);
     expect(before!.primarySource!.identity, 'kg:abc');
 
@@ -289,7 +310,6 @@ void main() {
 
     final after = await repo.loadTrack(trackId);
     expect(after!.primarySource!.identity, 'tx:xyz');
-    // 两条来源都还在，只是顺序变了。
     expect(after.trackSources.length, 2);
     expect(after.trackSources.last.identity, 'kg:abc');
   });
@@ -298,17 +318,10 @@ void main() {
     final saved = await repo.save(
       track(pluginId: 'pm.kugou', sourceKey: 'kg', sourceId: 'abc'),
     );
-    expect(
-      await repo.selectSource(int.parse(saved.track.id), 'kg:abc'),
-      isFalse,
-    );
+    expect(await repo.selectSource(saved.track.id!, 'kg:abc'), isFalse);
   });
 
   test('同一来源被多条曲目引用时，入库不抛 Too many elements', () async {
-    // 构造两条不同曲目、但来源标识完全相同的记录（历史数据里真实出现过：
-    // 共享 sourceKey 下多个插件声明同一 sourceId）。
-    // 以前 _findBySource 用 getSingleOrNull，命中多条会抛
-    // `Bad state: Too many elements`，整次入库（含记播放历史）失败。
     final first = await repo.save(
       track(
         pluginId: 'pm.kugou',
@@ -327,17 +340,15 @@ void main() {
       ),
     );
 
-    // 两次都成功入库（未抛异常）。
-    expect(first.track.id, isNotEmpty);
-    expect(second.track.id, isNotEmpty);
+    expect(first.track.id, isNotNull);
+    expect(second.track.id, isNotNull);
 
-    // 再存一次同来源，仍然不崩。
     late final SaveResult third;
     await expectLater(() async {
       third = await repo.save(
         track(pluginId: 'pm.kugou', sourceKey: 'kg', sourceId: 'dup'),
       );
     }(), completes);
-    expect(third.track.id, isNotEmpty);
+    expect(third.track.id, isNotNull);
   });
 }

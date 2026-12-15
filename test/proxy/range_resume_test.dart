@@ -70,7 +70,6 @@ void main() {
 
   test('非零 Range 被原样透传，响应 206，不拼接本地残片', () async {
     const item = Track(
-      id: 'song-r',
       title: 'song-r',
       trackSources: [
         TrackSource(id: 'song-r', raw: {'_pluginId': 'p1'}),
@@ -107,7 +106,6 @@ void main() {
     addTearDown(() => uaUpstream.close(force: true));
 
     const item = Track(
-      id: 'song-ua',
       title: 'song-ua',
       trackSources: [
         TrackSource(id: 'song-ua', raw: {'_pluginId': 'p1'}),

@@ -100,7 +100,6 @@ void main() {
     expect(rt.initialized, isTrue, reason: rt.initError ?? '');
     return rt.getMediaSource(
       Track(
-        id: '1',
         title: '1',
         trackSources: [
           TrackSource(id: '1', raw: {'id': '1'}),

@@ -11,7 +11,6 @@ import 'package:pomelo/shared/models/track_source.dart';
 /// 时长。它必须随快照一起落盘，否则恢复后进度条右侧永远是 00:00。
 void main() {
   const track = Track(
-    id: 'x',
     title: '心之火 (DJ版)',
     artists: ['张鑫'],
     // 关键：插件没给时长。
@@ -51,25 +50,22 @@ void main() {
     expect(PlaybackSnapshot.fromJson(json)!.duration, isNull);
   });
 
-  test('旧快照（没有 durationMs）仍能读出，时长为 null', () {
+  test('没有 durationMs 的快照读回时长为 null', () {
     final json = <String, dynamic>{
       'schemaVersion': 2,
       'queue': [
         {
-          'id': 'x',
-          'title': '旧数据',
+          'id': null,
+          'title': '曲目',
           'artists': <String>[],
           'album': '',
           'artwork': '',
           'duration': null,
           'genre': '',
           'releaseDate': '',
-          'bitrate': '',
-          'format': '',
-          'pluginId': 'p1',
-          'sourceKey': null,
-          'identity': null,
-          'raw': <String, Object?>{},
+          'trackSources': [
+            {'id': 'x', 'pluginId': 'p1', 'sourceKey': 'kg'},
+          ],
         },
       ],
       'index': 0,
@@ -79,6 +75,6 @@ void main() {
     final restored = PlaybackSnapshot.fromJson(json);
     expect(restored, isNotNull);
     expect(restored!.position, const Duration(seconds: 1));
-    expect(restored.duration, isNull, reason: '旧快照没有时长，不能凭空造一个');
+    expect(restored.duration, isNull, reason: '没有时长，不能凭空造一个');
   });
 }

@@ -48,12 +48,6 @@ class TrackLibraryRepository {
   /// 歌在同一次搜索里被两个插件返回时，UI 不必等入库就合并。
   final Map<String, int> _identityIndex = {};
 
-  /// 临时 id 前缀。未入库的 Track 用它的 identity 生成临时 id，
-  /// 入库后由正式 id 替换。
-  static const String tmpPrefix = 'tmp:';
-
-  static bool isTemporaryId(String id) => id.startsWith(tmpPrefix);
-
   // ---- 查询 ----
 
   /// 按本地 id 读一条完整曲目（含全部来源与档位）。
@@ -107,19 +101,82 @@ class TrackLibraryRepository {
     ];
   }
 
-  /// 收藏 / 历史列表，按 position 升序。
-  Future<List<Track>> loadLibrary(String kind) async {
-    final entries =
-        await (_db.select(_db.libraryEntries)
-              ..where((e) => e.kind.equals(kind))
-              ..orderBy([(e) => OrderingTerm.asc(e.position)]))
-            .get();
+  /// 收藏列表，按 position 升序。
+  Future<List<Track>> loadFavorites() async {
+    final rows = await (_db.select(
+      _db.favorites,
+    )..orderBy([(f) => OrderingTerm.asc(f.position)])).get();
     final out = <Track>[];
-    for (final entry in entries) {
-      final track = await loadTrack(entry.trackId);
+    for (final row in rows) {
+      final track = await loadTrack(row.trackId);
       if (track != null) out.add(track);
     }
     return out;
+  }
+
+  /// 历史列表（按曲目去重取最近一次，分页，每页 [limit] 条）。
+  Future<List<Track>> loadHistory({
+    int limit = 30,
+    int offset = 0,
+  }) async {
+    final rows = await _db.customSelect(
+      'SELECT track_id, MAX(played_at) AS last_played_at '
+      'FROM play_history GROUP BY track_id '
+      'ORDER BY last_played_at DESC, track_id DESC LIMIT ? OFFSET ?',
+      variables: [Variable.withInt(limit), Variable.withInt(offset)],
+    ).get();
+    final out = <Track>[];
+    for (final row in rows) {
+      final track = await loadTrack(row.read<int>('track_id'));
+      if (track != null) out.add(track);
+    }
+    return out;
+  }
+
+  /// 回写一条兜底成功的来源到已有曲目（优先级排在最后）。
+  ///
+  /// 同插件已有来源时不重复写。
+  Future<void> appendFallbackSource(
+    int trackId, {
+    required String pluginId,
+    required String sourceKey,
+    required String sourceId,
+  }) async {
+    if (pluginId.isEmpty || sourceId.isEmpty) return;
+    final existing = await (_db.select(
+      _db.trackSources,
+    )..where((s) => s.trackId.equals(trackId) & s.pluginId.equals(pluginId)))
+        .get();
+    if (existing.isNotEmpty) return;
+    final count = existing.length;
+    await _insertSource(
+      trackId,
+      TrackSource(id: sourceId, pluginId: pluginId, sourceKey: sourceKey),
+      MatchKind.exact,
+      0,
+      count,
+    );
+  }
+
+  /// 按来源 identity 查本地曲目 id（与入库精确匹配同规则）。
+  Future<int?> findTrackIdBySource(TrackSource source) async {
+    if (source.id.isEmpty) return null;
+    final key = source.sourceKey;
+    final query = _db.select(_db.trackSources);
+    if (key != null && key.isNotEmpty) {
+      query.where((t) => t.sourceKey.equals(key) & t.sourceId.equals(source.id));
+    } else {
+      final pluginId = source.pluginId ?? '';
+      if (pluginId.isEmpty) return null;
+      query.where(
+        (t) => t.pluginId.equals(pluginId) & t.sourceId.equals(source.id),
+      );
+    }
+    query
+      ..orderBy([(t) => OrderingTerm.asc(t.id)])
+      ..limit(1);
+    final rows = await query.get();
+    return rows.isEmpty ? null : rows.first.trackId;
   }
 
   /// 内存索引里是否已有该 identity。
@@ -128,17 +185,8 @@ class TrackLibraryRepository {
   // ---- 入库 ----
 
   /// 入库一首曲目，返回合并后的实体（本地 id）。
-  ///
-  /// [kind] 为空表示只入库不加入收藏/历史；非空时同时更新 `library_entries`
-  /// （`favorite` 或 `history`）。
-  Future<SaveResult> save(Track track, {String? kind}) async {
-    return _db.transaction(() async {
-      final result = await _saveInTransaction(track);
-      if (kind != null) {
-        await _upsertLibraryEntry(kind, int.parse(result.track.id));
-      }
-      return result;
-    });
+  Future<SaveResult> save(Track track) async {
+    return _db.transaction(() async => _saveInTransaction(track));
   }
 
   Future<SaveResult> _saveInTransaction(Track track) async {
@@ -227,7 +275,7 @@ class TrackLibraryRepository {
     _remember(source.identity, id);
     final created = await loadTrack(id);
     return SaveResult(
-      track: created ?? track.copyWith(id: '$id'),
+      track: created ?? track.copyWith(id: id),
       kind: MatchKind.created,
       score: 0,
       created: true,
@@ -437,50 +485,6 @@ class TrackLibraryRepository {
         );
   }
 
-  /// 收藏 / 历史：position 用「当前最大值 + 1」追加，保证稳定顺序。
-  Future<void> _upsertLibraryEntry(String kind, int trackId) async {
-    final existing =
-        await (_db.select(_db.libraryEntries)
-              ..where((e) => e.kind.equals(kind) & e.trackId.equals(trackId)))
-            .getSingleOrNull();
-    if (existing != null) return;
-
-    final maxPosition = await _db
-        .customSelect(
-          'SELECT COALESCE(MAX(position), -1) AS m FROM library_entries '
-          'WHERE kind = ?',
-          variables: [Variable.withString(kind)],
-        )
-        .map((row) => row.read<int>('m'))
-        .getSingle();
-
-    await _db
-        .into(_db.libraryEntries)
-        .insert(
-          LibraryEntriesCompanion.insert(
-            kind: kind,
-            trackId: trackId,
-            position: maxPosition + 1,
-            playedAt: Value(DateTime.now().millisecondsSinceEpoch),
-          ),
-        );
-
-    // 历史有上限，超出后从最旧的一端删。
-    if (kind == 'history') {
-      await _trim(kind: kind, max: 200);
-    }
-  }
-
-  Future<void> _trim({required String kind, required int max}) async {
-    await _db.customStatement(
-      'DELETE FROM library_entries WHERE kind = ? AND position NOT IN ('
-      '  SELECT position FROM library_entries WHERE kind = ? '
-      '  ORDER BY position DESC LIMIT ?'
-      ')',
-      [kind, kind, max],
-    );
-  }
-
   /// 清空某类（收藏 / 历史）。
   /// 切换首选来源：把 [identity] 对应的来源排到最前，并失效相关缓存。
   ///
@@ -528,93 +532,142 @@ class TrackLibraryRepository {
     return index < 0 ? null : index;
   }
 
-  Future<void> clearLibrary(String kind) async {
-    await (_db.delete(
-      _db.libraryEntries,
-    )..where((e) => e.kind.equals(kind))).go();
+  // ---- 收藏 ----
+
+  Future<Track> addFavorite(Track track) async {
+    final saved = await save(track);
+    final id = saved.track.id;
+    if (id == null) return saved.track;
+    final existing = await (_db.select(
+      _db.favorites,
+    )..where((f) => f.trackId.equals(id))).getSingleOrNull();
+    if (existing != null) return saved.track;
+    final maxPos = await _db
+        .customSelect('SELECT COALESCE(MAX(position), -1) AS m FROM favorites')
+        .map((r) => r.read<int>('m'))
+        .getSingle();
+    await _db
+        .into(_db.favorites)
+        .insert(
+          FavoritesCompanion.insert(
+            trackId: Value(id),
+            position: maxPos + 1,
+            createdAt: DateTime.now().millisecondsSinceEpoch,
+          ),
+        );
+    return saved.track;
   }
 
-  /// 移除一条收藏/历史（不影响曲目本身）。
-  Future<void> removeLibraryEntry(String kind, int trackId) async {
-    await (_db.delete(
-      _db.libraryEntries,
-    )..where((e) => e.kind.equals(kind) & e.trackId.equals(trackId))).go();
+  Future<bool> toggleFavorite(Track track) async {
+    final id = track.id ?? (await save(track)).track.id;
+    if (id == null) return false;
+    final existing = await (_db.select(
+      _db.favorites,
+    )..where((f) => f.trackId.equals(id))).getSingleOrNull();
+    if (existing != null) {
+      await (_db.delete(_db.favorites)..where((f) => f.trackId.equals(id)))
+          .go();
+      return false;
+    }
+    await addFavorite(track);
+    return true;
   }
 
-  // ---- 听歌统计 ----
+  Future<void> removeFavorite(int trackId) async {
+    await (_db.delete(_db.favorites)..where((f) => f.trackId.equals(trackId)))
+        .go();
+  }
 
-  /// 记录一次播放：按天 + 曲目累加时长，并按阈值累计有效播放次数。
+  Future<void> clearFavorites() async {
+    await _db.delete(_db.favorites).go();
+  }
+
+  // ---- 播放记录 ----
+
+  /// 记录一次播放：一次播放一行。
   ///
-  /// [trackId] 为本地曲目 id；未知（未入库）传 0，只累计总量。
-  /// 写库前由调用方节流（见 `ListeningStatsRecorder`），这里不做去抖。
-  Future<void> recordListening({
-    required DateTime at,
-    required Duration listened,
+  /// [trackId] 必须是本地媒体库 `tracks.id`；未入库曲目不写记录。
+  Future<int?> recordPlay({
     required int trackId,
+    required DateTime playedAt,
+    required Duration listened,
     bool validPlay = false,
+    bool completed = false,
   }) async {
-    if (listened <= Duration.zero && !validPlay) return;
-    final day = dayKeyOf(at);
-    final ms = listened.inMilliseconds;
-    final existing =
-        await (_db.select(_db.listeningStats)
-              ..where((t) => t.day.equals(day) & t.trackId.equals(trackId)))
-            .getSingleOrNull();
-    final nowMs = at.millisecondsSinceEpoch;
-    if (existing == null) {
-      await _db
-          .into(_db.listeningStats)
-          .insert(
-            ListeningStatsCompanion.insert(
-              day: day,
-              trackId: Value(trackId),
-              plays: Value(validPlay ? 1 : 0),
-              playedMs: Value(ms),
-              lastPlayedAt: Value(nowMs),
-            ),
-          );
-    } else {
-      await (_db.update(
-        _db.listeningStats,
-      )..where((t) => t.day.equals(day) & t.trackId.equals(trackId))).write(
-        ListeningStatsCompanion(
-          plays: Value(existing.plays + (validPlay ? 1 : 0)),
-          playedMs: Value(existing.playedMs + ms),
-          lastPlayedAt: Value(nowMs),
-        ),
+    if (trackId <= 0) return null;
+    return _db
+        .into(_db.playHistory)
+        .insert(
+          PlayHistoryCompanion.insert(
+            trackId: trackId,
+            playedAt: playedAt.millisecondsSinceEpoch,
+            listenedMs: Value(listened.inMilliseconds),
+            validPlay: Value(validPlay),
+            completed: Value(completed),
+          ),
+        );
+  }
+
+  /// 更新一次播放记录（同一会话的累计时长与有效标记）。
+  Future<void> updatePlay({
+    required int id,
+    required Duration listened,
+    bool validPlay = false,
+    bool completed = false,
+  }) async {
+    await (_db.update(_db.playHistory)..where((h) => h.id.equals(id))).write(
+      PlayHistoryCompanion(
+        listenedMs: Value(listened.inMilliseconds),
+        validPlay: Value(validPlay),
+        completed: Value(completed),
+      ),
+    );
+  }
+
+  /// 读最近 [days] 天的播放记录（按天升序），供统计聚合。
+  Future<List<ListeningDayBucket>> loadListeningStats({
+    int days = 7,
+    DateTime? today,
+  }) async {
+    final now = today ?? DateTime.now();
+    final cutoff = DateTime(
+      now.year,
+      now.month,
+      now.day,
+    ).subtract(Duration(days: days - 1));
+    final rows = await _db.customSelect(
+      'SELECT played_at, track_id, listened_ms, valid_play FROM play_history '
+      'WHERE played_at >= ? ORDER BY played_at ASC',
+      variables: [Variable.withInt(cutoff.millisecondsSinceEpoch)],
+    ).get();
+    final merged = <String, ListeningDayBucket>{};
+    for (final row in rows) {
+      final at = DateTime.fromMillisecondsSinceEpoch(row.read<int>('played_at'));
+      final day = dayKeyOf(at);
+      final trackId = row.read<int>('track_id');
+      final playedMs = row.read<int>('listened_ms');
+      final valid = row.read<int>('valid_play') != 0 ? 1 : 0;
+      final key = '$day|$trackId';
+      final prev = merged[key];
+      merged[key] = ListeningDayBucket(
+        day: day,
+        trackId: trackId,
+        plays: (prev?.plays ?? 0) + valid,
+        playedMs: (prev?.playedMs ?? 0) + playedMs,
+        lastPlayedAt: at.millisecondsSinceEpoch,
       );
     }
-    await pruneListeningStats(now: at);
+    final list = merged.values.toList()
+      ..sort((a, b) => a.day.compareTo(b.day));
+    return list;
   }
 
-  /// 读全部统计桶（按天升序）。
-  Future<List<ListeningDayBucket>> loadListeningStats() async {
-    final rows = await (_db.select(
-      _db.listeningStats,
-    )..orderBy([(t) => OrderingTerm.asc(t.day)])).get();
-    return [
-      for (final r in rows)
-        ListeningDayBucket(
-          day: r.day,
-          trackId: r.trackId,
-          plays: r.plays,
-          playedMs: r.playedMs,
-          lastPlayedAt: r.lastPlayedAt,
-        ),
-    ];
+  Future<void> clearHistory() async {
+    await _db.delete(_db.playHistory).go();
   }
 
-  /// 只保留最近 35 天。
-  Future<void> pruneListeningStats({DateTime? now}) async {
-    final cutoff = retentionCutoffDay(now ?? DateTime.now());
-    await (_db.delete(
-      _db.listeningStats,
-    )..where((t) => t.day.isSmallerThanValue(cutoff))).go();
-  }
-
-  /// 清空听歌统计。
   Future<void> clearListeningStats() async {
-    await _db.delete(_db.listeningStats).go();
+    await clearHistory();
   }
 
   /// 按曲目 id 读若干曲目（Top 曲目展示用）。
@@ -639,7 +692,7 @@ class TrackLibraryRepository {
   Track _toTrack(TrackRow row, List<TrackSource> sources) {
     final artists = jsonDecode(row.artists);
     return Track(
-      id: '${row.id}',
+      id: row.id,
       title: row.title,
       artists: artists is List ? artists.map((e) => '$e').toList() : const [],
       album: row.album,

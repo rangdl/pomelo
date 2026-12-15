@@ -31,7 +31,6 @@ void main() {
 
     final source = await rt.getMediaSource(
       Track(
-        id: 'abc',
         title: '标题',
         trackSources: [
           TrackSource(
@@ -90,7 +89,6 @@ void main() {
 
     final source = await rt.getMediaSource(
       Track(
-        id: 'abc',
         title: 'abc',
         trackSources: [
           TrackSource(id: 'abc', raw: {'id': 'abc', '_pluginId': 'x'}),

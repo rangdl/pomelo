@@ -62,10 +62,11 @@ class BackupManifest {
   /// - `2`：zip 包，按功能分文件，但收藏/历史不带 `id`（恢复时重新分配）；
   /// - `3`：收藏/历史带上 `tracks.id` / `position` / `playedAt`，恢复改成
   ///   **全量替换 + id 原样写回**，跨设备恢复后曲库与备份完全一致。
+  /// - `4`：新增 `library` 范围（媒体库全量，含数字 id）；收藏与播放记录
+  ///   分表；播放记录替代听歌统计；恢复改为全量替换 + 未勾选范围清空。
   ///
-  /// 恢复时靠魔数区分 zip 与旧 JSON，不靠这个字段；但它决定「这个包能不能
-  /// 被当前版本读」——高于当前值的包会被拒绝，避免旧版本读新包写坏数据。
-  static const int currentFormat = 3;
+  /// 旧版本格式（< 4）不再兼容，解码时直接拒绝。
+  static const int currentFormat = 4;
 
   /// 生成时间（UTC）。
   final DateTime createdAt;
@@ -141,8 +142,10 @@ class BackupManifest {
         '备份来自更新版本的 App（格式 ${manifest.format}），请升级后再恢复',
       );
     }
-    if (manifest.format <= 0) {
-      throw BackupFormatException('备份文件格式版本无效');
+    if (manifest.format != currentFormat) {
+      throw BackupFormatException(
+        '备份格式 ${manifest.format} 已不再兼容（当前为 $currentFormat），无法恢复',
+      );
     }
     return manifest;
   }
@@ -190,11 +193,11 @@ class BackupManifestEntry {
 /// 与旧版一致——范围勾选是用户能理解的概念，文件怎么拆是实现细节。
 enum BackupSection {
   settings('settings', '设置'),
+  library('library', '媒体库'),
   favorites('favorites', '收藏'),
-  history('history', '播放历史'),
+  history('history', '播放记录'),
   plugins('plugins', '插件'),
-  playback('playback', '播放快照'),
-  stats('stats', '听歌统计'),
+  playback('playback', '播放队列'),
   font('font', '自定义字体');
 
   const BackupSection(this.key, this.label);
@@ -204,6 +207,14 @@ enum BackupSection {
 
   /// 是否默认勾选（字体较大，默认不备）。
   bool get defaultSelected => this != BackupSection.font;
+
+  /// 强制联动：勾选这些范围时必须同时勾选 [library]（它们的 `track_id`
+  /// 指向媒体库数字 id）。
+  static const Set<BackupSection> requiresLibrary = {
+    BackupSection.favorites,
+    BackupSection.history,
+    BackupSection.playback,
+  };
 
   static BackupSection? fromKey(String key) {
     for (final s in values) {
@@ -238,15 +249,10 @@ class BackupBundle {
       BackupSection.favorites => 'favorites.json',
       BackupSection.history => 'history.json',
       BackupSection.plugins => 'plugins.json',
-      BackupSection.stats => 'stats.json',
       _ => null,
     };
     if (path == null) return null;
     final value = jsonOf(path);
-    if (section == 'stats' && value is Map) {
-      final entries = value['entries'];
-      return entries is List ? entries.length : null;
-    }
     return value is List ? value.length : null;
   }
 

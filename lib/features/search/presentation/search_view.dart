@@ -426,9 +426,9 @@ class _SearchViewState extends ConsumerState<SearchView> {
   bool _isSameTrack(Track item, Track? playing) {
     if (playing == null) return false;
     if ((item.pluginId ?? '') != (playing.pluginId ?? '')) return false;
-    final id = item.id.isNotEmpty ? item.id : item.title;
+    final id = item.identity.isNotEmpty ? item.identity : item.title;
     return id.isNotEmpty &&
-        id == (playing.id.isNotEmpty ? playing.id : playing.title);
+        id == (playing.identity.isNotEmpty ? playing.identity : playing.title);
   }
 
   /// 歌单/专辑/歌手结果：带封面的行,点击进入详情页。

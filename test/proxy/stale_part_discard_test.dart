@@ -73,7 +73,6 @@ void main() {
   });
 
   const item = Track(
-    id: 'song-stale',
     title: 'song-stale',
     trackSources: [
       TrackSource(id: 'song-stale', raw: {'_pluginId': 'p1'}),

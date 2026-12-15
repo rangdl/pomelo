@@ -3,8 +3,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pomelo/features/playback/domain/play_queue.dart';
 import 'package:pomelo/features/playback/presentation/playback_providers.dart';
 import 'package:pomelo/shared/models/track.dart';
+import 'package:pomelo/shared/models/track_source.dart';
 
-Track _track(String id) => Track(id: id, title: id);
+Track _track(String id) => Track(
+  title: id,
+  trackSources: [TrackSource(id: id, pluginId: 'p', sourceKey: 'k')],
+);
 
 void main() {
   late ProviderContainer container;
@@ -13,8 +17,8 @@ void main() {
 
   PlayQueue queue() => container.read(playQueueProvider.notifier);
   List<String> ids() =>
-      container.read(playQueueProvider).map((e) => e.id).toList();
-  String? currentId() => queue().current?.id;
+      container.read(playQueueProvider).map((e) => e.title).toList();
+  String? currentId() => queue().current?.title;
 
   test('appendAll 追加到末尾且不改变当前曲目', () {
     queue().setAll([_track('a'), _track('b')], index: 1);

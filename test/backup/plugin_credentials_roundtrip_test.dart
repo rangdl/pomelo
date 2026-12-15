@@ -50,28 +50,26 @@ void main() {
     if (tmp.existsSync()) await tmp.delete(recursive: true);
   });
 
-  /// 写一份旧 `plugins.json`，模拟「已安装并登录」的插件。
+  /// 往库里写一条「已安装并登录」的插件记录。
   Future<void> seedLegacyPluginFile() async {
-    final file = File('${tmp.path}/plugins/plugins.json');
-    await file.parent.create(recursive: true);
-    await file.writeAsString(
-      jsonEncode({
-        'schemaVersion': 1,
-        'data': [
-          {
-            'id': 'pm:demo',
-            'name': '演示插件',
-            'platform': 'demo',
-            'version': '1.0.0',
-            'source': '// js',
-            'auth': {
-              'credentials': {'token': 'secret-token'},
-              'profile': {'nickname': 'me'},
-            },
-          },
-        ],
-      }),
-    );
+    await db
+        .into(db.plugins)
+        .insertOnConflictUpdate(
+          PluginsCompanion.insert(
+            id: 'pm:demo',
+            payload: jsonEncode({
+              'id': 'pm:demo',
+              'name': '演示插件',
+              'platform': 'demo',
+              'version': '1.0.0',
+              'source': '// js',
+              'auth': {
+                'credentials': {'token': 'secret-token'},
+                'profile': {'nickname': 'me'},
+              },
+            }),
+          ),
+        );
   }
 
   test('开着「包含登录凭证」时，备份里能拿到运行时写入的凭证', () async {

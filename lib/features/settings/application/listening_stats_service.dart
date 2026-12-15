@@ -34,10 +34,15 @@ class ListeningStatsReport {
 Future<ListeningStatsReport> buildListeningStatsReport(
   TrackLibraryRepository repo, {
   DateTime? today,
+  int days = 7,
 }) async {
-  final buckets = await repo.loadListeningStats();
+  final buckets = await repo.loadListeningStats(days: days, today: today);
   final now = today ?? DateTime.now();
-  final daily = buildRecentDailySeries(buckets: buckets, today: now);
+  final daily = buildRecentDailySeries(
+    buckets: buckets,
+    today: now,
+    days: days,
+  );
   final totals = totalListening(buckets);
   final topTotals = topTracks(buckets: buckets, limit: 10);
   final tracks = await repo.loadTracksByIds(topTotals.map((e) => e.trackId));
@@ -56,7 +61,7 @@ Future<ListeningStatsReport> buildListeningStatsReport(
 
 /// 统计页数据；打开页面时读一次。
 final listeningStatsReportProvider =
-    FutureProvider.autoDispose<ListeningStatsReport>((ref) async {
+    FutureProvider.autoDispose.family<ListeningStatsReport, int>((ref, days) async {
       final repo = await ref.watch(trackLibraryRepositoryProvider.future);
-      return buildListeningStatsReport(repo);
+      return buildListeningStatsReport(repo, days: days);
     });

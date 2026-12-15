@@ -17,7 +17,6 @@ class _FakePathProvider extends PathProviderPlatform {
 }
 
 Track track(String id) => Track(
-  id: id,
   title: id,
   trackSources: [TrackSource(id: id, pluginId: 'p', sourceKey: 'kw')],
 );
@@ -53,19 +52,19 @@ void main() {
     expect(favorites.map((e) => e.primarySource!.id).toSet(), {'A', 'B', 'C'});
   });
 
-  test('并发记录播放历史，每一首都在且不重复', () async {
+  test('并发收藏，每一首都在且不重复', () async {
     await Future.wait([
-      for (final id in ['A', 'B', 'C', 'D']) store.pushHistory(track(id)),
+      for (final id in ['A', 'B', 'C', 'D']) store.toggleFavorite(track(id)),
     ]);
 
-    final history = await store.loadHistory();
-    expect(history.map((e) => e.primarySource!.id).toSet(), {
+    final favorites = await store.loadFavorites();
+    expect(favorites.map((e) => e.primarySource!.id).toSet(), {
       'A',
       'B',
       'C',
       'D',
     });
-    expect(history.length, 4);
+    expect(favorites.length, 4);
   });
 
   test('对同一首并发 toggle，最终状态与调用次数一致（偶数次回到未收藏）', () async {
@@ -75,6 +74,6 @@ void main() {
     ]);
 
     final favorites = await store.loadFavorites();
-    expect(favorites.where((e) => e.id == 'X'), isEmpty);
+    expect(favorites.where((e) => e.primarySource!.id == 'X'), isEmpty);
   });
 }

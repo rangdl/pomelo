@@ -104,65 +104,73 @@ void main() {
     tearDown(() => db.close());
 
     Track track(String id) => Track(
-      id: id,
       title: '歌$id',
       artists: const ['歌手'],
       trackSources: [TrackSource(id: id, pluginId: 'p1', sourceKey: 'kw')],
     );
 
     test('累计时长与有效播放次数分别写入', () async {
+      final saved = await repo.save(track('abc'));
+      final id = saved.track.id!;
       final at = DateTime(2026, 3, 7, 12);
-      await repo.recordListening(
-        at: at,
+      await repo.recordPlay(
+        trackId: id,
+        playedAt: at,
         listened: const Duration(seconds: 40),
-        trackId: 1,
         validPlay: true,
       );
-      await repo.recordListening(
-        at: at,
+      await repo.recordPlay(
+        trackId: id,
+        playedAt: at,
         listened: const Duration(seconds: 10),
-        trackId: 1,
       );
-      final buckets = await repo.loadListeningStats();
+      final buckets = await repo.loadListeningStats(
+        days: 3650,
+        today: DateTime(2026, 3, 7),
+      );
       expect(buckets.length, 1);
       expect(buckets.single.playedMs, 50000);
       expect(buckets.single.plays, 1);
     });
 
-    test('超过 35 天的日桶会被裁剪', () async {
-      final old = DateTime.now().subtract(const Duration(days: 40));
-      await repo.recordListening(
-        at: old,
+    test('按天数范围查询：范围外的记录不参与聚合', () async {
+      final saved = await repo.save(track('abc'));
+      final id = saved.track.id!;
+      final now = DateTime.now();
+      await repo.recordPlay(
+        trackId: id,
+        playedAt: now.subtract(const Duration(days: 20)),
         listened: const Duration(seconds: 10),
-        trackId: 1,
       );
-      await repo.recordListening(
-        at: DateTime.now(),
+      await repo.recordPlay(
+        trackId: id,
+        playedAt: now,
         listened: const Duration(seconds: 10),
-        trackId: 1,
       );
-      final buckets = await repo.loadListeningStats();
-      expect(buckets.length, 1);
-      expect(buckets.single.day, dayKeyOf(DateTime.now()));
+      final recent = await repo.loadListeningStats(days: 7, today: now);
+      final wide = await repo.loadListeningStats(days: 30, today: now);
+      expect(recent.fold<int>(0, (n, b) => n + b.playedMs), 10000);
+      expect(wide.fold<int>(0, (n, b) => n + b.playedMs), 20000);
     });
 
     test('清空统计', () async {
-      await repo.recordListening(
-        at: DateTime.now(),
+      final saved = await repo.save(track('abc'));
+      await repo.recordPlay(
+        trackId: saved.track.id!,
+        playedAt: DateTime.now(),
         listened: const Duration(seconds: 10),
-        trackId: 1,
       );
       await repo.clearListeningStats();
       expect(await repo.loadListeningStats(), isEmpty);
     });
 
-    test('统计表随曲目入库后可读回曲目', () async {
+    test('播放记录随曲目入库后可读回曲目', () async {
       final saved = await repo.save(track('abc'));
-      final id = int.parse(saved.track.id);
-      await repo.recordListening(
-        at: DateTime.now(),
-        listened: const Duration(seconds: 60),
+      final id = saved.track.id!;
+      await repo.recordPlay(
         trackId: id,
+        playedAt: DateTime.now(),
+        listened: const Duration(seconds: 60),
         validPlay: true,
       );
       final tracks = await repo.loadTracksByIds([id]);

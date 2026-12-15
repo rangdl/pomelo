@@ -35,7 +35,7 @@ module.exports = {
     final r3 = await rt.search('c');
 
     String idOf(({List<Object> data, bool isEnd}) r) =>
-        (r.data.first as Track).id;
+        (r.data.first as Track).primarySource?.id ?? '';
     expect(idOf(r1), '1');
     expect(idOf(r2), '2');
     expect(idOf(r3), '3');
@@ -59,7 +59,6 @@ module.exports = {
     await expectLater(
       rt.getMediaSource(
         Track(
-          id: '1',
           title: 't',
           trackSources: [
             TrackSource(id: '1', raw: const {'id': '1'}),

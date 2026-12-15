@@ -84,7 +84,6 @@ send('inited', {
 
     final source = await rt.getMediaSource(
       Track(
-        id: 'abc',
         title: '歌名',
         trackSources: [
           TrackSource(

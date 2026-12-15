@@ -80,7 +80,6 @@ void main() {
   });
 
   const item = Track(
-    id: 'song-mixed',
     title: 'song-mixed',
     trackSources: [
       TrackSource(id: 'song-mixed', raw: {'_pluginId': 'p1'}),

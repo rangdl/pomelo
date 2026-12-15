@@ -25,7 +25,6 @@ void main() {
   tearDown(() => db.close());
 
   Track track(String id, {String title = ''}) => Track(
-    id: id,
     title: title.isEmpty ? '曲目$id' : title,
     artists: const ['歌手'],
     trackSources: [TrackSource(id: id, pluginId: 'pm.demo', sourceKey: 'kg')],
@@ -56,7 +55,7 @@ void main() {
 
       final restored = await loadPlaybackSnapshot(database: db);
       expect(restored, isNotNull);
-      expect(restored!.queue.map((t) => t.id), ['a', 'b', 'c']);
+      expect(restored!.queue.map((t) => t.primarySource!.id), ['a', 'b', 'c']);
       expect(restored.index, 1);
       expect(restored.mode, PlayMode.singleLoop);
       expect(restored.position, const Duration(seconds: 42));
@@ -80,7 +79,7 @@ void main() {
           .write(const PlaybackQueueCompanion(position: Value(9)));
 
       final restored = await loadPlaybackSnapshot(database: db);
-      expect(restored!.queue.map((t) => t.id), ['b', 'c', 'a']);
+      expect(restored!.queue.map((t) => t.primarySource!.id), ['b', 'c', 'a']);
     });
 
     test('只写游标时队列不受影响（拆表的核心场景）', () async {
@@ -102,7 +101,7 @@ void main() {
       );
 
       final restored = await loadPlaybackSnapshot(database: db);
-      expect(restored!.queue.map((t) => t.id), ['a', 'b']);
+      expect(restored!.queue.map((t) => t.primarySource!.id), ['a', 'b']);
       expect(restored.index, 1);
       expect(restored.position, const Duration(seconds: 90));
       expect(restored.mode, PlayMode.sequential);
@@ -141,7 +140,7 @@ void main() {
 
       final restored = await loadPlaybackSnapshot(database: db);
       expect(restored, isNotNull);
-      expect(restored!.queue.map((t) => t.id), ['old1', 'old2']);
+      expect(restored!.queue.map((t) => t.primarySource!.id), ['old1', 'old2']);
       expect(restored.position, const Duration(seconds: 7));
     });
 
@@ -160,7 +159,7 @@ void main() {
       await db.delete(db.snapshots).go();
       final restored = await loadPlaybackSnapshot(database: db);
       expect(restored, isNotNull);
-      expect(restored!.queue.single.id, 'a');
+      expect(restored!.queue.single.primarySource!.id, 'a');
       expect(restored.position, const Duration(seconds: 3));
     });
 
@@ -197,7 +196,7 @@ void main() {
       );
 
       final restored = await loadPlaybackSnapshot(database: db);
-      expect(restored!.queue.single.id, 'live');
+      expect(restored!.queue.single.primarySource!.id, 'live');
     });
   });
 
@@ -219,7 +218,7 @@ void main() {
 
       final restored = await loadPlaybackSnapshot(database: db);
       expect(restored, isNotNull);
-      expect(restored!.queue.map((t) => t.id), ['a', 'c']);
+      expect(restored!.queue.map((t) => t.primarySource!.id), ['a', 'c']);
     });
 
     test('索引越界时夹到合法范围', () async {
@@ -296,26 +295,6 @@ void main() {
       )..where((s) => s.kind.equals('playback'))).getSingleOrNull();
       expect(row, isNotNull);
       expect(jsonDecode(row!.payload)['queue'], isNotEmpty);
-    });
-
-    test('旧备份（没有 schemaVersion 的队列）也能导入', () async {
-      final sections = LibraryBackupSections(db);
-      await sections.importPlayback({
-        'queue': [
-          {
-            'id': 'legacy',
-            'title': '老歌',
-            'artists': ['老歌手'],
-          },
-        ],
-        'index': 0,
-        'mode': 'listLoop',
-        'positionMs': 500,
-      });
-      final restored = await loadPlaybackSnapshot(database: db);
-      expect(restored, isNotNull);
-      expect(restored!.queue.single.title, '老歌');
-      expect(restored.position, const Duration(milliseconds: 500));
     });
 
     test('损坏的备份 payload 不写入任何数据', () async {

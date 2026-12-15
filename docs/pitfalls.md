@@ -315,16 +315,18 @@ try {
 
 **正确做法**：
 
-- 一份数据只有**一个**权威存储。插件记录与播放快照现在都落在
-  `library.sqlite`（`plugins` / `snapshots` 表），备份与运行时共用。
+- 一份数据只有**一个**权威存储。插件记录、播放快照、媒体库、收藏、播放记录现在都落在
+  `library.sqlite`（`plugins` / `snapshots` / `playback_queue` / `playback_cursors` /
+  `tracks` / `favorites` / `play_history` 等表），备份与运行时共用。
 - 改存储位置时，先 grep 这个数据的**所有**读写点，确认不会出现「一半读文件、
   一半读库」。只改备份不改运行时，症状是静默的——导出不报错，只是内容为空。
-- 迁移不要归档运行时还在读的文件。`LegacyJsonRescue` 负责把历史上已被归档成
-  `*.migrated-v1` 的插件记录救回库表，这条路径要一直留着直到确认没有用户停留在
-  v0.6.0~v0.8.2。
+- 2026-12-15 起不再兼容旧版 JSON 数据格式：`JsonToSqliteMigrator` 与
+  `LegacyJsonRescue` 已删除，不再读取 `favorites.json` / `history.json` /
+  `plugins.json` / `playback_state.json`。库内升级只丢弃不符合新结构的旧数据
+  （v4→v5 的旧 history 行、旧统计桶、无法按新格式解析的队列行），符合的保留。
 
 **回归测试**：`test/backup/plugin_credentials_roundtrip_test.dart`、
-`test/library/legacy_plugin_rescue_test.dart`。
+`test/backup/restore_semantics_test.dart`。
 
 ---
 

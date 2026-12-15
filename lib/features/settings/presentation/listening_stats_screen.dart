@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/layout/window_class.dart';
 import '../../../shared/models/track.dart';
+import '../../../shared/settings/listening_stats_range.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
@@ -38,7 +39,8 @@ class _ListeningStatsScreenState extends ConsumerState<ListeningStatsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final async = ref.watch(listeningStatsReportProvider);
+    final days = ref.watch(listeningStatsRangeProvider);
+    final async = ref.watch(listeningStatsReportProvider(days));
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
@@ -54,7 +56,8 @@ class _ListeningStatsScreenState extends ConsumerState<ListeningStatsScreen> {
             message: '$e',
             actions: [
               FilledButton.tonalIcon(
-                onPressed: () => ref.invalidate(listeningStatsReportProvider),
+                onPressed: () =>
+                    ref.invalidate(listeningStatsReportProvider(days)),
                 icon: const Icon(Icons.refresh_rounded),
                 label: const Text('重试'),
               ),
@@ -68,6 +71,29 @@ class _ListeningStatsScreenState extends ConsumerState<ListeningStatsScreen> {
               pageBottomPadding(context, ref),
             ),
             children: [
+              const SectionHeader('统计范围'),
+              GroupCard(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(AppSpacing.lg),
+                    child: Wrap(
+                      spacing: AppSpacing.sm,
+                      runSpacing: AppSpacing.sm,
+                      children: [
+                        for (final option in kStatsRangeDaysOptions)
+                          ChoiceChip(
+                            label: Text('最近 $option 天'),
+                            selected: option == days,
+                            onSelected: (_) => ref
+                                .read(listeningStatsRangeProvider.notifier)
+                                .set(option),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.xl),
               const SectionHeader('概览'),
               GroupCard(
                 children: [
@@ -86,7 +112,7 @@ class _ListeningStatsScreenState extends ConsumerState<ListeningStatsScreen> {
                 ],
               ),
               const SizedBox(height: AppSpacing.xl),
-              const SectionHeader('最近 7 天'),
+              SectionHeader('最近 $days 天'),
               GroupCard(
                 children: [
                   Padding(

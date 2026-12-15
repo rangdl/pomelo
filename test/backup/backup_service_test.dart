@@ -79,23 +79,21 @@ void main() {
 
   /// 在本地库写入一项收藏，让每次备份的内容可区分。
   Future<void> seedFavorites(String id) async {
-    await library.clearLibrary('favorite');
-    await library.save(
+    await library.clearFavorites();
+    await library.addFavorite(
       Track(
-        id: id,
         title: id,
         artists: const ['歌手'],
         trackSources: [
           TrackSource(id: id, pluginId: 'pm.demo', sourceKey: 'kg'),
         ],
       ),
-      kind: 'favorite',
     );
   }
 
   /// 本地收藏的当前来源 id 列表（用于断言恢复结果）。
   Future<List<String>> localFavoriteSourceIds() async {
-    final list = await library.loadLibrary('favorite');
+    final list = await library.loadFavorites();
     return [for (final t in list) t.primarySource?.id ?? ''];
   }
 
@@ -110,18 +108,21 @@ void main() {
 
     // 远端有且只有正式文件，不该残留 .tmp。
     expect(server.files.keys, ['pomelo/pomelo-backup-latest.zip']);
-    // 包是 zip，按分类解出收藏那一份。
+    // 包是 zip，按分类解出媒体库与收藏。
     final bundle = BackupArchive.decode(
       server.files['pomelo/pomelo-backup-latest.zip']!,
     );
+    final libraryJson = bundle.typedJsonOf<Map>('library.json')!;
+    final sources = libraryJson['sources'] as List;
+    expect(sources, isNotEmpty);
+    expect(
+      (sources.last as Map)['sourceId'],
+      'second',
+      reason: '最新一首的曲目应在媒体库里',
+    );
     final favorites = bundle.typedJsonOf<List>('favorites.json')!;
-    // 每条记录是 {id, position, track}，曲目内容在 track 里。
     final record = favorites.single as Map;
-    final track = record['track'] as Map;
-    final sources = track['trackSources'] as List;
-    expect((sources.single as Map)['id'], 'second');
-    // 记录带 tracks.id，恢复时原样写回。
-    expect(record['id'], isA<int>());
+    expect(record['trackId'], isA<int>());
   });
 
   test('备份 + 恢复往返：远端内容能写回本地', () async {
@@ -129,7 +130,7 @@ void main() {
     await service().backup();
 
     // 清空本地，再从远端恢复。
-    await library.clearLibrary('favorite');
+    await library.clearFavorites();
     await service().restore();
 
     expect(await localFavoriteSourceIds(), ['roundtrip']);
@@ -179,7 +180,7 @@ void main() {
       expect(server.files.keys, ['pomelo/pomelo-backup-latest.zip.tmp']);
 
       // 清空本地，模拟换机 / 重装。
-      await library.clearLibrary('favorite');
+      await library.clearFavorites();
 
       await service().restore();
 

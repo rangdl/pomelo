@@ -144,8 +144,8 @@ class _TrackListViewState extends ConsumerState<TrackListView> {
   bool _isCurrent(Track item, Track? playing) {
     if (playing == null) return false;
     if ((item.pluginId ?? '') != (playing.pluginId ?? '')) return false;
-    final a = item.id.isNotEmpty ? item.id : item.title;
-    final b = playing.id.isNotEmpty ? playing.id : playing.title;
+    final a = item.identity.isNotEmpty ? item.identity : item.title;
+    final b = playing.identity.isNotEmpty ? playing.identity : playing.title;
     return a.isNotEmpty && a == b;
   }
 }

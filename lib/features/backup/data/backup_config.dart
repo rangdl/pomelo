@@ -37,15 +37,19 @@ class BackupConfig {
   bool get isConfigured =>
       baseUrl.trim().isNotEmpty && username.trim().isNotEmpty;
 
-  /// 实际生效的备份范围（按默认勾选补齐：老配置没有 scope 时用默认）。
+  /// 实际生效的备份范围（按默认勾选补齐，并强制联动媒体库）。
   Set<String> get effectiveSections {
-    if (selectedSections.isEmpty) {
-      return {
-        for (final s in BackupSection.values)
-          if (s.defaultSelected) s.key,
-      };
-    }
-    return selectedSections;
+    final base = selectedSections.isEmpty
+        ? {
+            for (final s in BackupSection.values)
+              if (s.defaultSelected) s.key,
+          }
+        : {...selectedSections};
+    final needsLibrary = BackupSection.requiresLibrary.any(
+      (s) => base.contains(s.key),
+    );
+    if (needsLibrary) base.add(BackupSection.library.key);
+    return base;
   }
 
   /// 实际生效的恢复范围（未设置过时按默认勾选）。
@@ -53,13 +57,17 @@ class BackupConfig {
   /// 调用方还需与「备份包内实际包含的项」求交集——包里没有的项勾了也恢复
   /// 不了，那一步由恢复流程负责。
   Set<String> get effectiveRestoreSections {
-    if (restoreSections.isEmpty) {
-      return {
-        for (final s in BackupSection.values)
-          if (s.defaultSelected) s.key,
-      };
-    }
-    return restoreSections;
+    final base = restoreSections.isEmpty
+        ? {
+            for (final s in BackupSection.values)
+              if (s.defaultSelected) s.key,
+          }
+        : {...restoreSections};
+    final needsLibrary = BackupSection.requiresLibrary.any(
+      (s) => base.contains(s.key),
+    );
+    if (needsLibrary) base.add(BackupSection.library.key);
+    return base;
   }
 
   BackupConfig copyWith({

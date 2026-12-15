@@ -59,7 +59,6 @@ void main() {
 
   test('上游 403 时 onLinkExpired 拿到非空 cacheKey', () async {
     const item = Track(
-      id: 'song-expired',
       title: 'song-expired',
       trackSources: [
         TrackSource(id: 'song-expired', raw: {'_pluginId': 'p1'}),

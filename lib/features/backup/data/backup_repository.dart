@@ -49,17 +49,17 @@ class BackupRepository {
   /// 设置。
   static const settingsPath = 'settings.json';
 
+  /// 媒体库。
+  static const libraryPath = 'library.json';
+
   /// 收藏。
   static const favoritesPath = 'favorites.json';
 
-  /// 播放历史。
+  /// 播放记录。
   static const historyPath = 'history.json';
 
   /// 播放快照。
   static const playbackPath = 'playback.json';
-
-  /// 听歌统计。
-  static const statsPath = 'stats.json';
 
   /// 插件记录。
   static const pluginsPath = 'plugins.json';
@@ -112,23 +112,20 @@ class BackupRepository {
               _stripSecrets(Map<String, dynamic>.from(settings)),
             );
           }
+        case BackupSection.library:
+          final library = _library;
+          if (library != null) {
+            put(libraryPath, section, await library.exportLibrary());
+          }
         case BackupSection.favorites:
           final library = _library;
           if (library != null) {
-            put(
-              favoritesPath,
-              section,
-              await library.exportTracks(LibraryBackupSections.favorite),
-            );
+            put(favoritesPath, section, await library.exportFavorites());
           }
         case BackupSection.history:
           final library = _library;
           if (library != null) {
-            put(
-              historyPath,
-              section,
-              await library.exportTracks(LibraryBackupSections.history),
-            );
+            put(historyPath, section, await library.exportHistory());
           }
         case BackupSection.plugins:
           final library = _library;
@@ -151,11 +148,6 @@ class BackupRepository {
           final library = _library;
           if (library != null) {
             put(playbackPath, section, await library.exportPlayback());
-          }
-        case BackupSection.stats:
-          final library = _library;
-          if (library != null) {
-            put(statsPath, section, await library.exportListeningStats());
           }
         case BackupSection.font:
           final font = await _exportFont(section);
@@ -250,18 +242,16 @@ class BackupRepository {
 
   // ---- 导入 ----
 
-  /// 还原备份包内实际包含的数据项。未包含的项保持本地原样。
+  /// 还原备份包内实际包含的数据项。
+  ///
+  /// 语义是「勾选即全量恢复，不勾选即清空」：
+  /// - [sections] 为 null 时按包内实际包含的全部范围恢复；
+  /// - 勾选且包内有的范围：清空本地对应数据后完整写入；
+  /// - 未勾选的范围：清空本地数据；
+  /// - 包内没有、但被勾选的范围：跳过（不写、不清）。
   ///
   /// 返回每个 section 的实际结果：成功的进 [written]，写失败（磁盘满、权限等）
-  /// 的进 [failed]。失败的 section 会从 `.pre-restore` 尽量还原，避免「半恢复」
-  /// ——否则 UI 报「已恢复」但重启后数据并不在，用户无从知晓。
-  ///
-  /// [sections] 为本次要恢复的范围（`BackupSection.key` 集合）。为 null 时
-  /// 恢复包里实际包含的全部内容。**这是「恢复范围」，与备份时的范围是两套
-  /// 独立配置**：用户可以只备份收藏+历史，某次恢复却只挑设置。
-  ///
-  /// 实际生效范围 = [sections] ∩ 包内实际内容。包里没有的项即使传进来也不
-  /// 会被恢复（会进 [failed] 之外的忽略路径，不报错）。
+  /// 的进 [failed]。失败的 section 会从 `.pre-restore` 尽量还原。
   Future<({List<String> written, List<String> failed})> import(
     BackupBundle bundle, {
     Set<String>? sections,
@@ -269,22 +259,14 @@ class BackupRepository {
     final written = <String>[];
     final failed = <String>[];
     final present = bundle.contains.toSet();
-    final target = sections == null ? present : present.intersection(sections);
+    final selected = sections ?? present;
+    final target = present.intersection(selected);
 
     // 先确定本次会触碰的本地文件，统一做快照，再逐个覆盖。
-    await _snapshotBeforeRestore(bundle, sections: target);
-
-    // 收藏与历史共享 `tracks` 表，必须放在**同一个事务**里一起恢复：
-    // 分开写时第二次会把第一次刚写的行当成「本地已有数据」而另建一份，
-    // 同一首歌就变成两行。这里单独处理，不参与下面的 switch。
-    await _importLibraryIfSelected(bundle, target, written, failed);
+    await _snapshotBeforeRestore(bundle, sections: selected);
 
     for (final section in BackupSection.values) {
       if (!target.contains(section.key)) continue;
-      if (section == BackupSection.favorites ||
-          section == BackupSection.history) {
-        continue; // 已在上面处理
-      }
       var ok = false;
       switch (section) {
         case BackupSection.settings:
@@ -301,9 +283,53 @@ class BackupRepository {
             if (currentWebdav != null) restored['webdav'] = currentWebdav;
             ok = await _writeJson(settingsPath, restored);
           }
+        case BackupSection.library:
+          final value = bundle.typedJsonOf<Map>(libraryPath);
+          final library = _library;
+          if (library != null && value != null) {
+            try {
+              await library.importLibrary(
+                Map<String, dynamic>.from(value.cast<dynamic, dynamic>()),
+              );
+              ok = true;
+            } catch (e) {
+              AppLogger.instance.warn(
+                LogModule.storage,
+                '恢复媒体库失败',
+                fields: {'kind': describeError(e)},
+              );
+            }
+          }
         case BackupSection.favorites:
+          final value = bundle.typedJsonOf<List>(favoritesPath);
+          final library = _library;
+          if (library != null && value != null) {
+            try {
+              await library.importFavorites(value);
+              ok = true;
+            } catch (e) {
+              AppLogger.instance.warn(
+                LogModule.storage,
+                '恢复收藏失败',
+                fields: {'kind': describeError(e)},
+              );
+            }
+          }
         case BackupSection.history:
-          break; // 不会到这里，见上面的 continue
+          final value = bundle.typedJsonOf<List>(historyPath);
+          final library = _library;
+          if (library != null && value != null) {
+            try {
+              await library.importHistory(value);
+              ok = true;
+            } catch (e) {
+              AppLogger.instance.warn(
+                LogModule.storage,
+                '恢复播放记录失败',
+                fields: {'kind': describeError(e)},
+              );
+            }
+          }
         case BackupSection.plugins:
           final library = _library;
           final value = bundle.typedJsonOf<List>(pluginsPath);
@@ -339,27 +365,16 @@ class BackupRepository {
               );
             }
           }
-        case BackupSection.stats:
-          final value = bundle.typedJsonOf<Map>(statsPath);
-          final library = _library;
-          if (library != null && value != null) {
-            try {
-              await library.importListeningStats(
-                Map<String, dynamic>.from(value.cast<dynamic, dynamic>()),
-              );
-              ok = true;
-            } catch (e) {
-              AppLogger.instance.warn(
-                LogModule.storage,
-                '恢复听歌统计失败',
-                fields: {'kind': describeError(e)},
-              );
-            }
-          }
         case BackupSection.font:
           ok = await _importFonts(bundle);
       }
       (ok ? written : failed).add(section.key);
+    }
+
+    // 未勾选的范围清空本地数据，使设备状态与备份一致。
+    for (final section in BackupSection.values) {
+      if (selected.contains(section.key)) continue;
+      await _clearUnselected(section);
     }
 
     // 写失败的 section：从快照尽量还原，别让用户以为恢复了一部分。
@@ -380,47 +395,38 @@ class BackupRepository {
     return (written: written, failed: failed);
   }
 
-  /// 收藏与历史的恢复：两者共享 `tracks` 表，必须在同一事务里写。
-  ///
-  /// 只恢复其中一个时，另一个 kind 保持本地原样，它引用的曲目也不删。
-  Future<void> _importLibraryIfSelected(
-    BackupBundle bundle,
-    Set<String> target,
-    List<String> written,
-    List<String> failed,
-  ) async {
-    final wantsFav = target.contains(BackupSection.favorites.key);
-    final wantsHist = target.contains(BackupSection.history.key);
-    if (!wantsFav && !wantsHist) return;
-
+  /// 清空未勾选范围的本地数据。
+  Future<void> _clearUnselected(BackupSection section) async {
     final library = _library;
-    if (library == null) {
-      // 没有库实例：两个 kind 都算失败（与之前的语义一致）。
-      if (wantsFav) failed.add(BackupSection.favorites.key);
-      if (wantsHist) failed.add(BackupSection.history.key);
-      return;
-    }
-
-    final favValue = wantsFav ? bundle.typedJsonOf<List>(favoritesPath) : null;
-    final histValue = wantsHist ? bundle.typedJsonOf<List>(historyPath) : null;
-    if (favValue == null && histValue == null) {
-      if (wantsFav) failed.add(BackupSection.favorites.key);
-      if (wantsHist) failed.add(BackupSection.history.key);
-      return;
-    }
-
-    try {
-      await library.importLibrary(favorites: favValue, history: histValue);
-      if (favValue != null) written.add(BackupSection.favorites.key);
-      if (histValue != null) written.add(BackupSection.history.key);
-    } catch (e) {
-      AppLogger.instance.warn(
-        LogModule.storage,
-        '恢复收藏/历史失败',
-        fields: {'kind': describeError(e)},
-      );
-      if (favValue != null) failed.add(BackupSection.favorites.key);
-      if (histValue != null) failed.add(BackupSection.history.key);
+    switch (section) {
+      case BackupSection.settings:
+        // 设置不参与「未勾选清空」：本地设置保留（备份不含 webdav 等）。
+        return;
+      case BackupSection.library:
+      case BackupSection.favorites:
+      case BackupSection.history:
+      case BackupSection.plugins:
+      case BackupSection.playback:
+        if (library != null) {
+          try {
+            await library.clearSection(section.key);
+          } catch (e) {
+            AppLogger.instance.warn(
+              LogModule.storage,
+              '清空未勾选范围失败',
+              fields: {'section': section.key, 'kind': describeError(e)},
+            );
+          }
+        }
+      case BackupSection.font:
+        try {
+          final fontDir = Directory((await _file(fontsDir)).path);
+          if (await fontDir.exists()) {
+            await for (final entity in fontDir.list()) {
+              if (entity is File) await entity.delete();
+            }
+          }
+        } catch (_) {}
     }
   }
 
@@ -512,11 +518,11 @@ class BackupRepository {
     final libraryKeys = sectionKeys
         .where(
           (k) =>
+              k == BackupSection.library.key ||
               k == BackupSection.favorites.key ||
               k == BackupSection.history.key ||
               k == BackupSection.plugins.key ||
-              k == BackupSection.playback.key ||
-              k == BackupSection.stats.key,
+              k == BackupSection.playback.key,
         )
         .toSet();
     final library = _library;
@@ -640,11 +646,11 @@ class BackupRepository {
 
     final library = _library;
     const librarySections = {
+      BackupSection.library,
       BackupSection.favorites,
       BackupSection.history,
       BackupSection.plugins,
       BackupSection.playback,
-      BackupSection.stats,
     };
     final touchedLibrary = librarySections.any((s) => sections.contains(s.key));
     if (library != null && touchedLibrary) {

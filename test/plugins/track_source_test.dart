@@ -91,7 +91,7 @@ void main() {
   group('落盘与兼容', () {
     test('新格式往返', () {
       const track = Track(
-        id: '1',
+        id: 1,
         title: '晴天',
         artists: ['周杰伦'],
         album: '叶惠美',
@@ -113,44 +113,18 @@ void main() {
         ],
       );
       final restored = trackFromStored(trackToJson(track));
-      expect(restored.id, '1');
+      expect(restored.id, 1);
       expect(restored.title, '晴天');
       expect(restored.trackSources.length, 1);
       expect(restored.identity, 'kg:abc');
       expect(restored.primarySource!.variants.single.qualityKey, kQuality320k);
     });
 
-    test('旧扁平格式（有 raw、无 trackSources）能读出来', () {
-      final restored = trackFromStored({
-        'id': 'abc',
-        'title': '晴天',
-        'artists': ['周杰伦'],
-        'pluginId': 'pm.kugou',
-        'sourceKey': 'kg',
-        'identity': 'kg:abc',
-        'raw': {'hash': 'abc'},
-      });
-      expect(restored.trackSources.length, 1);
-      // 旧格式落盘的 `identity` 被忽略：identity 现在由 sourceKey 现算。
-      expect(restored.identity, 'kg:abc');
-    });
-
-    test('更旧的插件形状数据能迁移', () {
-      final restored = trackFromStored({
-        'id': '42',
-        'title': 'a',
-        '_pluginId': 'lx',
-        '_identity': 'lx:42',
-      });
-      expect(restored.primarySource!.pluginId, 'lx');
-      expect(restored.identity, 'lx:42');
-    });
   });
 
   group('合并', () {
     test('第二个来源追加，展示字段只补空不覆盖', () {
       const base = Track(
-        id: '1',
         title: '晴天',
         artists: ['周杰伦'],
         album: '叶惠美',
@@ -159,7 +133,6 @@ void main() {
         ],
       );
       const incoming = Track(
-        id: '1',
         title: '晴天',
         artists: ['周杰伦'],
         album: '', // 空，应被 base 的「叶惠美」保留
@@ -180,14 +153,12 @@ void main() {
 
     test('同 identity 的来源不重复追加', () {
       const base = Track(
-        id: '1',
         title: '晴天',
         trackSources: [
           TrackSource(id: 'abc', pluginId: 'pm.kugou', sourceKey: 'kg'),
         ],
       );
       const dup = Track(
-        id: '1',
         title: '晴天',
         trackSources: [
           TrackSource(id: 'abc', pluginId: 'pm.kugou-2', sourceKey: 'kg'),

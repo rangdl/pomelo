@@ -24,7 +24,6 @@ import 'features/plugins/domain/fallback_chain.dart';
 import 'features/plugins/presentation/plugin_providers.dart';
 import 'features/plugins/runtime/pomelo_plugin_runtime.dart';
 import 'features/library/data/database.dart';
-import 'features/library/data/json_to_sqlite_migrator.dart';
 import 'features/library/data/track_library_repository.dart';
 import 'features/plugins/presentation/library_providers.dart';
 import 'shared/logging/app_logger.dart';
@@ -126,28 +125,12 @@ Future<void> main() async {
       final initialFont = await loadAppFontSelection(settingsStore);
       mark('读取设置');
 
-      // 本地媒体库：打开 SQLite 并把旧 JSON 一次性迁进来。
-      //
-      // 迁移是幂等的（`meta.migrated_from_json`），旧文件改名 `.migrated-v1`
-      // 留档不删。失败不能让 App 起不来——收藏/历史退化为空列表，其余功能
-      // 不依赖它。
+      // 本地媒体库：打开 SQLite。旧 JSON 格式不再兼容，不在这里做迁移。
       final libraryDb = await LibraryDatabase.open();
       final libraryRepo = TrackLibraryRepository(libraryDb);
       // 插件仓库也走同一个库实例：若各自 open 会开第二条连接，SQLite 下
       // 两个连接写同一文件会互相等锁。
       PluginRepository.attachDatabase(libraryDb);
-      try {
-        final supportDir = await getApplicationSupportDirectory();
-        await JsonToSqliteMigrator(libraryDb, appSupportDir: supportDir).run();
-      } catch (e, s) {
-        AppLogger.instance.error(
-          LogModule.storage,
-          '旧数据迁移到 SQLite 失败，收藏/历史可能为空',
-          fields: {'kind': describeError(e)},
-          exception: e,
-          stack: s,
-        );
-      }
       mark('本地媒体库就绪');
 
       // 播放快照现在也在库里，必须等库打开、迁移跑完再读。

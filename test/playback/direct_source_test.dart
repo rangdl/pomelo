@@ -9,7 +9,6 @@ void main() {
   String? urlOf(Map<String, Object?> raw, AudioQuality quality) {
     return directSourceOf(
       Track(
-        id: 't',
         title: 't',
         trackSources: [TrackSource(id: 't', raw: raw)],
       ),

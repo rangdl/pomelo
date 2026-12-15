@@ -91,7 +91,6 @@ void main() {
     test('取链按音源与音质回显', () async {
       final src = await rt.getMediaSource(
         Track(
-          id: 'lx-a',
           title: '测试曲',
           trackSources: [
             TrackSource(id: 'lx-a', raw: {'songmid': 'lx-a', 'name': '测试曲'}),
@@ -111,7 +110,6 @@ void main() {
       await expectLater(
         rt.getMediaSource(
           Track(
-            id: 'lx-a',
             title: '测试曲',
             trackSources: [
               TrackSource(id: 'lx-a', raw: {'songmid': 'lx-a'}),

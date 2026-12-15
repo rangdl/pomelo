@@ -44,7 +44,6 @@ void main() {
   });
 
   Track track(String sourceId, {String title = '歌'}) => Track(
-    id: sourceId,
     title: title,
     artists: const ['歌手'],
     trackSources: [
@@ -75,8 +74,8 @@ void main() {
       'themeMode': 'dark',
       'webdav': {'baseUrl': 'https://x', 'username': 'u'},
     });
-    await library.save(track('a'), kind: 'favorite');
-    await library.save(track('b'), kind: 'history');
+    await library.addFavorite(track('a'));
+    await library.addFavorite(track('b'));
 
     final bundle = await repo.export({'settings', 'favorites'});
     expect(bundle.contains, containsAll(['settings', 'favorites']));
@@ -88,15 +87,14 @@ void main() {
     // 收藏来自 SQLite，每条带 tracks.id / position 与曲目内容。
     final favorites = jsonOf(bundle, BackupSection.favorites) as List;
     final record = favorites.single as Map;
-    expect((record['track'] as Map)['title'], '歌');
-    expect(record['id'], isA<int>());
+    expect(record['trackId'], isA<int>());
     expect(record['position'], 0);
   });
 
   test('每个功能各自落一个文件，不是把所有内容塞进一个 JSON', () async {
     await seed('settings.json', {'themeMode': 'dark'});
-    await library.save(track('a'), kind: 'favorite');
-    await library.save(track('b'), kind: 'history');
+    await library.addFavorite(track('a'));
+    await library.addFavorite(track('b'));
 
     final bundle = await repo.export({'settings', 'favorites', 'history'});
     expect(bundle.entries.map((e) => e.path).toSet(), {
@@ -118,82 +116,154 @@ void main() {
       'webdav': {'baseUrl': 'https://local', 'username': 'me'},
     });
 
-    // 备份里是 dark 主题、有收藏、但没有 webdav。
+    // 备份里是 dark 主题、有媒体库与收藏、但没有 webdav。
     final bundle = BackupBundle.fromSections(
       {
         'settings': {'themeMode': 'dark'},
+        'library': {
+          'version': 1,
+          'tracks': [
+            {
+              'id': 1,
+              'title': '恢复的歌',
+              'artists': ['歌手'],
+              'album': '',
+              'artwork': '',
+              'genre': '',
+              'releaseDate': '',
+              'createdAt': 1,
+              'updatedAt': 1,
+            },
+          ],
+          'sources': [
+            {
+              'id': 1,
+              'trackId': 1,
+              'pluginId': 'pm.demo',
+              'sourceKey': 'kg',
+              'sourceId': 'restored',
+              'raw': '{}',
+              'matchKind': 'exact',
+              'priority': 0,
+              'createdAt': 1,
+            },
+          ],
+          'variants': <Object>[],
+        },
         'favorites': [
-          {
-            'id': 'restored',
-            'title': '恢复的歌',
-            'artists': ['歌手'],
-            'trackSources': [
-              {'id': 'restored', 'pluginId': 'pm.demo', 'sourceKey': 'kg'},
-            ],
-          },
+          {'trackId': 1, 'position': 0, 'createdAt': 1},
         ],
       },
-      contains: ['settings', 'favorites'],
+      contains: ['settings', 'library', 'favorites'],
     );
 
     final result = await repo.import(bundle);
-    expect(result.written, containsAll(['settings', 'favorites']));
+    expect(result.written, containsAll(['settings', 'library', 'favorites']));
     expect(result.failed, isEmpty);
 
     final settings = await readBack('settings.json') as Map;
     expect(settings['themeMode'], 'dark'); // 来自备份
     expect((settings['webdav'] as Map)['baseUrl'], 'https://local'); // 本地保留
 
-    final favorites = await library.loadLibrary('favorite');
+    final favorites = await library.loadFavorites();
     expect(favorites.single.title, '恢复的歌');
   });
 
-  test('import 只覆盖备份实际包含的项，未包含的保持本地原样', () async {
-    await library.save(track('keep'), kind: 'favorite');
-    await library.save(track('old'), kind: 'history');
+  test('import 未勾选范围清空：选中 history 时本地 favorites 被清空', () async {
+    await library.addFavorite(track('keep'));
 
     final bundle = BackupBundle.fromSections(
       {
+        'library': {
+          'version': 1,
+          'tracks': [
+            {
+              'id': 7,
+              'title': '新的历史',
+              'artists': ['歌手'],
+              'album': '',
+              'artwork': '',
+              'genre': '',
+              'releaseDate': '',
+              'createdAt': 1,
+              'updatedAt': 1,
+            },
+          ],
+          'sources': [
+            {
+              'id': 7,
+              'trackId': 7,
+              'pluginId': 'pm.demo',
+              'sourceKey': 'kg',
+              'sourceId': 'new',
+              'raw': '{}',
+              'matchKind': 'exact',
+              'priority': 0,
+              'createdAt': 1,
+            },
+          ],
+          'variants': <Object>[],
+        },
         'history': [
           {
-            'id': 'new',
-            'title': '新的历史',
-            'artists': ['歌手'],
-            'trackSources': [
-              {'id': 'new', 'pluginId': 'pm.demo', 'sourceKey': 'kg'},
-            ],
+            'trackId': 7,
+            'playedAt': 1712345678000,
+            'listenedMs': 30000,
+            'validPlay': true,
+            'completed': true,
           },
         ],
       },
-      contains: ['history'],
+      contains: ['library', 'history'],
     );
 
     await repo.import(bundle);
-    // favorites 不在备份里，必须保持原样。
-    final favorites = await library.loadLibrary('favorite');
-    expect(favorites.single.primarySource!.id, 'keep');
-    final history = await library.loadLibrary('history');
+    expect(await library.loadFavorites(), isEmpty, reason: '未勾选的收藏被清空');
+    final history = await library.loadHistory();
     expect(history.single.title, '新的历史');
   });
 
   test('import 写入前在独立目录导出库快照', () async {
     // 同一首歌收藏与历史各一条，确保快照能区分两类。
-    await library.save(track('before'), kind: 'favorite');
+    await library.addFavorite(track('before'));
 
     final bundle = BackupBundle.fromSections(
       {
+        'library': {
+          'version': 1,
+          'tracks': [
+            {
+              'id': 2,
+              'title': '改后',
+              'artists': ['歌手'],
+              'album': '',
+              'artwork': '',
+              'genre': '',
+              'releaseDate': '',
+              'createdAt': 1,
+              'updatedAt': 1,
+            },
+          ],
+          'sources': [
+            {
+              'id': 2,
+              'trackId': 2,
+              'pluginId': 'pm.demo',
+              'sourceKey': 'kg',
+              'sourceId': 'after',
+              'raw': '{}',
+              'matchKind': 'exact',
+              'priority': 0,
+              'createdAt': 1,
+            },
+          ],
+          'variants': <Object>[],
+        },
         'favorites': [
-          {
-            'id': 'after',
-            'title': '改后',
-            'artists': ['歌手'],
-            'trackSources': [
-              {'id': 'after', 'pluginId': 'pm.demo', 'sourceKey': 'kg'},
-            ],
-          },
+          {'trackId': 2, 'position': 0, 'createdAt': 1},
         ],
       },
-      contains: ['favorites'],
+      contains: ['library', 'favorites'],
     );
     await repo.import(bundle);
 
@@ -203,7 +273,9 @@ void main() {
     expect(await snapshot.exists(), isTrue);
     final raw = jsonDecode(await snapshot.readAsString()) as Map;
     final favorites = raw['favorites'] as List;
-    expect((favorites.single as Map)['track']['title'], '歌');
+    expect((favorites.single as Map)['trackId'], isA<int>());
+    final librarySnap = raw['library'] as Map;
+    expect((librarySnap['tracks'] as List).single as Map, contains('title'));
   });
 
   test('export 剔除插件登录凭证，其余字段原样保留', () async {
@@ -350,7 +422,6 @@ void main() {
       const PlaybackSnapshot(
         queue: [
           Track(
-            id: 'demo',
             title: '演示曲目',
             trackSources: [
               TrackSource(id: 'demo', pluginId: 'pm:demo', sourceKey: 'kg'),
@@ -374,7 +445,7 @@ void main() {
           'mode': 'singleLoop',
           'queue': [
             {
-              'id': 'demo',
+              'id': null,
               'title': '演示曲目',
               'artists': <String>[],
               'trackSources': [
@@ -389,7 +460,7 @@ void main() {
     await repo.import(incoming);
     final restored = await loadPlaybackSnapshot(database: db);
     expect(restored!.mode, PlayMode.singleLoop);
-    expect(restored.queue.single.id, 'demo');
+    expect(restored.queue.single.primarySource!.id, 'demo');
   });
 
   test('字体以原始二进制备份，不再 base64 膨胀', () async {
@@ -411,24 +482,26 @@ void main() {
     expect(await File('${fontDir.path}/other.ttf').exists(), isFalse);
   });
 
-  test('听歌统计导出带曲目快照，跨设备恢复按 identity 对齐本地曲目', () async {
-    // 源设备先入库一首占位曲目，让统计曲目的本地自增 id 与目标设备错开。
+  test('播放记录全量备份：媒体库与播放记录一起恢复，数字 id 原样保留', () async {
     await library.save(track('placeholder', title: '占位曲目'));
     final saved = await library.save(track('song-a', title: '统计曲目'));
-    final localId = int.parse(saved.track.id);
-    await library.recordListening(
-      at: DateTime(2026, 3, 7, 12),
-      listened: const Duration(seconds: 90),
+    final localId = saved.track.id!;
+    await library.recordPlay(
       trackId: localId,
+      playedAt: DateTime(2026, 3, 7, 12),
+      listened: const Duration(seconds: 90),
       validPlay: true,
     );
 
-    final bundle = await repo.export({'stats'});
-    final stats = jsonOf(bundle, BackupSection.stats) as Map;
-    expect((stats['entries'] as List).length, 1);
-    expect((stats['tracks'] as Map).length, 1);
+    final bundle = await repo.export({'library', 'history'});
+    final lib = jsonOf(bundle, BackupSection.library) as Map;
+    expect((lib['tracks'] as List).length, 2);
+    expect((lib['sources'] as List).length, 2);
+    final history = jsonOf(bundle, BackupSection.history) as List;
+    expect(history.length, 1);
+    expect((history.single as Map)['trackId'], localId);
 
-    // 另一台设备：本地已有同一首歌，但自增 id 不同。
+    // 换一台设备恢复：曲目与播放记录原样写回，id 保持一致。
     final other = LibraryDatabase.memory();
     addTearDown(other.close);
     final otherLibrary = TrackLibraryRepository(other);
@@ -436,34 +509,26 @@ void main() {
       appVersion: '0.1.18+19',
       database: other,
     );
-    final localSaved = await otherLibrary.save(track('song-a', title: '统计曲目'));
-    final otherLocalId = int.parse(localSaved.track.id);
-    expect(otherLocalId, isNot(localId));
 
-    final result = await otherBackup.import(bundle);
-    expect(result.written, contains('stats'));
+    final result = await otherBackup.import(
+      bundle,
+      sections: {'library', 'history'},
+    );
     expect(result.failed, isEmpty);
 
-    final buckets = await otherLibrary.loadListeningStats();
-    expect(buckets.length, 1);
-    expect(buckets.single.trackId, otherLocalId, reason: '恢复后应指向本地曲目');
-    expect(buckets.single.plays, 1);
-    expect(buckets.single.playedMs, 90000);
-    expect((await other.select(other.tracks).get()).length, 1);
+    final restoredTracks = await other.select(other.tracks).get();
+    expect(restoredTracks.map((r) => r.id), containsAll([1, 2]));
+    final rows = await other.select(other.playHistory).get();
+    expect(rows.single.trackId, localId);
+    expect(rows.single.validPlay, isTrue);
+    expect((await otherLibrary.loadTrack(localId))?.title, '统计曲目');
   });
 
-  test('听歌统计恢复：只恢复统计时本地收藏曲目不会被孤儿清理误删', () async {
-    final saved = await library.save(track('fav-a'), kind: 'favorite');
-    final favId = int.parse(saved.track.id);
-    await library.recordListening(
-      at: DateTime(2026, 3, 7, 12),
-      listened: const Duration(seconds: 40),
-      trackId: favId,
-      validPlay: true,
-    );
-    final bundle = await repo.export({'stats'});
+  test('恢复是全量替换：未勾选范围清空，勾选范围以备份为准', () async {
+    await library.save(track('fav-a'));
+    await library.addFavorite(track('fav-a'));
+    final bundle = await repo.export({'library', 'favorites'});
 
-    // 目标设备有本地收藏但没有任何统计记录。
     final other = LibraryDatabase.memory();
     addTearDown(other.close);
     final otherLibrary = TrackLibraryRepository(other);
@@ -471,21 +536,34 @@ void main() {
       appVersion: '0.1.18+19',
       database: other,
     );
-    await otherLibrary.save(track('fav-a'), kind: 'favorite');
+    await otherLibrary.addFavorite(track('local-fav'));
+    final localTrack = await otherLibrary.save(track('local-history'));
+    await otherLibrary.recordPlay(
+      trackId: localTrack.track.id!,
+      playedAt: DateTime.now(),
+      listened: const Duration(seconds: 30),
+    );
 
-    final result = await otherBackup.import(bundle, sections: {'stats'});
-    expect(result.written, ['stats']);
+    await otherBackup.import(bundle, sections: {'library', 'favorites'});
 
-    final favorites = await otherLibrary.loadLibrary('favorite');
-    expect(favorites.map((t) => t.primarySource!.id), [
-      'fav-a',
-    ], reason: '只恢复统计不能把本地收藏的曲目当孤儿删掉');
+    expect(
+      (await otherLibrary.loadFavorites()).map((t) => t.primarySource!.id),
+      ['fav-a'],
+    );
+    // history 未勾选：清空。
+    expect(await otherLibrary.loadHistory(), isEmpty);
+    expect(
+      await otherLibrary.loadFavorites(),
+      hasLength(1),
+      reason: '本地独有收藏应被全量替换掉',
+    );
   });
 
-  test('听歌统计导出为空时也保留可恢复的空结构', () async {
-    final bundle = await repo.export({'stats'});
-    final stats = jsonOf(bundle, BackupSection.stats) as Map;
-    expect(stats['entries'], isEmpty);
-    expect(stats['tracks'], isEmpty);
+  test('备份范围默认包含媒体库；导出不含已移除的统计范围', () async {
+    final bundle = await repo.export({'library'});
+    final lib = jsonOf(bundle, BackupSection.library) as Map;
+    expect(lib['tracks'], isEmpty);
+    expect(lib['sources'], isEmpty);
+    expect(lib['variants'], isEmpty);
   });
 }

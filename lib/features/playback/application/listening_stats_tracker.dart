@@ -9,13 +9,11 @@ import '../../library/domain/listening_stats.dart';
 import '../../plugins/presentation/library_providers.dart';
 import '../presentation/playback_providers.dart';
 
-/// 把播放位置流累计成听歌统计。
+/// 把播放位置流累计成播放记录。
 ///
-/// 采集放在这里而不是播放器里：播放器只管出声，统计是跨 feature 的业务
-/// 数据；放在 application 层也方便单测（可注入假仓库与假位置流）。
-///
-/// 写库频率：位置流约 1s 一条，**不逐条写**——内存里累计，每 5s 或切歌/
-/// 暂停时写一次（与播放游标 5s 节流一致，避免每秒整表写盘）。
+/// **一次播放会话对应 `play_history` 一行**：会话开始时插入记录，
+/// 之后每 5s 或暂停 / 切歌 / 结束 / dispose 时更新同一行的累计时长与
+/// 有效播放标记。历史列表与听歌统计都从这张表派生。
 class ListeningStatsTracker {
   ListeningStatsTracker({
     required this.repo,
@@ -36,7 +34,7 @@ class ListeningStatsTracker {
   StreamSubscription<Duration>? _posSub;
   StreamSubscription<bool>? _playSub;
 
-  /// 当前累计归属的曲目。
+  /// 当前会话归属的曲目。
   Track? _track;
   String _sessionKey = '';
   Duration? _lastPosition;
@@ -44,11 +42,14 @@ class ListeningStatsTracker {
   Timer? _flushTimer;
   bool _dirty = false;
 
+  /// 当前会话已落库的记录 id；null 表示尚未建立（或已结算）。
+  int? _recordId;
+  DateTime? _sessionStartedAt;
+
   void start() {
     _posSub = positionStream.listen(_onPosition);
     _playSub = playingStream.listen((playing) {
       if (!playing) {
-        // 暂停：把已累计的时长结算落盘，避免暂停后长时间不写丢进度。
         unawaited(_flushCurrent());
       }
     });
@@ -66,10 +67,18 @@ class ListeningStatsTracker {
     if (track == null) return '';
     final identity = track.identity;
     if (identity.isNotEmpty) return identity;
-    return '${track.pluginId ?? ''}:${track.id}:${track.title}';
+    return '${track.pluginId ?? ''}:${track.id ?? track.title}';
   }
 
-  static int _trackIdOf(Track? track) => int.tryParse(track?.id ?? '') ?? 0;
+  void _startSession(Track? track, String key, Duration position) {
+    _track = track;
+    _sessionKey = key;
+    _lastPosition = position;
+    _accumulated = Duration.zero;
+    _recordId = null;
+    _sessionStartedAt = null;
+    _dirty = false;
+  }
 
   void _onPosition(Duration position) {
     final track = currentTrack();
@@ -77,18 +86,13 @@ class ListeningStatsTracker {
     final lastKey = _sessionKey;
     if (lastKey.isEmpty) {
       // 首次位置事件：只建立会话，不当作切歌。
-      _track = track;
-      _sessionKey = key;
-      _lastPosition = position;
+      _startSession(track, key, position);
       return;
     }
     if (key != lastKey) {
       // 切歌：先把上一首累计的结算掉，再开启新会话。
       unawaited(_flushCurrent());
-      _track = track;
-      _sessionKey = key;
-      _lastPosition = position;
-      _accumulated = Duration.zero;
+      _startSession(track, key, position);
       return;
     }
     final last = _lastPosition;
@@ -118,17 +122,34 @@ class ListeningStatsTracker {
     final track = _track;
     _accumulated = Duration.zero;
     _dirty = false;
+    final trackId = track?.id;
+    if (trackId == null) return;
+    final valid = isValidPlay(
+      listened: listened,
+      trackDuration: track?.duration,
+    );
     try {
-      await repo.recordListening(
-        at: now(),
-        listened: listened,
-        trackId: _trackIdOf(track),
-        validPlay: false,
-      );
+      final recordId = _recordId;
+      if (recordId == null) {
+        final startedAt = _sessionStartedAt ?? now();
+        _sessionStartedAt = startedAt;
+        _recordId = await repo.recordPlay(
+          trackId: trackId,
+          playedAt: startedAt,
+          listened: listened,
+          validPlay: valid,
+        );
+      } else {
+        await repo.updatePlay(
+          id: recordId,
+          listened: listened,
+          validPlay: valid,
+        );
+      }
     } catch (e) {
       AppLogger.instance.warn(
         LogModule.playback,
-        '写入听歌统计失败',
+        '写入播放记录失败',
         fields: {'kind': describeError(e)},
         exception: e,
       );
@@ -136,37 +157,7 @@ class ListeningStatsTracker {
   }
 }
 
-/// 曲目播放结束后上报「本次播放是否有效」。
-///
-/// 由播放完成路径调用：`looksTruncated` 为 true 时不记有效播放，避免
-/// 30 秒试听片段被算成一次完整收听。
-Future<void> reportPlaybackCompleted({
-  required TrackLibraryRepository repo,
-  required Track track,
-  required Duration listened,
-  required bool truncated,
-  DateTime? at,
-}) async {
-  if (truncated) return;
-  if (!isValidPlay(listened: listened, trackDuration: track.duration)) return;
-  try {
-    await repo.recordListening(
-      at: at ?? DateTime.now(),
-      listened: Duration.zero,
-      trackId: int.tryParse(track.id) ?? 0,
-      validPlay: true,
-    );
-  } catch (e) {
-    AppLogger.instance.warn(
-      LogModule.playback,
-      '写入有效播放失败',
-      fields: {'kind': describeError(e)},
-      exception: e,
-    );
-  }
-}
-
-/// 启动统计采集：在 App 顶层 watch 一次长期生效。
+/// 启动播放记录采集：在 App 顶层 watch 一次长期生效。
 final listeningStatsTrackerProvider = Provider<void>((ref) {
   final player = ref.read(audioPlayerProvider);
   final repo = ref.watch(trackLibraryRepositoryProvider).value;

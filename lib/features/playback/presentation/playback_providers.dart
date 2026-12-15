@@ -50,7 +50,7 @@ class NowPlaying extends Notifier<Track?> {
         ref
             .read(audioPlayerProvider)
             .setResumeState(
-              item.id,
+              item.identity,
               snap.position,
               duration: snap.duration ?? item.duration,
             );
@@ -772,7 +772,7 @@ class PreferredLyricSourceNotifier extends Notifier<String?> {
   String? build() {
     // 换歌即清空。
     ref.listen(nowPlayingProvider, (previous, next) {
-      if (previous?.id != next?.id) state = null;
+      if (previous?.identity != next?.identity) state = null;
     });
     return null;
   }
@@ -805,7 +805,7 @@ class PickedLyricCandidateNotifier extends Notifier<LyricCandidate?> {
   @override
   LyricCandidate? build() {
     ref.listen(nowPlayingProvider, (previous, next) {
-      if (previous?.id != next?.id) state = null;
+      if (previous?.identity != next?.identity) state = null;
     });
     return null;
   }

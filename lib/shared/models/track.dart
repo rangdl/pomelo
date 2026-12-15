@@ -10,7 +10,7 @@ import 'track_source.dart';
 /// （插件 id、音源 key、原始条目、码率格式）都在 [TrackSource] 上。
 class Track {
   const Track({
-    required this.id,
+    this.id,
     required this.title,
     this.artists = const <String>[],
     this.album = '',
@@ -21,10 +21,11 @@ class Track {
     this.trackSources = const <TrackSource>[],
   });
 
-  /// 曲目 id。
+  /// 本地媒体库主键（`tracks.id`）。
   ///
-  /// 未入库时是插件内的曲目 id；入库后由本地媒体库替换为本地生成的稳定 id。
-  final String id;
+  /// 插件返回的曲目尚未入库，为 null；入库后由媒体库实体填充。
+  /// 插件自己的曲目 id 在 [TrackSource.id] 上，不在 Track 上。
+  final int? id;
 
   /// 歌名。
   final String title;
@@ -124,7 +125,7 @@ class Track {
 
   /// 覆盖指定字段，用于补全详情等场景。
   Track copyWith({
-    String? id,
+    int? id,
     String? title,
     List<String>? artists,
     String? album,
@@ -161,8 +162,9 @@ class Track {
 
   static Track fromJson(Map<String, dynamic> json) {
     final rawSources = json['trackSources'];
+    final rawId = json['id'];
     return Track(
-      id: _textOf(json['id']),
+      id: rawId is int ? rawId : int.tryParse('${rawId ?? ''}'),
       title: _textOf(json['title']),
       artists:
           (json['artists'] as List?)?.map((e) => '$e').toList() ??

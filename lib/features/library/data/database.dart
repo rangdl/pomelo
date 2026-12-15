@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart';
@@ -20,12 +21,12 @@ part 'database.g.dart';
     TrackSources,
     TrackVariants,
     TrackSearchKeys,
-    LibraryEntries,
+    Favorites,
+    PlayHistory,
     Snapshots,
     PlaybackQueue,
     PlaybackCursors,
     Plugins,
-    ListeningStats,
     Meta,
   ],
 )
@@ -42,16 +43,20 @@ class LibraryDatabase extends _$LibraryDatabase {
   }
 
   static QueryExecutor _openConnection(File file) {
-    return NativeDatabase.createInBackground(file);
+    return NativeDatabase.createInBackground(file, setup: _enableForeignKeys);
+  }
+
+  static void _enableForeignKeys(dynamic db) {
+    db.execute('PRAGMA foreign_keys = ON');
   }
 
   /// 内存库：单测与迁移测试用，不落盘。
   factory LibraryDatabase.memory() {
-    return LibraryDatabase(NativeDatabase.memory());
+    return LibraryDatabase(NativeDatabase.memory(setup: _enableForeignKeys));
   }
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
 
   /// 建表 + 索引。drift 的 `MigrationStrategy.onCreate` 默认按表定义建表，
   /// 这里额外补上手工索引（只在查询性能关键处建）。
@@ -82,9 +87,48 @@ class LibraryDatabase extends _$LibraryDatabase {
         await m.createTable(playbackQueue);
         await m.createTable(playbackCursors);
       }
-      // v3 → v4：听歌统计（按天 + 曲目聚合）。
-      if (from < 4) {
-        await m.createTable(listeningStats);
+      // v4 → v5：收藏/历史拆表 + 播放记录。
+      //
+      // 只丢弃不符合新版结构的数据，符合的保留：
+      // - library_entries 的 favorite 行 → favorites（position / created_at 迁移）；
+      // - history 行缺收听时长与有效播放字段 → 丢弃；
+      // - listening_stats 是按天聚合桶，没有逐次播放记录 → 丢弃；
+      // - playback_queue 的旧 trackJson 若仍能按新格式解析则保留，否则丢弃。
+      if (from < 5) {
+        await m.createTable(favorites);
+        await m.createTable(playHistory);
+        await customStatement(
+          'INSERT OR IGNORE INTO favorites(track_id, position, created_at) '
+          'SELECT track_id, position, COALESCE(played_at, 0) '
+          'FROM library_entries WHERE kind = \'favorite\'',
+        );
+        await customStatement('DROP TABLE library_entries');
+        await customStatement('DROP TABLE listening_stats');
+        // 旧队列快照里的曲目若不符合新格式（id 不是本地数字 id 等），丢弃该行。
+        final queueRows = await customSelect(
+          'SELECT position, track_json FROM playback_queue ORDER BY position',
+        ).get();
+        final kept = <String>[];
+        for (final row in queueRows) {
+          final raw = row.read<String>('track_json');
+          try {
+            final decoded = jsonDecode(raw);
+            if (decoded is Map &&
+                decoded['trackSources'] is List &&
+                (decoded['id'] == null || decoded['id'] is int)) {
+              kept.add(raw);
+            }
+          } catch (_) {
+            // 不符合新格式，丢弃。
+          }
+        }
+        await customStatement('DELETE FROM playback_queue');
+        for (var i = 0; i < kept.length; i++) {
+          await customStatement(
+            'INSERT INTO playback_queue(position, track_json) VALUES (?, ?)',
+            [i, kept[i]],
+          );
+        }
       }
     },
   );
@@ -107,12 +151,15 @@ class LibraryDatabase extends _$LibraryDatabase {
       'ON track_search_keys(title_first_char, duration_ms)',
     );
     await customStatement(
-      'CREATE INDEX IF NOT EXISTS idx_library_order '
-      'ON library_entries(kind, position)',
+      'CREATE INDEX IF NOT EXISTS idx_favorites_order ON favorites(position)',
     );
     await customStatement(
-      'CREATE INDEX IF NOT EXISTS idx_listening_day '
-      'ON listening_stats(day)',
+      'CREATE INDEX IF NOT EXISTS idx_history_recent '
+      'ON play_history(played_at DESC)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_history_track '
+      'ON play_history(track_id, played_at DESC)',
     );
   }
 }

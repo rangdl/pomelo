@@ -5,10 +5,8 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show OrderingTerm, Value;
 import 'package:flutter/foundation.dart';
-import 'package:path_provider/path_provider.dart';
 
 import '../../library/data/database.dart';
-import '../../library/data/legacy_json_rescue.dart';
 import '../domain/plugin_definition.dart';
 import '../domain/plugin_record.dart';
 import '../domain/source_keys.dart';
@@ -102,26 +100,6 @@ class PluginRepository {
       final rows = await (_db.select(
         _db.plugins,
       )..orderBy([(p) => OrderingTerm.asc(p.position)])).get();
-      // 库里没有插件，但磁盘上还留着旧的 plugins.json（或它的 .migrated-v1
-      // 留档）：说明这份数据从没进过库，先救回来再继续。
-      //
-      // 这一步同时修好了一个旧 bug：v0.6.0 的迁移把 plugins.json 改名成
-      // .migrated-v1，而当时的插件仓库只认正式文件名，用户升级后插件列表
-      // 会整批消失（见 docs/pitfalls.md §13）。
-      //
-      // 只抢救一次：库表建起来之后打上标记。否则用户主动删光插件、而旧文件
-      // 还在时，下次启动会把删掉的插件又变出来。
-      if (rows.isEmpty && !await _legacyRescueDone()) {
-        await _markLegacyRescueDone();
-        final rescued = await _rescueFromLegacyFile();
-        if (rescued != null) {
-          _plugins
-            ..clear()
-            ..addAll(rescued);
-          await _save();
-          return;
-        }
-      }
       // 插件体系已升级：旧记录（带 kind 字段）不再兼容，清空后要求重新导入。
       if (rows.any((r) => _decodeMap(r.payload)?.containsKey('kind') == true)) {
         _plugins.clear();
@@ -175,61 +153,6 @@ class PluginRepository {
     } catch (e) {
       _markBroken(describeError(e));
     }
-  }
-
-  /// 是否已经做过「从旧 JSON 抢救插件」这一步。
-  static const String _rescuedMetaKey = 'plugins_legacy_rescued';
-
-  Future<bool> _legacyRescueDone() async {
-    final row = await (_db.select(
-      _db.meta,
-    )..where((m) => m.key.equals(_rescuedMetaKey))).getSingleOrNull();
-    return row != null;
-  }
-
-  Future<void> _markLegacyRescueDone() async {
-    await _db
-        .into(_db.meta)
-        .insertOnConflictUpdate(
-          MetaCompanion.insert(key: _rescuedMetaKey, value: '1'),
-        );
-  }
-
-  /// 从旧 `plugins.json`（或 `.migrated-v1` 留档）里读回插件记录。
-  ///
-  /// 只在库里一条插件都没有时调用：正常升级的用户数据已经在库里，
-  /// 这条路径只服务「数据从没进过库」的历史状态。
-  Future<List<PluginRecord>?> _rescueFromLegacyFile() async {
-    final dir = await getApplicationSupportDirectory();
-    final entries = await LegacyJsonRescue(dir).readPlugins();
-    if (entries == null || entries.isEmpty) return null;
-    // 带 kind 字段的是更早一代的格式，交给下面的兼容分支处理。
-    if (entries.any((e) => e.containsKey('kind'))) return null;
-    final parsed = <PluginRecord>[];
-    for (final entry in entries) {
-      try {
-        parsed.add(PluginRecord.fromJson(entry));
-      } catch (e) {
-        AppLogger.instance.warn(
-          LogModule.plugin,
-          '抢救旧插件记录时跳过损坏的一条',
-          fields: {'kind': describeError(e)},
-          exception: e,
-        );
-      }
-    }
-    if (parsed.isEmpty) return null;
-    for (final p in parsed) {
-      p.origin ??= p.id.startsWith('lx:')
-          ? PluginOrigin.lx
-          : PluginOrigin.musicfree;
-    }
-    AppLogger.instance.info(
-      LogModule.plugin,
-      '已从旧的 plugins.json 抢救插件记录',
-      fields: {'count': '${parsed.length}'},
-    );
-    return parsed;
   }
 
   /// 进入只读保护：加载失败后禁止任何写操作，防止用空列表覆盖磁盘。

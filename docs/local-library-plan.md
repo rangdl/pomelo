@@ -1,17 +1,35 @@
 # 本地媒体库与多音源 · 设计方案
 
-> 状态：**全部阶段已实现**（模型、匹配器、入库仓库、JSON→SQLite 迁移、按来源取链、备份改造）
+> 状态：**全部阶段已实现，并在 2026-12-15 完成语义收紧**（模型、匹配器、入库仓库、按来源取链、备份改造、收藏/播放记录拆表、队列关联）
 > 目标：把「插件返回的曲目」归一成本地媒体库实体（`Track` + `TrackSource` + `TrackVariant`），
 > 同一首歌的多个音源作为多条播放来源挂在同一条 `Track` 下，并支持跨来源切换。
 > 关联方案：[WebDAV 备份](webdav-backup-plan.md)（备份包的 section 已按本文改造）。
 
-## 已完成（2026-12-08）
+## 2026-12-15 语义收紧（以本文为准）
+
+1. **`Track.id` 是 `int?` 本地媒体库主键**：插件返回的新曲目 `id = null`，插件内 id 保留在
+   `TrackSource.id`；入库后 `id` 填充为 `tracks.id`。不再有临时 id（`tmp:<uuid>`）或字符串 id。
+2. **收藏与播放记录彻底分表**：`favorites(track_id, position, created_at)`、
+   `play_history(id, track_id, played_at, listened_ms, valid_play, completed)`。
+   播放记录一次播放会话一行，历史列表（按曲目去重、每页 30 条分页）与听歌统计
+   （按所选天数聚合，7/30/90/365 天）都从 `play_history` 派生。
+3. **媒体库是唯一事实源**：收藏、播放记录、播放队列的 `track_id` 都引用 `tracks.id`；
+   播放队列入队时按来源 identity 关联媒体库（命中用库实体替换），播放时未入库曲目异步入库
+   并回写队列与 `nowPlaying`。
+4. **上游来源回写**：跨插件兜底成功后把新来源追加到 `track_sources`；
+   播放地址缓存键改为「本地 id 或来源 identity + 来源 identity + 实际音质」，不再拼歌手名。
+5. **不兼容旧版数据格式**：删除 `json_to_sqlite_migrator.dart` 与 `legacy_json_rescue.dart`；
+   v4→v5 迁移只丢弃不符合新结构的数据（旧 history 行、旧统计桶、无法按新格式解析的队列行），
+   符合新结构的收藏与队列行保留。`track_adapter.dart` 只认带 `trackSources` 的新格式。
+6. **外键启用**：磁盘库与内存库都设置 `PRAGMA foreign_keys = ON`。
+
+### 已完成（2026-12-08）
 
 | 阶段 | 产出 | 测试 |
 |---|---|---|
 | 1 | `lib/features/plugins/compat/track_matcher.dart`：归一化 / 版本否决 / 规则合并 / 打分 | `test/plugins/track_matcher_test.dart`（16） |
-| 2 | `lib/shared/models/track_source.dart`；`Track` 改为持有 `trackSources`；`track_adapter.dart` 读写新结构并兼容旧 JSON | `test/plugins/track_source_test.dart`（17） |
-| 3 | `lib/features/library/data/{database,tables,json_to_sqlite_migrator}.dart`（drift） | `test/library/json_to_sqlite_migrator_test.dart`（9） |
+| 2 | `lib/shared/models/track_source.dart`；`Track` 改为持有 `trackSources`；`track_adapter.dart` 只读写新结构 | `test/plugins/track_source_test.dart`（17） |
+| 3 | `lib/features/library/data/{database,tables}.dart`（drift，schema v5） | `test/library/track_library_repository_test.dart` |
 | 4 | `lib/features/library/data/track_library_repository.dart`：入库事务 + 内存索引 + 四级匹配；`library_store.dart` 改为委托 | `test/library/track_library_repository_test.dart`（10） |
 | 5 | `source_resolver.dart` 按 `trackSources` 逐来源取链；`mediaKey` 带来源；`switchSource()` + 播放页「切换播放来源」入口 | `test/playback/source_resolver_test.dart`（新增 2 条） |
 | 6 | `lib/features/backup/data/library_backup_sections.dart`；`BackupRepository` 四个库内 section 走 SQLite，快照/回滚改为导出 JSON | `test/backup/*`（改造 6 条 + 新增 1 条） |
@@ -23,8 +41,8 @@
 1. `Track.raw` 的兼容 getter 保留了下来（供 compat 层内部使用），
    `test/architecture/layer_rules_test.dart` 因此需要排除 `*.g.dart`——
    drift 生成的 `TrackSourcesCompanion.raw` 会与 `Track.raw` 同名误伤。
-2. 入库后 `Track.id` 变为本地自增 id，不再是插件内 id。所有按 `Track.id`
-   比较的地方（并发测试等）需改看 `primarySource.id`。
+2. 入库后 `Track.id` 变为本地自增 id（`int?`），不再是插件内 id。所有按 `Track.id`
+   比较的地方（并发测试等）需改看 `primarySource.id` 或 `Track.identity`。
 3. `mediaKey` 的语义已改变：shared 源的同一首歌在不同插件下**共用**缓存键
    （对应「同 sourceKey 视为同一 id」的决策）；只有私有源才按插件隔离。
 4. `AudioQuality` 与统一档位（`128k/320k/flac/flac24bit`）目前是两套枚举并存：
@@ -115,7 +133,7 @@ String? _identityOf(Map raw, TrackOrigin origin, String? sourceKey, String id) {
 
 ```
 Track（本地媒体库实体）
- ├ id            本地自增 id，永不变
+ ├ id            本地自增 id（`int?`），未入库为 null，永不变
  ├ title / artists / album / artwork / genre / releaseDate / duration
  └ trackSources  播放来源，按优先级排序，至少一条
 
@@ -249,17 +267,27 @@ CREATE TABLE track_search_keys (
 CREATE INDEX idx_title_key   ON track_search_keys(title_key);
 CREATE INDEX idx_first_char  ON track_search_keys(title_first_char, duration_ms);
 
--- 收藏 / 历史
-CREATE TABLE library_entries (
-  kind      TEXT    NOT NULL,              -- favorite / history
-  track_id  INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
-  position  INTEGER NOT NULL,              -- 顺序，历史按此裁剪到 200
-  played_at INTEGER,
-  PRIMARY KEY (kind, track_id)
+-- 收藏（与播放记录分表）
+CREATE TABLE favorites (
+  track_id   INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+  position   INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
 );
-CREATE INDEX idx_library_order ON library_entries(kind, position);
+CREATE INDEX idx_favorites_order ON favorites(position);
 
--- 播放快照（单行）
+-- 播放记录：一次播放一行，历史列表与听歌统计的共同数据源
+CREATE TABLE play_history (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  track_id    INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  played_at   INTEGER NOT NULL,
+  listened_ms INTEGER NOT NULL DEFAULT 0,
+  valid_play  INTEGER NOT NULL DEFAULT 0,
+  completed   INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX idx_history_recent ON play_history(played_at DESC);
+CREATE INDEX idx_history_track  ON play_history(track_id, played_at DESC);
+
+-- 播放快照（单行，旧格式；v3 起播放队列/游标已拆表）
 CREATE TABLE snapshots (
   kind    TEXT    PRIMARY KEY,             -- playback
   payload TEXT    NOT NULL                 -- PlaybackSnapshot.toJson 的 JSON
@@ -312,11 +340,11 @@ CREATE TABLE meta (
    │
    ├─ ① 内存索引（本次会话，不落库）
    │     Map<String identity, Track> + Map<String titleKey, List<Track>>
-   │     命中 → 复用 Track（可能仍是未落库的临时 id）
-   │     未命中 → 分配临时 id（tmp:<uuid>），进索引
+   │     命中 → 复用 Track（`id` 仍为 null）
+   │     未命中 → 保持 `id = null`，进索引
    │
-   └─ ② 用户产生持久化意图（收藏 / 加入队列 / 写播放历史）
-         ├─ 该 Track 已落库 → 直接写 track_sources（复用 track_id）
+   └─ ② 用户产生持久化意图（收藏 / 加入队列 / 播放）
+         ├─ 该 Track 已落库（`id != null`）→ 直接写 track_sources（复用 track_id）
          └─ 未落库 → 入库事务：
               a) identity 精确查库（见 §4.2）
               b) 版本否决（见 §4.3）
@@ -327,10 +355,12 @@ CREATE TABLE meta (
 
 **为什么只在持久化意图时入库**：搜索一次返回 50 条、首页推荐每次刷新几百条，
 全部入库会让库在几天内涨到几万条用户从未点过的歌；且每次入库都要匹配。
-按意图入库，匹配频率 = 用户真实操作次数。
+按意图入库，匹配频率 = 用户真实操作次数。加入队列时只查不写：媒体库已有的曲目
+直接用库实体替换队列项（标题等以库为准），没有的保留 `id = null`，等真正播放时
+再异步入库并回写队列与 `nowPlaying`。
 
 **内存索引的边界**：只在同一次会话内有效，重启失效。可接受，因为需要跨会话
-稳定的只有已落库数据。临时 id 与正式 id 的替换由入库层统一处理。
+稳定的只有已落库数据。入库后由 `QueueLibraryLinker` / 播放流程把 `id` 回填到队列项。
 
 ### 4.2 精确匹配
 
@@ -542,15 +572,29 @@ String titleKey(String title) {
 
 ### 6.3 缓存键必须带来源
 
-现有 `mediaKey`（`source_resolver.dart:249`）是
+现有 `mediaKey`（`source_resolver.dart`）是
 `pluginId:id:artist:quality`，改后从 `TrackSource` 取值：
 
 ```
-cacheKey = '<source.pluginId>:<source.id>:<source.sourceKey ?? "">:<quality>'
+cacheKey = '<本地id 或来源 identity>:<来源 identity>:<quality>'
 ```
+
+其中 `quality` 优先取插件实际返回的档位（降级时用实际档位，不与请求档位混用），
+无实际档位时用请求档位；不再拼歌手名等展示字段。
 
 **不能只用 `Track.id`**：同一首歌不同来源的音质、文件、失效时间都不同，
 共用缓存会放错版本。
+
+### 6.5 播放路径与队列关联
+
+- 入队（`playFromList` / `shufflePlay` / `enqueue` / `playNext`）后调用
+  `QueueLibraryLinker.link`：按来源 identity 查本地媒体库，命中则用库实体替换；
+  未命中保留 `id = null`。
+- 播放当前曲目时若 `id == null`，`player_actions.dart` 异步入库（不阻塞播放流程），
+  成功后用 `replaceWhere` 回写队列并更新 `nowPlaying`。
+- 跨插件兜底成功的新来源由 `SourceResolver` 异步回写到 `track_sources`
+  （`appendFallbackSource`，同插件已有来源不重复写）。
+- 所有「是否同一首歌」的比较用 `Track.identity`，不用 `Track.id`。
 
 ### 6.4 档位与用户偏好
 
@@ -610,15 +654,16 @@ SourceState stateOf(TrackSource source, List<PluginRecord> plugins) {
 
 ## 8. 备份改造
 
-`BackupRepository` 现在按文件名读写 JSON（`backup_repository.dart:44-94`、
-`_pathFor` 在 `239-245`）。数据进库后必须改为按 section 从 drift 导出/导入：
+`BackupRepository` 现在按文件名读写 JSON（`backup_repository.dart`）。数据进库后改为按
+section 从 drift 导出/导入：
 
-- **对外备份格式不变**：`export` 查出数据后用现有 `toJson` 序列化成同样的
-  JSON 结构；`import` 在事务里 `INSERT OR REPLACE`。`BackupManifest` /
-  `BackupBundle` 不动，旧版本 App 仍能恢复。
-- **`*.pre-restore` 快照**改为「导出当前 section 的 JSON 到
-  `*.pre-restore.json`」，回滚语义不变。
-- **`Track.id` 在备份包里原样写回**：恢复时不能重新分配，否则播放队列快照错位。
+- **备份包格式**：zip，按 section 分文件；`BackupManifest.currentFormat = 4`，旧格式包直接拒绝。
+- **范围**：设置 / 媒体库 / 收藏 / 播放记录 / 插件 / 播放队列 / 自定义字体。收藏、播放记录、
+  播放队列勾选时强制联动媒体库（`requiresLibrary`）。
+- **全量语义**：勾选即全量导出；恢复时清空本地对应表后按备份里的数字 `tracks.id` 原样写回；
+  未勾选的范围清空本地数据（`settings` 除外）。不按 identity 匹配、不做增量合并。
+- **快照回滚**：恢复前把将被覆盖的库内 section 导出到 `backup_restore_tmp/`，
+  写失败时从快照还原。
 - **`auth` 仍要剔除**（见 `docs/pitfalls.md` 第 12 条）。
 
 ---
@@ -641,26 +686,24 @@ SourceState stateOf(TrackSource source, List<PluginRecord> plugins) {
 | 阶段 | 内容 | 可独立验证 |
 |---|---|---|
 | **阶段 1** | `track_matcher.dart` 纯函数（归一化 / 版本否决 / 规则合并 / 打分）+ 单测 | 是，不依赖 drift |
-| **阶段 2** | `TrackSource` / `TrackVariant` 模型 + `Track` 兼容 getter；`track_adapter` 读写新结构、兼容旧 JSON | 是，现有 63 个测试全绿 |
-| **阶段 3** | 引入 drift + 建库 + 迁移器（JSON → SQLite，旧文件改名 `*.migrated-v1` 留档） | 是 |
+| **阶段 2** | `TrackSource` / `TrackVariant` 模型 + `Track` 兼容 getter；`track_adapter` 只读写新结构 | 是，现有 63 个测试全绿 |
+| **阶段 3** | 引入 drift + 建库（schema v5；旧 JSON 迁移与救援路径已移除） | 是 |
 | **阶段 4** | `TrackLibraryRepository`（入库事务 + 内存索引 + 四级匹配） | 是 |
 | **阶段 5** | 播放路径改用 `TrackSource` 选源；切换来源 UI | 是 |
-| **阶段 6** | `BackupRepository` 改按 section 从库导出/导入，保持备份格式 | 是 |
+| **阶段 6** | `BackupRepository` 改按 section 从库导出/导入，全量语义 + 数字 id | 是 |
 
 **依赖关系**：阶段 1 独立可先做；阶段 2 不依赖 drift；阶段 3~6 顺序执行。
 每阶段 `flutter analyze` + `flutter test` 必须全绿再进入下一阶段。
 
-### 阶段 3 的迁移要求
+### 升级迁移策略（2026-12-15 起）
 
-1. `meta(key='migrated_from_json', value='1')`，已存在则跳过。
-2. 读旧 JSON 走**现有解析函数**（`trackFromStored`、`PlaybackSnapshot.fromJson`、
-   `PluginRecord.fromJson`），不重写解析逻辑，否则 `trackFromLegacy` /
-   `_originFromStored` 的老数据兼容会漏。
-3. 单事务批量写入。
-4. **不删原文件**，改名为 `*.migrated-v1`（用户可能回退 App 版本）。
-5. 旧 JSON 里的 `identity` 字段**直接忽略**：`pluginId` / `sourceKey` / `id`
-   足以还原，新规则下重算即可。PM private 源的旧 identity 会变，属于
-   去掉 `sourceIdSpace` 的已接受代价。
+- **不兼容旧版数据格式**：不再读取旧 `favorites.json` / `history.json` /
+  `plugins.json` / `playback_state.json`，`json_to_sqlite_migrator.dart` 与
+  `legacy_json_rescue.dart` 已删除。
+- **库内升级只丢弃不符合新结构的数据**（v4→v5）：`library_entries` 的收藏行迁入
+  `favorites`；旧 history 行、`listening_stats` 桶丢弃；`playback_queue` 逐条校验
+  `trackJson`（必须带 `trackSources` 且 `id` 为 null 或整数），合法的保留；
+  `tracks`、`track_sources`、`plugins` 等原样保留。
 
 ---
 

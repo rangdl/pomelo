@@ -60,7 +60,6 @@ void main() {
   });
 
   const item = Track(
-    id: 'trial-song',
     title: '试听片段',
     duration: Duration(minutes: 4),
     trackSources: [

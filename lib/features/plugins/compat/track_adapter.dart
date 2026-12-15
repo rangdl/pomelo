@@ -52,7 +52,6 @@ Track trackFromPlugin(Map raw, {required TrackOrigin origin}) {
   final id = firstText(raw, const ['id', 'songmid', 'mid', 'songId', 'hash']);
   final pluginId = origin.pluginId.isEmpty ? null : origin.pluginId;
   return Track(
-    id: id,
     title: stripMarkup(firstText(raw, const ['title', 'name'])),
     artists: artistsOf(raw),
     album: stripMarkup(firstText(raw, const ['album', 'albumName'])),
@@ -121,108 +120,26 @@ Track mergeTrackDetail(Track track, Map detail, {required TrackOrigin origin}) {
   return trackFromPlugin(merged, origin: origin);
 }
 
-/// 从已落盘的 JSON 还原 [Track]（新格式）。
+/// 从已落盘的 JSON 还原 [Track]。
+///
+/// 只认当前格式：`trackSources` 必须是列表，`id` 是本地媒体库数字 id
+/// （未入库时为 null）。旧格式（扁平来源字段 / 插件形状）直接视为非法，
+/// 不在这里做兼容转换。
 Track trackFromJson(Map json) {
   final sources = json['trackSources'];
-  if (sources is List) {
-    return Track.fromJson(<String, dynamic>{
-      for (final entry in json.entries) '${entry.key}': entry.value,
-    });
+  if (sources is! List) {
+    throw const FormatException('曲目缺少 trackSources 列表');
   }
-  // 兼容阶段 2 之前的「扁平来源字段」结构：把 pluginId/sourceKey/raw
-  // 收成单条 TrackSource。
-  final raw = json['raw'];
-  final pluginId = textOf(json['pluginId']);
-  final sourceKey = textOf(json['sourceKey']);
-  final id = textOf(json['id']);
-  // 旧格式里落盘的 `identity` 直接忽略：identity 现在是计算属性，
-  // 由 `(sourceKey, id)` 或 `(pluginId, id)` 现算（见 docs/local-library-plan.md §2.2）。
-  return Track(
-    id: id,
-    title: textOf(json['title']),
-    artists:
-        (json['artists'] as List?)?.map((e) => '$e').toList() ??
-        const <String>[],
-    album: textOf(json['album']),
-    artwork: textOf(json['artwork']),
-    duration: durationOf(json['duration']),
-    genre: textOf(json['genre']),
-    releaseDate: textOf(json['releaseDate']),
-    trackSources: id.isEmpty
-        ? const <TrackSource>[]
-        : [
-            TrackSource(
-              id: id,
-              pluginId: pluginId.isEmpty ? null : pluginId,
-              sourceKey: sourceKey.isEmpty ? null : sourceKey,
-              raw: raw is Map ? asStringMap(raw) : const <String, Object?>{},
-              variants: _legacyVariants(json),
-            ),
-          ],
-  );
-}
-
-/// 旧格式里码率/格式是单值，收成一个档位（不猜测具体档位名）。
-List<TrackVariant> _legacyVariants(Map json) {
-  final bitrate = textOf(json['bitrate']);
-  final format = textOf(json['format']);
-  if (bitrate.isEmpty && format.isEmpty) return const <TrackVariant>[];
-  return [
-    TrackVariant(
-      qualityKey: kQualityKeys.first,
-      bitrate: int.tryParse(RegExp(r'\d+').firstMatch(bitrate)?.group(0) ?? ''),
-      format: format.isEmpty ? null : format,
-    ),
-  ];
+  return Track.fromJson(<String, dynamic>{
+    for (final entry in json.entries) '${entry.key}': entry.value,
+  });
 }
 
 /// [Track] 落盘用的 JSON。
 Map<String, dynamic> trackToJson(Track track) => track.toJson();
 
-/// 读取一条历史数据（旧版本直接落盘的插件形状 Map），迁移成 [Track]。
-///
-/// 旧格式没有 `raw` 字段，来源信息写在 `_pluginId` / `_sourceKey` /
-/// `_identity` / `lxSource` 里。迁移后这些宿主标记不再进入 raw。
-Track trackFromLegacy(Map json) {
-  final item = asStringMap(json)
-    ..remove('_pluginId')
-    ..remove('_sourceKey')
-    ..remove('_identity')
-    ..remove('lxSource');
-  final pluginId = textOf(json['_pluginId']);
-  final sourceKey = textOf(json['_sourceKey']).isNotEmpty
-      ? textOf(json['_sourceKey'])
-      : textOf(json['lxSource']);
-  final id = textOf(json['id']);
-  return Track(
-    id: id,
-    title: stripMarkup(firstText(json, const ['title', 'name'])),
-    artists: artistsOf(json),
-    album: stripMarkup(firstText(json, const ['album', 'albumName'])),
-    artwork: firstArtwork(json),
-    duration: durationOf(json['duration'] ?? json['interval']),
-    genre: firstText(json, const ['genre']),
-    releaseDate: firstText(json, const ['releaseDate', 'publishTime']),
-    trackSources: id.isEmpty
-        ? const <TrackSource>[]
-        : [
-            TrackSource(
-              id: id,
-              pluginId: pluginId.isEmpty ? null : pluginId,
-              sourceKey: sourceKey.isEmpty ? null : sourceKey,
-              raw: item,
-              variants: _legacyVariants(json),
-            ),
-          ],
-  );
-}
-
-/// 统一入口：优先按新格式读，缺少来源结构时按旧格式迁移。
-Track trackFromStored(Map json) {
-  if (json.containsKey('trackSources')) return trackFromJson(json);
-  if (json.containsKey('raw')) return trackFromJson(json);
-  return trackFromLegacy(json);
-}
+/// 统一入口：读取落盘的曲目 JSON。格式不合规时抛 [FormatException]。
+Track trackFromStored(Map json) => trackFromJson(json);
 
 /// 宿主 [Track] 还原成插件可接受的条目。
 ///

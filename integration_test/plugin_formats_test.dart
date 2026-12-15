@@ -61,7 +61,6 @@ void main() {
       expect(rt.sources.keys, containsAll(['kw', 'tx', 'wy']));
       final src = await rt.getMediaSource(
         Track(
-          id: 'lx-a',
           title: '测试曲',
           trackSources: [
             TrackSource(id: 'lx-a', raw: {'songmid': 'lx-a'}),

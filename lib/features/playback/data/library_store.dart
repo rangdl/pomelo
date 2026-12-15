@@ -34,32 +34,25 @@ class LibraryStore {
     return completer.future;
   }
 
-  Future<List<Track>> loadHistory() => _repo.loadLibrary('history');
+  Future<List<Track>> loadHistory({int limit = 30, int offset = 0}) =>
+      _repo.loadHistory(limit: limit, offset: offset);
 
-  Future<List<Track>> pushHistory(Track track) =>
-      _serialized('history', () async {
-        await _repo.save(track, kind: 'history');
-        return _repo.loadLibrary('history');
-      });
-
-  Future<List<Track>> clearHistory() => _serialized('history', () async {
-    await _repo.clearLibrary('history');
-    return <Track>[];
+  Future<void> clearHistory() => _serialized('history', () async {
+    await _repo.clearHistory();
   });
 
-  Future<List<Track>> loadFavorites() => _repo.loadLibrary('favorite');
+  Future<List<Track>> loadFavorites() => _repo.loadFavorites();
 
-  Future<List<Track>> clearFavorites() => _serialized('favorites', () async {
-    await _repo.clearLibrary('favorite');
-    return <Track>[];
+  Future<void> clearFavorites() => _serialized('favorites', () async {
+    await _repo.clearFavorites();
   });
 
   Future<List<Track>> addFavorites(Iterable<Track> items) =>
       _serialized('favorites', () async {
         for (final track in items) {
-          await _repo.save(track, kind: 'favorite');
+          await _repo.addFavorite(track);
         }
-        return _repo.loadLibrary('favorite');
+        return _repo.loadFavorites();
       });
 
   Future<bool> isFavorite(Track track) async {
@@ -70,20 +63,21 @@ class LibraryStore {
 
   Future<bool> toggleFavorite(Track track) =>
       _serialized('favorites', () async {
-        final list = await _repo.loadLibrary('favorite');
+        final list = await _repo.loadFavorites();
         final key = _key(track);
         final existing = list.where((e) => _key(e) == key).firstOrNull;
         if (existing != null) {
-          await _repo.removeLibraryEntry('favorite', int.parse(existing.id));
+          final id = existing.id;
+          if (id != null) await _repo.removeFavorite(id);
           return false;
         }
-        await _repo.save(track, kind: 'favorite');
+        await _repo.addFavorite(track);
         return true;
       });
 
   static String _key(Track track) {
     final identity = track.identity;
     if (identity.isNotEmpty) return identity;
-    return '${track.pluginId ?? ''}:${track.id.isNotEmpty ? track.id : track.title}';
+    return '${track.pluginId ?? ''}:${track.id ?? track.title}';
   }
 }

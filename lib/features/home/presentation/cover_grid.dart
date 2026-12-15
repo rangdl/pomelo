@@ -97,7 +97,9 @@ class _CellState extends State<_Cell> {
   void didUpdateWidget(_Cell oldWidget) {
     super.didUpdateWidget(oldWidget);
     // 网格可能被复用去显示另一个条目（滚动/换插件），需要重新兜底。
-    final changed = widget.item.id != oldWidget.item.id;
+    final changed =
+        widget.item.id != oldWidget.item.id ||
+        widget.item.title != oldWidget.item.title;
     if (changed) {
       _fallbackArtwork = null;
     }

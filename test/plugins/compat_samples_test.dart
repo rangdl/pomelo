@@ -18,7 +18,8 @@ void main() {
         'platform': '酷狗',
       }, origin: origin);
 
-      expect(track.id, 'k1');
+      expect(track.id, isNull);
+      expect(track.primarySource!.id, 'k1');
       // 搜索高亮标签在兼容层清掉。
       expect(track.title, '晴天');
       expect(track.artists, const ['周杰伦']);
@@ -94,7 +95,8 @@ void main() {
         'img': 'https://img/lx.jpg',
       }, origin: origin);
 
-      expect(track.id, 'lx1');
+      expect(track.id, isNull);
+      expect(track.primarySource!.id, 'lx1');
       expect(track.title, '海阔天空');
       expect(track.artists, const ['Beyond']);
       expect(track.album, '乐与怒');

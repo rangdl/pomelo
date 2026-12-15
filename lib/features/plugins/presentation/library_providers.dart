@@ -68,18 +68,32 @@ final favoritesProvider = AsyncNotifierProvider<FavoritesNotifier, List<Track>>(
   FavoritesNotifier.new,
 );
 
-/// 播放历史。
+/// 播放历史（分页，每页 30 条）。
 class HistoryNotifier extends AsyncNotifier<List<Track>> {
+  static const int pageSize = 30;
+
+  int _loadedPages = 1;
+
   @override
   Future<List<Track>> build() async {
     final store = await ref.watch(libraryStoreProvider.future);
-    return store.loadHistory();
+    _loadedPages = 1;
+    return store.loadHistory(limit: pageSize, offset: 0);
   }
 
-  Future<void> record(Track item) async {
+  /// 加载下一页；返回是否还有更多。
+  Future<bool> loadMore() async {
+    final current = state.value;
+    if (current == null) return false;
     final store = await ref.read(libraryStoreProvider.future);
-    final list = await store.pushHistory(item);
-    state = AsyncData(list);
+    final next = await store.loadHistory(
+      limit: pageSize,
+      offset: _loadedPages * pageSize,
+    );
+    if (next.isEmpty) return false;
+    _loadedPages++;
+    state = AsyncData([...current, ...next]);
+    return next.length == pageSize;
   }
 
   Future<void> clear() async {
@@ -96,5 +110,5 @@ final historyProvider = AsyncNotifierProvider<HistoryNotifier, List<Track>>(
 String _key(Track track) {
   final identity = track.identity;
   if (identity.isNotEmpty) return identity;
-  return '${track.pluginId ?? ''}:${track.id.isNotEmpty ? track.id : track.title}';
+  return '${track.pluginId ?? ''}:${track.id ?? track.title}';
 }

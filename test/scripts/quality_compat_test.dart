@@ -61,7 +61,6 @@ lx.send(lx.EVENT_NAMES.inited, {
       for (final q in AudioQuality.values) {
         final src = await rt.getMediaSource(
           Track(
-            id: '1',
             title: 't',
             trackSources: [
               TrackSource(id: '1', raw: {'id': '1'}),
@@ -88,7 +87,6 @@ lx.send(lx.EVENT_NAMES.inited, {
       for (final q in AudioQuality.values) {
         final src = await rt.getMediaSource(
           Track(
-            id: '1',
             title: 't',
             trackSources: [
               TrackSource(id: '1', raw: {'id': '1'}),
@@ -106,7 +104,6 @@ lx.send(lx.EVENT_NAMES.inited, {
       // 旧值仍可用，避免已安装脚本或外部调用回归。
       final legacyHigh = await rt.getMediaSource(
         Track(
-          id: '1',
           title: 't',
           trackSources: [
             TrackSource(id: '1', raw: {'id': '1'}),
@@ -118,7 +115,6 @@ lx.send(lx.EVENT_NAMES.inited, {
       expect(legacyHigh?.url, 'https://example.com/flac');
       final legacySuper = await rt.getMediaSource(
         Track(
-          id: '1',
           title: 't',
           trackSources: [
             TrackSource(id: '1', raw: {'id': '1'}),
@@ -140,7 +136,6 @@ lx.send(lx.EVENT_NAMES.inited, {
       expect(rt.initialized, isTrue, reason: rt.initError ?? '');
       final src = await rt.getMediaSource(
         Track(
-          id: '1',
           title: 't',
           trackSources: [
             TrackSource(id: '1', raw: {'id': '1'}),

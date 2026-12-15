@@ -19,10 +19,6 @@ class _FakePathProvider extends PathProviderPlatform {
 }
 
 /// 部分 section 恢复失败时，回滚范围必须精确到失败的那几项。
-///
-/// 回归：`_rollbackSections` 无条件调 `library.restoreSnapshot(...)`，
-/// 而它恢复的是全部四个 section。只失败「字体」时，用户刚刚成功恢复的
-/// 收藏、历史、插件、播放也会被一起退回旧状态——等于恢复了又撤销。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -45,9 +41,8 @@ void main() {
   test('字体恢复失败时，成功恢复的收藏不会被连带回滚', () async {
     // 本地先有一首收藏（快照期会被记下来）。
     final library = TrackLibraryRepository(db);
-    await library.save(
+    await library.addFavorite(
       Track(
-        id: 'keep',
         title: '本地原有的收藏',
         artists: const ['歌手'],
         trackSources: [
@@ -59,7 +54,6 @@ void main() {
           ),
         ],
       ),
-      kind: 'favorite',
     );
 
     // 字体目录里放个同名目录，让字体写入必失败。
@@ -72,23 +66,48 @@ void main() {
       section: BackupSection.font.key,
       bytes: [9, 9, 9],
     );
+    final libEntry = BackupEntry(
+      path: 'library.json',
+      section: BackupSection.library.key,
+      bytes: utf8.encode(
+        jsonEncode({
+          'version': 1,
+          'tracks': [
+            {
+              'id': 99,
+              'title': '备份里的收藏',
+              'artists': ['歌手'],
+              'album': '',
+              'artwork': '',
+              'genre': '',
+              'releaseDate': '',
+              'createdAt': 1,
+              'updatedAt': 1,
+            },
+          ],
+          'sources': [
+            {
+              'id': 99,
+              'trackId': 99,
+              'pluginId': 'pm.demo',
+              'sourceKey': 'kg',
+              'sourceId': 'new',
+              'raw': '{}',
+              'matchKind': 'exact',
+              'priority': 0,
+              'createdAt': 1,
+            },
+          ],
+          'variants': <Object>[],
+        }),
+      ),
+    );
     final favorites = BackupEntry(
       path: 'favorites.json',
       section: BackupSection.favorites.key,
-      // 新的一份收藏：恢复成功后库里应只剩它。
       bytes: utf8.encode(
         jsonEncode([
-          {
-            'id': 99,
-            'track': {
-              'id': 'new',
-              'title': '备份里的收藏',
-              'artists': ['歌手'],
-              'trackSources': [
-                {'id': 'new', 'pluginId': 'pm.demo', 'sourceKey': 'kg'},
-              ],
-            },
-          },
+          {'trackId': 99, 'position': 0, 'createdAt': 1},
         ]),
       ),
     );
@@ -99,19 +118,23 @@ void main() {
         appVersion: '1',
         os: 'test',
         entries: [
+          BackupManifestEntry.of(libEntry),
           BackupManifestEntry.of(favorites),
           BackupManifestEntry.of(badFont),
         ],
       ),
-      entries: [favorites, badFont],
+      entries: [libEntry, favorites, badFont],
     );
 
-    final result = await repo.import(bundle);
+    final result = await repo.import(
+      bundle,
+      sections: {'library', 'favorites', 'font'},
+    );
     expect(result.written, contains('favorites'), reason: '收藏应恢复成功');
     expect(result.failed, contains('font'));
 
     // 关键：字体失败触发的回滚不得把已恢复的收藏退回旧状态。
-    final loaded = await library.loadLibrary('favorite');
+    final loaded = await library.loadFavorites();
     expect(
       loaded.map((t) => t.title),
       contains('备份里的收藏'),

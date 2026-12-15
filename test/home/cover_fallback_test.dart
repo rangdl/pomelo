@@ -50,7 +50,6 @@ void main() {
       tester,
       tracks: [
         Track(
-          id: '1',
           title: '歌名',
           artists: const ['歌手'],
           artwork: 'https://img.example/first.jpg',
@@ -71,7 +70,7 @@ void main() {
     final requests = await pump(
       tester,
       tracks: const [
-        Track(id: '1', title: '歌名', artists: ['歌手']),
+        Track(title: '歌名', artists: ['歌手']),
       ],
     );
     expect(requests, 1);

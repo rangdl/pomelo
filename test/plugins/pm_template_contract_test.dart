@@ -91,7 +91,6 @@ void main() {
 
     final media = await rt.getMediaSource(
       Track(
-        id: '1',
         title: '1',
         trackSources: [
           TrackSource(id: '1', raw: {'id': '1'}),
@@ -104,7 +103,6 @@ void main() {
 
     final lyric = await rt.getLyric(
       Track(
-        id: '1',
         title: '1',
         trackSources: [
           TrackSource(id: '1', raw: {'id': '1'}),

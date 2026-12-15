@@ -61,7 +61,6 @@ void main() {
 
   test('并发两条请求同一 cacheKey：缓存文件最终完整', () async {
     const item = Track(
-      id: 'song-1',
       title: 'song-1',
       trackSources: [
         TrackSource(id: 'song-1', raw: {'_pluginId': 'p1'}),

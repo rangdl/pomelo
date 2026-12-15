@@ -63,7 +63,6 @@ void main() {
 
   test('prefetchAudio 在 open 之前把链接取好，后续请求不再重复取链', () async {
     const item = Track(
-      id: 'cold-start',
       title: '冷启动测试',
       trackSources: [
         TrackSource(id: 'cold-start', raw: {'_pluginId': 'p1'}),

@@ -18,6 +18,21 @@ class PlayQueue extends Notifier<List<Track>> {
     return const [];
   }
 
+  /// 用媒体库实体替换队列项（入队关联 / 播放入库后回写）。
+  ///
+  /// [matches] 判断队列里哪一项需要替换；匹配项保留原位置，当前索引不变。
+  void replaceWhere(bool Function(Track item) matches, Track Function(Track item) update) {
+    var changed = false;
+    final list = [
+      for (final item in state)
+        if (matches(item)) () {
+          changed = true;
+          return update(item);
+        }() else item,
+    ];
+    if (changed) state = List.unmodifiable(list);
+  }
+
   /// 替换整个队列并定位到 [index]。
   void setAll(List<Track> items, {int index = 0}) {
     state = List.unmodifiable(items);
@@ -113,6 +128,6 @@ class PlayQueue extends Notifier<List<Track>> {
   static String _key(Track track) {
     final identity = track.identity;
     if (identity.isNotEmpty) return identity;
-    return '${track.pluginId ?? ''}:${track.id.isNotEmpty ? track.id : track.title}';
+    return '${track.pluginId ?? ''}:${track.id ?? track.title}';
   }
 }

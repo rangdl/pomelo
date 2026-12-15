@@ -14,7 +14,6 @@ void main() {
   late StreamController<bool> playing;
 
   Track track(String id, {String title = '歌'}) => Track(
-    id: id,
     title: title,
     artists: const ['歌手'],
     trackSources: [TrackSource(id: id, pluginId: 'p1', sourceKey: 'kw')],
@@ -33,9 +32,12 @@ void main() {
     await db.close();
   });
 
+  Future<Track> saved(String id, {String title = '歌'}) async =>
+      (await repo.save(track(id, title: title))).track;
+
   test('位置推进累计时长，切歌时把上一首写库', () async {
-    final t1 = track('1', title: '第一首');
-    final t2 = track('2', title: '第二首');
+    final t1 = await saved('1', title: '第一首');
+    final t2 = await saved('2', title: '第二首');
     var current = t1;
     final tracker = ListeningStatsTracker(
       repo: repo,
@@ -51,20 +53,20 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 10));
     positions.add(const Duration(seconds: 3));
     await Future<void>.delayed(const Duration(milliseconds: 10));
-    // 切歌：下一条位置属于新曲，应先把上一首结算。
     current = t2;
     positions.add(const Duration(seconds: 1));
     await Future<void>.delayed(const Duration(milliseconds: 200));
 
     final buckets = await repo.loadListeningStats();
-    final first = buckets.where((b) => b.trackId == 1).toList();
+    final first = buckets.where((b) => b.trackId == t1.id).toList();
     expect(first, isNotEmpty, reason: '切歌应把上一首累计写库');
     expect(first.single.playedMs, greaterThanOrEqualTo(2000));
     tracker.dispose();
   });
 
   test('拖动 seek 的大跳不当作收听时长', () async {
-    var current = track('1');
+    final t = await saved('1');
+    var current = t;
     final tracker = ListeningStatsTracker(
       repo: repo,
       positionStream: positions.stream,
@@ -74,7 +76,6 @@ void main() {
     tracker.start();
     positions.add(const Duration(seconds: 1));
     await Future<void>.delayed(const Duration(milliseconds: 10));
-    // 一次跳到 120 秒：增量 119s > 10s，不计入。
     positions.add(const Duration(seconds: 120));
     await Future<void>.delayed(const Duration(milliseconds: 10));
     positions.add(const Duration(seconds: 121));
@@ -87,7 +88,8 @@ void main() {
   });
 
   test('暂停时结算已累计时长', () async {
-    var current = track('1');
+    final t = await saved('1');
+    var current = t;
     final tracker = ListeningStatsTracker(
       repo: repo,
       positionStream: positions.stream,
@@ -109,24 +111,21 @@ void main() {
     tracker.dispose();
   });
 
-  test('reportPlaybackCompleted：截断不计有效播放，正常达标记一次', () async {
-    final t = track('1');
-    await reportPlaybackCompleted(
+  test('未入库曲目（Track.id 为空）不写播放记录', () async {
+    var current = track('unsaved');
+    final tracker = ListeningStatsTracker(
       repo: repo,
-      track: t,
-      listened: const Duration(seconds: 200),
-      truncated: true,
+      positionStream: positions.stream,
+      playingStream: playing.stream,
+      currentTrack: () => current,
     );
+    tracker.start();
+    positions.add(const Duration(seconds: 1));
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    positions.add(const Duration(seconds: 5));
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    tracker.dispose();
+    await Future<void>.delayed(const Duration(milliseconds: 200));
     expect(await repo.loadListeningStats(), isEmpty);
-
-    await reportPlaybackCompleted(
-      repo: repo,
-      track: t,
-      listened: const Duration(seconds: 60),
-      truncated: false,
-    );
-    final buckets = await repo.loadListeningStats();
-    expect(buckets.length, 1);
-    expect(buckets.single.plays, 1);
   });
 }

@@ -11,7 +11,6 @@ void main() {
   final tracks = List<Track>.generate(
     6,
     (i) => Track(
-      id: '$i',
       title: '这是一首名字比较长的歌曲第 ${i + 1} 首',
       artists: const ['夏婉安'],
     ),

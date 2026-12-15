@@ -13,6 +13,7 @@ import '../../plugins/data/plugin_repository.dart';
 import '../../plugins/domain/fallback_chain.dart';
 import '../../plugins/domain/plugin_record.dart';
 import '../../plugins/domain/source_keys.dart';
+import '../../plugins/presentation/library_providers.dart';
 import '../../plugins/presentation/plugin_providers.dart';
 import '../../plugins/runtime/plugin_worker.dart' show PluginCallException;
 import '../data/media_link_cache.dart';
@@ -290,6 +291,14 @@ class SourceResolver {
               },
             );
             remember(cacheKey, source, cacheable: cacheable);
+            unawaited(
+              _rememberFallbackSource(
+                item,
+                pluginId: candidate.id,
+                sourceKey: key,
+                sourceId: item.primarySource?.id ?? '',
+              ),
+            );
             return source;
           } catch (e) {
             breaker.recordFailure(BreakerKey(candidate.id, key));
@@ -344,7 +353,7 @@ class SourceResolver {
     if (item == null) return const {};
     final title = item.title.trim();
     final artist = item.artist;
-    final id = item.id.trim();
+    final id = item.id?.toString() ?? '';
     final source = (item.sourceKey ?? '').trim();
     return {
       if (source.isNotEmpty) 'source': source,
@@ -376,7 +385,7 @@ class SourceResolver {
     final s = source ?? item.primarySource;
     final identity = s?.identity ?? '';
     final owner = s?.pluginId ?? item.pluginId ?? '';
-    final id = s?.id ?? item.id;
+    final id = s?.id ?? item.id?.toString() ?? '';
     // 有来源 identity 就用它（shared 源会跨插件复用，私人源带插件前缀）；
     // 没有时退回「插件 id + 曲目 id / 歌名」，保证不同曲目不会撞键。
     final key = identity.isNotEmpty
@@ -390,7 +399,10 @@ class SourceResolver {
       kQualityFlac24bit => AudioQuality.lossless.musicFreeValue,
       _ => q.musicFreeValue,
     };
-    return '$key:${item.artist}:$qualityToken';
+    // 只用本地媒体库 id（或来源 identity）+ 来源 + 音质作键，
+    // 不再拼歌手名等展示字段，避免改名就换键。
+    final trackToken = item.id != null ? '#${item.id}' : key;
+    return '$trackToken:$key:$qualityToken';
   }
 
   /// 按 identity 在曲目的来源里找对应的一条；找不到返回 null。
@@ -400,6 +412,35 @@ class SourceResolver {
       if (s.identity == identity) return s;
     }
     return null;
+  }
+
+  /// 兜底成功的新来源回写为 `track_sources`（仅当曲目已入库）。
+  ///
+  /// 这样下次播放按来源列表就能命中，不必每次重走兜底链。
+  Future<void> _rememberFallbackSource(
+    Track item, {
+    required String pluginId,
+    required String sourceKey,
+    required String sourceId,
+  }) async {
+    final trackId = item.id;
+    if (trackId == null || sourceId.isEmpty) return;
+    if (item.sourceOfPlugin(pluginId) != null) return;
+    try {
+      final repo = await _ref.read(trackLibraryRepositoryProvider.future);
+      await repo.appendFallbackSource(
+        trackId,
+        pluginId: pluginId,
+        sourceKey: sourceKey,
+        sourceId: sourceId,
+      );
+    } catch (e) {
+      AppLogger.instance.debug(
+        LogModule.resolve,
+        '回写兜底来源失败（不影响播放）',
+        fields: {'kind': describeError(e)},
+      );
+    }
   }
 
   /// 把解析结果写入链接缓存（失败静默）。

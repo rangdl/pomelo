@@ -29,7 +29,6 @@ void main() {
     String? pluginId = 'p1',
     String sourceKey = 'kw',
   }) => Track(
-    id: id,
     title: title,
     artists: [artist],
     trackSources: [
@@ -62,7 +61,6 @@ void main() {
 
     test('无 sourceKey 的来源：不同插件的同名曲目不会撞键', () {
       Track private(String pluginId) => Track(
-        id: 't1',
         title: '歌名',
         artists: const ['歌手'],
         trackSources: [TrackSource(id: 't1', pluginId: pluginId)],
@@ -77,7 +75,6 @@ void main() {
       // 这是「一歌多源」的缓存隔离：不同来源音质/文件/失效时间都不同，
       // 共用键会把一个来源的地址当成另一个来源的缓存（见方案 §6.3）。
       final item = Track(
-        id: '1',
         title: '晴天',
         artists: const ['周杰伦'],
         trackSources: const [
@@ -129,7 +126,6 @@ void main() {
 
     test('sourceByIdentity 按 identity 找到对应来源', () {
       final item = Track(
-        id: '1',
         title: '晴天',
         artists: const ['周杰伦'],
         trackSources: const [
@@ -147,7 +143,7 @@ void main() {
     test('固定字段顺序：source → track → artist → id', () {
       final fields = resolver.trackFields(
         Track(
-          id: 't1',
+          id: 5,
           title: '歌名',
           artists: ['歌手'],
           trackSources: [
@@ -159,7 +155,7 @@ void main() {
     });
 
     test('空字段不写入，避免日志出现空键', () {
-      final fields = resolver.trackFields(Track(id: '', title: ''));
+      final fields = resolver.trackFields(const Track(title: ''));
       expect(fields.containsKey('artist'), isFalse);
       expect(fields.containsKey('id'), isFalse);
       expect(fields['track'], '未知曲目');

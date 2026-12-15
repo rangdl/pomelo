@@ -111,7 +111,6 @@ void main() {
 
   test('存在超大残片时，丢弃残片从头重下，不把 416 错误页转给播放器', () async {
     const item = Track(
-      id: 'k416',
       title: '续播',
       trackSources: [
         TrackSource(id: 'k416', raw: {'_pluginId': 'p1'}),
@@ -156,7 +155,6 @@ void main() {
 
   test('没有残片时行为不变：一次请求、200、完整内容', () async {
     const item = Track(
-      id: 'fresh',
       title: '正常',
       trackSources: [
         TrackSource(id: 'fresh', raw: {'_pluginId': 'p1'}),

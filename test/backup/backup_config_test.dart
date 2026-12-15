@@ -33,7 +33,8 @@ void main() {
     final sections = config.effectiveSections;
     expect(sections.contains(BackupSection.settings.key), isTrue);
     expect(sections.contains(BackupSection.favorites.key), isTrue);
-    expect(sections.contains(BackupSection.stats.key), isTrue);
+    expect(sections.contains(BackupSection.history.key), isTrue);
+    expect(sections.contains(BackupSection.library.key), isTrue);
     expect(sections.contains(BackupSection.font.key), isFalse);
   });
 
@@ -118,7 +119,11 @@ void main() {
 
       final reopened = BackupConfig.fromStore(await SettingsStore.open());
       expect(reopened.effectiveSections, {'settings'});
-      expect(reopened.effectiveRestoreSections, {'favorites', 'history'});
+      expect(reopened.effectiveRestoreSections, {
+        'favorites',
+        'history',
+        'library',
+      });
     });
 
     test('持久化往返：两个范围各存各的', () async {
@@ -170,7 +175,11 @@ void main() {
 
       final reopened = BackupConfig.fromStore(await SettingsStore.open());
       expect(reopened.effectiveSections, {'settings'}, reason: '备份范围不变');
-      expect(reopened.effectiveRestoreSections, {'favorites', 'history'});
+      expect(reopened.effectiveRestoreSections, {
+        'favorites',
+        'history',
+        'library',
+      });
     });
   });
 }

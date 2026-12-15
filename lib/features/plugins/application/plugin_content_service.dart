@@ -145,7 +145,7 @@ class PluginContentService {
     String? sourceId,
     String? candidateId,
   ]) =>
-      '${item.pluginId ?? ''}:${item.id.isNotEmpty ? item.id : item.title}'
+      '${item.pluginId ?? ''}:${item.id ?? item.title}'
       '${sourceId == null ? '' : '@$sourceId'}'
       '${candidateId == null ? '' : '#$candidateId'}';
 

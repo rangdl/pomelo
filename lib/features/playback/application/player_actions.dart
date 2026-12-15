@@ -22,7 +22,7 @@ import '../data/audio_player_service.dart';
 import '../data/media_proxy_server.dart';
 import '../domain/play_mode.dart';
 import '../domain/playback_recovery.dart';
-import 'listening_stats_tracker.dart';
+import 'queue_library_linker.dart';
 import 'playback_generation.dart';
 import 'source_resolver.dart';
 import '../presentation/playback_providers.dart';
@@ -109,7 +109,7 @@ class PlayerActions {
       if (item is Track) {
         key = item.identity.isNotEmpty
             ? item.identity
-            : '${item.pluginId ?? ''}:${item.id}';
+            : '${item.pluginId ?? ''}:${item.id ?? item.title}';
       } else if (item is MediaItem) {
         key = '${item.pluginId ?? ''}:${item.id}';
       } else {
@@ -209,6 +209,11 @@ class PlayerActions {
     // 紧接着下面的 open() 会用新虚拟路径替换引擎里的旧曲。
     // open 内部自带 stop，因此这里不必额外停一次。
     _ref.read(nowPlayingProvider.notifier).set(item);
+    // 播放入库：未关联媒体库的曲目异步入库并回写队列/当前曲目。
+    // 不阻塞播放流程（ARCHITECTURE §6.5），失败只记日志。
+    if (item.id == null) {
+      unawaited(_linkCurrentToLibrary(item, generation));
+    }
     // 同步通知栏的队列位置（高亮当前曲）。
     player.updateQueueIndex(_ref.read(playQueueProvider.notifier).index);
 
@@ -377,7 +382,7 @@ class PlayerActions {
       streamUrl,
       headers: proxy == null ? source.headers : null,
       meta: MediaMeta(
-        id: item.id.isNotEmpty ? item.id : source.url,
+        id: item.identity.isNotEmpty ? item.identity : source.url,
         title: item.title.isEmpty ? '未知歌曲' : item.title,
         artist: item.artist,
         album: item.album,
@@ -387,19 +392,59 @@ class PlayerActions {
     );
   }
 
-  void _recordHistory(Track item) {
+  /// 播放时把未入库曲目关联到媒体库，并回写队列与当前曲目。
+  Future<void> _linkCurrentToLibrary(Track item, int generation) async {
     try {
-      // 延迟读取，避免引入硬循环依赖；失败静默。
-      _ref.read(historyProvider.notifier).record(item);
+      final repo = await _ref.read(trackLibraryRepositoryProvider.future);
+      final saved = await QueueLibraryLinker(repo).ensureSaved(item);
+      if (saved == null) return;
+      if (_gen.isStale(generation)) return;
+      // 回写队列中的同一首曲目。
+      _ref
+          .read(playQueueProvider.notifier)
+          .replaceWhere(
+            (queued) =>
+                queued.id == null && queued.identity == item.identity,
+            (_) => saved,
+          );
+      // 回写当前曲目（用户已切歌则不覆盖）。
+      final current = _ref.read(nowPlayingProvider);
+      if (current != null &&
+          current.id == null &&
+          current.identity == item.identity) {
+        _ref.read(nowPlayingProvider.notifier).set(saved);
+      }
     } catch (e) {
       AppLogger.instance.warn(
-        LogModule.playback,
-        '记录播放历史失败',
+        LogModule.storage,
+        '播放曲目入库失败',
         fields: {'kind': describeError(e)},
-        exception: e,
       );
     }
-    // 通知来源插件上报播放（可选能力，失败静默）。
+  }
+
+  /// 入队时关联媒体库（只查不写）。
+  Future<List<Track>> _linkQueueItems(List<Track> items) async {
+    try {
+      final repo = await _ref.read(trackLibraryRepositoryProvider.future);
+      return await QueueLibraryLinker(repo).link(items);
+    } catch (_) {
+      return items;
+    }
+  }
+
+  /// 播放器 / 队列比较用的稳定键：来源 identity，无来源时退回标题。
+  ///
+  /// 入库前后 `Track.id` 会从 null 变成本地 id，不能用它判断「是不是同一首」。
+  static String _playerKeyOf(Track item) {
+    final identity = item.identity;
+    if (identity.isNotEmpty) return identity;
+    return '${item.pluginId ?? ''}:${item.id ?? item.title}';
+  }
+
+  void _recordHistory(Track item) {
+    // 播放记录由 ListeningStatsTracker 按播放会话写入 play_history，
+    // 这里不再单独写历史，只通知来源插件上报播放（可选能力，失败静默）。
     unawaited(_reportPlay(item));
   }
 
@@ -546,10 +591,11 @@ class PlayerActions {
   /// 从列表的某一首开始播放：替换队列并定位。
   Future<void> playFromList(List<Track> items, int index) async {
     if (items.isEmpty) return;
+    final linked = await _linkQueueItems(items);
     final queue = _ref.read(playQueueProvider.notifier);
-    queue.setAll(items, index: index);
+    queue.setAll(linked, index: index);
     try {
-      await playItem(items[index.clamp(0, items.length - 1)]);
+      await playItem(linked[index.clamp(0, linked.length - 1)]);
     } catch (_) {
       // 错误已在 playItem 内提示，这里吞掉避免 UI 抛未捕获异常。
     }
@@ -561,8 +607,9 @@ class PlayerActions {
   /// 随机播放：打乱后从第一首开始。
   Future<void> shufflePlay(List<Track> items) async {
     if (items.isEmpty) return;
+    final linked = await _linkQueueItems(items);
     final queue = _ref.read(playQueueProvider.notifier);
-    queue.setAll(items);
+    queue.setAll(linked);
     queue.shuffle();
     final shuffled = _ref.read(playQueueProvider);
     if (shuffled.isEmpty) return;
@@ -576,13 +623,35 @@ class PlayerActions {
   void enqueue(List<Track> items) {
     if (items.isEmpty) return;
     _ref.read(playQueueProvider.notifier).appendAll(items);
+    unawaited(_linkAppended(items, append: true));
     _toast('已加入播放队列（${items.length} 首）');
+  }
+
+  /// 入队后异步关联媒体库，命中则替换队列项。
+  Future<void> _linkAppended(
+    List<Track> items, {
+    required bool append,
+  }) async {
+    final linked = await _linkQueueItems(items);
+    if (linked.isEmpty) return;
+    final identities = {for (final t in items) t.identity};
+    _ref
+        .read(playQueueProvider.notifier)
+        .replaceWhere(
+          (queued) =>
+              queued.id == null && identities.contains(queued.identity),
+          (queued) {
+            final hit = linked.where((t) => t.identity == queued.identity);
+            return hit.isEmpty ? queued : hit.first;
+          },
+        );
   }
 
   /// 设为下一首播放。
   void playNext(List<Track> items) {
     if (items.isEmpty) return;
     _ref.read(playQueueProvider.notifier).insertNext(items);
+    unawaited(_linkAppended(items, append: false));
     _toast(items.length > 1 ? '已将 ${items.length} 首设为下一首播放' : '已设为下一首播放');
   }
 
@@ -596,7 +665,7 @@ class PlayerActions {
     final fallback = _ref.read(nowPlayingProvider);
     final target = current ?? fallback;
     if (target == null) return;
-    final currentId = target.id;
+    final currentId = _playerKeyOf(target);
 
     // 以「用户看到的状态」为准：点击后图标已乐观切换，不能被播放器尚未
     // 更新的真实状态误判成同向重复点击。
@@ -686,22 +755,6 @@ class PlayerActions {
   /// - 时长未知 → 当作正常播完（没有依据就不要拦，误伤正常播放更贵）。
   void _onPlaybackCompleted(PlaybackCompleted event) {
     final item = _ref.read(nowPlayingProvider);
-    // 有效播放计数：正常播完且达到阈值才记一次；截断/试听不计。
-    if (item != null) {
-      final repoFuture = _ref.read(trackLibraryRepositoryProvider.future);
-      unawaited(
-        repoFuture
-            .then((repo) {
-              return reportPlaybackCompleted(
-                repo: repo,
-                track: item,
-                listened: event.position,
-                truncated: event.looksTruncated,
-              );
-            })
-            .catchError((Object _) {}),
-      );
-    }
     if (item != null && event.looksTruncated) {
       AppLogger.instance.warn(
         LogModule.playback,
@@ -867,7 +920,7 @@ class PlayerActions {
       if (!identical(_recoveryToken, token)) return;
       _recoveryToken = null;
       // 用户已经切歌或暂停：不再续播旧曲。
-      if (_ref.read(nowPlayingProvider)?.id != item.id) return;
+      if (_ref.read(nowPlayingProvider)?.identity != item.identity) return;
       if (_ref.read(audioPlayerProvider).userPaused) return;
       AppLogger.instance.info(
         LogModule.playback,
@@ -921,7 +974,7 @@ class PlayerActions {
     _skipAfterFailureTimer?.cancel();
     _skipAfterFailureTimer = Timer(_failSkipDelay, () {
       final current = _ref.read(nowPlayingProvider);
-      if (current?.id != item.id) return;
+      if (current?.identity != item.identity) return;
       if (_ref.read(audioPlayerProvider).userPaused) return;
       skip(next: true, auto: true);
     });
@@ -933,7 +986,7 @@ class PlayerActions {
   /// 且断网期间不该消耗任何预算。
   void _awaitNetworkAndRetry(Track item) {
     _cancelRecovery();
-    _networkWaitTrackId = item.id;
+    _networkWaitTrackId = item.identity;
     _toast('网络已断开，恢复后自动继续播放', isError: true);
     AppLogger.instance.warn(
       LogModule.playback,
@@ -961,7 +1014,7 @@ class PlayerActions {
     if (waitingId == null) return;
     _networkWaitTrackId = null;
     final current = _ref.read(nowPlayingProvider);
-    if (current == null || current.id != waitingId) return;
+    if (current == null || current.identity != waitingId) return;
     if (_ref.read(audioPlayerProvider).userPaused) return;
     AppLogger.instance.info(
       LogModule.playback,
@@ -1012,7 +1065,7 @@ class PlayerActions {
     if (item.trackSources.length < 2) return false;
     if (item.identity == identity) return false;
 
-    final trackId = int.tryParse(item.id);
+    final trackId = item.id;
     if (trackId == null) return false;
 
     final repo = await _ref.read(trackLibraryRepositoryProvider.future);
