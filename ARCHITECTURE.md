@@ -188,12 +188,12 @@ StatefulShellRoute.indexedStack        # 一级导航壳(3 个入口)
 把设置、收藏、历史、插件等用户数据备份到任意 WebDAV（坚果云 / Nextcloud / 群晖 / Alist），支持从远端恢复。
 
 - **分层**：`domain/backup_manifest.dart`（备份包结构与格式版本校验）、`data/backup_archive.dart`（zip 打包/解包）、`data/webdav_client.dart`（自研 WebDAV 客户端）、`data/backup_repository.dart`（按范围打包/全量还原）、`data/library_backup_sections.dart`（库内 section 与 SQLite 的双向转换）、`data/backup_config.dart`（非敏感配置，存 `settings.json` 的 `webdav` 字段）、`data/backup_secrets.dart`（密码走 `flutter_secure_storage`）、`data/backup_service.dart`（编排）、`presentation/backup_settings_screen.dart`（UI，路由 `/settings/backup`）。
-- **备份包格式**：单个 zip，`manifest.json` 记格式版本与每个文件的 SHA-256；每类数据一个独立文件。`BackupManifest.currentFormat = 4`，旧格式（< 4）解码时直接拒绝。
-- **备份范围**：设置 / 媒体库 / 收藏 / 播放记录 / 插件 / 播放队列 / 自定义字体。收藏、播放记录、播放队列的 `track_id` 指向媒体库数字 id，勾选这三项时 `effectiveSections` / `effectiveRestoreSections` 会强制联动 `library`。
-- **不引 WebDAV 第三方包**：pub.dev 上的包都强依赖 dio 且不暴露证书回调，与现有原生 `HttpClient` 网络栈和 `tlsPolicy` 不符；只用到 PROPFIND/MKCOL/PUT/GET 四个动作，自研更可控。
-- **密码不落明文**：WebDAV 密码只存 `flutter_secure_storage`，`settings.json` 只存地址/用户名/范围；导出的备份包也剔除 `webdav` 字段。
-- **坚果云限流加固**：`WebDavClient` 内置全局滚动窗口限流（580 次/30 分钟，留余量）、429/5xx 指数退避重试（尊重 `Retry-After`）、MKCOL 目录结果缓存去重。单次备份典型 2 个请求（MKCOL + PUT）。
-- **恢复语义是全量**：先二次确认；恢复前把将被覆盖的本地数据复制成快照；**勾选且包内有的范围清空本地对应表后按备份的数字 id 原样写回**，**未勾选的范围清空本地数据**（`settings` 除外，恢复 `settings` 时保留本地 `webdav` 配置）。不做增量、不按 `identity` 匹配。恢复后需重启生效。
+- **备份包格式**：单个 zip，`manifest.json` 记格式版本与每个文件的 SHA-256；每类数据一个独立文件。`BackupManifest.currentFormat = 4`：zip 清单必须为 format 4，其他版本的 zip 在解码时直接拒绝。非 zip 的旧版单 JSON 包（format 1）仍由 `BackupArchive.decodeLegacyJson` 识别，`BackupService` 恢复时按 `zip 正式名 → zip .tmp → 旧 JSON 正式名 → 旧 JSON .tmp` 兜底；备份成功后尽力清理远端遗留的旧 JSON。
+- **备份范围**：设置 / 媒体库 / 收藏 / 播放记录 / 插件 / 播放队列 / 自定义字体。收藏、播放记录、播放队列的 `track_id` 指向媒体库数字 id，配置层 `effectiveSections` / `effectiveRestoreSections` 在勾选这三项时会强制联动 `library`。
+- **不引 WebDAV 第三方包**：pub.dev 上的包都强依赖 dio 且不暴露证书回调，与现有原生 `HttpClient` 网络栈和 `tlsPolicy` 不符；自研 `WebDavClient` 实现 PROPFIND / MKCOL / PUT / GET / MOVE / DELETE，MOVE 覆盖返回 409 时先 DELETE 再重试，服务器不支持 MOVE（405/501）时回退为直接 PUT。
+- **密码不落明文**：WebDAV 密码只存 `flutter_secure_storage`，`settings.json` 只存地址/用户名/范围（含 `includeCredentials`、`restoreScope`）；导出的备份包也剔除 `webdav` 字段。
+- **坚果云限流加固**：`WebDavClient` 内置全局滚动窗口限流（580 次/30 分钟，留余量）、429/5xx 指数退避重试（尊重 `Retry-After`）、MKCOL 目录结果缓存去重。单次备份典型 3 个请求（MKCOL + PUT `.tmp` + MOVE），`MOVE` 409 时再加 DELETE + MOVE；备份成功后异步探测并清理旧版单 JSON 文件。
+- **恢复语义是全量**：先二次确认；恢复前把将被覆盖的本地数据（库内 section 汇总成 `backup_restore_tmp/library.json`，字体与插件 KV 目录各自复制到同目录快照）留一份回滚点；**勾选且包内有的范围清空本地对应表后按备份的数字 id 原样写回**，**未勾选的范围清空本地数据**（`settings` 除外，恢复 `settings` 时保留本地 `webdav` 配置；插件范围清空 `plugins` 表，但不主动清空 `plugins/storage` 目录，只覆盖包内出现的 KV 文件；字体清空 `fonts/` 目录）。不做增量、不按 `identity` 匹配。恢复后需重启生效。
 - **数据源与运行时一致**：媒体库、收藏、播放记录、插件、播放队列的运行时与备份都走 `library.sqlite` 的同一张表。**不允许**「运行时读文件、备份读库表」——曾经这样导致备份里的插件段永远为空，且换端恢复后插件没有登录态（见 `docs/pitfalls.md` §13）。
 
 ## 5. 稳定性原则(为什么这套不会频繁改动)
