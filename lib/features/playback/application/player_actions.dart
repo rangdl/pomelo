@@ -22,6 +22,7 @@ import '../data/audio_player_service.dart';
 import '../data/media_proxy_server.dart';
 import '../domain/play_mode.dart';
 import '../domain/playback_recovery.dart';
+import 'listening_stats_tracker.dart';
 import 'playback_generation.dart';
 import 'source_resolver.dart';
 import '../presentation/playback_providers.dart';
@@ -29,7 +30,13 @@ import '../../../shared/widgets/top_toast.dart';
 
 /// 一次「解析结果」：可播放地址 + 底层需要的请求头（防盗链 Referer/UA 等）。
 class ResolvedSource {
-  const ResolvedSource(this.url, [this.headers, this.userAgent, this.quality]);
+  const ResolvedSource(
+    this.url, [
+    this.headers,
+    this.userAgent,
+    this.quality,
+    this.sourceIdentity,
+  ]);
 
   final String url;
   final Map<String, String>? headers;
@@ -39,6 +46,9 @@ class ResolvedSource {
 
   /// 插件回填的实际音质；未声明时为 null。
   final String? quality;
+
+  /// 实际取到链接的来源 identity（跨来源/兜底时与曲目首选来源不同）。
+  final String? sourceIdentity;
 }
 
 class PlayerActions {
@@ -350,9 +360,15 @@ class PlayerActions {
         ? proxyServer
         : null;
     // 有本地服务就让播放器只连 127.0.0.1：取链、防盗链头、边播边存都在服务端。
+    // 缓存键按实际取链来源（兜底/跨来源时可能不是首选来源）+ 实际档位。
+    final keySource = _resolver.sourceByIdentity(item, source.sourceIdentity);
     final streamUrl = proxy == null
         ? source.url
-        : proxy.streamUrl(_resolver.mediaKey(item), source.url, source.headers);
+        : proxy.streamUrl(
+            _resolver.mediaKey(item, null, keySource, source.quality),
+            source.url,
+            source.headers,
+          );
     // 封面只接受 http(s)：data: 内联图与本地路径交给系统媒体控件会取不到。
     final coverUri = isRemoteHttpUrl(item.artwork)
         ? Uri.tryParse(cachedArtworkUrl(item.artwork))
@@ -670,6 +686,22 @@ class PlayerActions {
   /// - 时长未知 → 当作正常播完（没有依据就不要拦，误伤正常播放更贵）。
   void _onPlaybackCompleted(PlaybackCompleted event) {
     final item = _ref.read(nowPlayingProvider);
+    // 有效播放计数：正常播完且达到阈值才记一次；截断/试听不计。
+    if (item != null) {
+      final repoFuture = _ref.read(trackLibraryRepositoryProvider.future);
+      unawaited(
+        repoFuture
+            .then((repo) {
+              return reportPlaybackCompleted(
+                repo: repo,
+                track: item,
+                listened: event.position,
+                truncated: event.looksTruncated,
+              );
+            })
+            .catchError((Object _) {}),
+      );
+    }
     if (item != null && event.looksTruncated) {
       AppLogger.instance.warn(
         LogModule.playback,
@@ -681,6 +713,13 @@ class PlayerActions {
           'ratio': event.playedRatio?.toStringAsFixed(2) ?? '未知',
           'viaFallback': '${event.viaFallback}',
         },
+      );
+      // 截断流可能已按「收满声明长度」被归档成正式缓存（例如上游把
+      // 完整长度给成 30 秒试听，或 CDN 截断但 Content-Length 也跟着截断）。
+      // 按 cacheKey 清掉这份缓存，避免下次播放直接命中坏文件；用事件所属
+      // 曲目的键定位，旧曲迟到的完成事件不会误删新曲。
+      unawaited(
+        MediaProxyServer.instance?.evictAudio(_resolver.mediaKey(item)),
       );
       // 不进自动连播：交给失败恢复换链重试，并保留「这首没播完」的事实。
       _reportPlayFailure(
@@ -1142,6 +1181,7 @@ class PlayerActions {
         source.url,
         source.headers,
         owner?.disableLinkCache != true,
+        source.quality,
       );
     } catch (e) {
       AppLogger.instance.error(

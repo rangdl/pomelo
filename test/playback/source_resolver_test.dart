@@ -101,6 +101,48 @@ void main() {
     });
   });
 
+  group('mediaKey 实际档位与来源', () {
+    test('实际返回档位低于请求时进键，不与请求档位混用', () {
+      final item = track();
+      // 请求 high（flac），但插件回填 320k：两个键必须不同。
+      expect(
+        resolver.mediaKey(item, AudioQuality.high, null, '320k'),
+        isNot(resolver.mediaKey(item, AudioQuality.high)),
+      );
+      expect(
+        resolver.mediaKey(item, AudioQuality.high, null, '320k'),
+        resolver.mediaKey(item, AudioQuality.standard),
+      );
+    });
+
+    test('实际档位为空时仍按请求档位建键', () {
+      final item = track();
+      expect(
+        resolver.mediaKey(item, AudioQuality.high, null, null),
+        resolver.mediaKey(item, AudioQuality.high),
+      );
+      expect(
+        resolver.mediaKey(item, AudioQuality.high, null, '未知'),
+        resolver.mediaKey(item, AudioQuality.high),
+      );
+    });
+
+    test('sourceByIdentity 按 identity 找到对应来源', () {
+      final item = Track(
+        id: '1',
+        title: '晴天',
+        artists: const ['周杰伦'],
+        trackSources: const [
+          TrackSource(id: 'abc', pluginId: 'pm.kugou', sourceKey: 'kg'),
+          TrackSource(id: 'xyz', pluginId: 'pm.qq', sourceKey: 'tx'),
+        ],
+      );
+      expect(resolver.sourceByIdentity(item, 'tx:xyz')?.id, 'xyz');
+      expect(resolver.sourceByIdentity(item, 'missing'), isNull);
+      expect(resolver.sourceByIdentity(item, null), isNull);
+    });
+  });
+
   group('trackFields', () {
     test('固定字段顺序：source → track → artist → id', () {
       final fields = resolver.trackFields(

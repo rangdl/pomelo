@@ -11,6 +11,7 @@ import '../../../shared/logging/app_logger.dart';
 
 // 链接缓存已拆到独立文件，这里重新导出：调用方无需同时改 import。
 import 'media_link_cache.dart';
+import 'media_cache_index.dart';
 export 'media_link_cache.dart';
 import 'media_proxy_http_utils.dart';
 import 'resolve_failure_counter.dart';
@@ -75,13 +76,24 @@ class _TrackRef {
 
 /// 一次取链结果（代理只关心「能播的地址 + 必要的请求头」）。
 class ProxiedSource {
-  const ProxiedSource(this.url, [this.headers, this.cacheable = true]);
+  const ProxiedSource(
+    this.url, [
+    this.headers,
+    this.cacheable = true,
+    this.actualQuality,
+  ]);
 
   final String url;
   final Map<String, String>? headers;
 
   /// 是否允许写入宿主链接缓存：插件声明 `cacheControl: "no-store"` 时为 false。
   final bool cacheable;
+
+  /// 插件回填的实际音质（降级后可能低于请求档位）；未声明时为 null。
+  ///
+  /// 音频缓存键用它替代请求档位，避免「请求无损但只拿到 320k」时把低档
+  /// 内容缓存到无损键下。链接缓存仍按请求档位建键，保证命中稳定。
+  final String? actualQuality;
 }
 
 /// 缓存命中情况，用于 UI 显示「加载缓存」之类的文案。
@@ -181,6 +193,10 @@ class MediaProxyServer {
   /// 缓存上限（字节），0 表示不限制。
   int maxCacheBytes = 0;
 
+  /// 缓存访问索引（LRU）。启动时在 [start] 里打开；打不开时为 null，
+  /// 清理回退到目录扫描。
+  MediaCacheIndex? _cacheIndex;
+
   /// 是否接受证书异常的连接（用户可在设置里开启）。
   ///
   /// 个别 CDN 证书与域名不匹配，严格校验下封面/音频全部失败。默认关闭；
@@ -252,16 +268,34 @@ class MediaProxyServer {
   }
 
   /// 当前缓存占用（音频 / 封面）。
+  ///
+  /// 优先用索引汇总；索引为空或尚未建立时回退目录扫描，保证升级后的
+  /// 老缓存也能算出占用。
   Future<MediaCacheUsage> usage() async {
+    final index = _cacheIndex;
+    if (index != null && index.count > 0) {
+      return MediaCacheUsage(
+        audioBytes: index.totalBytes(kind: 'audio'),
+        coverBytes: index.totalBytes(kind: 'cover'),
+      );
+    }
     return MediaCacheUsage(
       audioBytes: await _dirSize(_audioDir),
       coverBytes: await _dirSize(_coverDir),
     );
   }
 
-  Future<void> clearAudioCache() => _clearDir(_audioDir);
+  Future<void> clearAudioCache() async {
+    await _clearDir(_audioDir);
+    _cacheIndex?.clear();
+    await _cacheIndex?.flushNow();
+  }
 
-  Future<void> clearCoverCache() => _clearDir(_coverDir);
+  Future<void> clearCoverCache() async {
+    await _clearDir(_coverDir);
+    _cacheIndex?.clear();
+    await _cacheIndex?.flushNow();
+  }
 
   Future<int> _dirSize(Directory dir) async {
     try {
@@ -314,6 +348,28 @@ class MediaProxyServer {
   Future<void> _doEnforceLimit() async {
     if (maxCacheBytes <= 0) return;
     try {
+      final target = (maxCacheBytes * 0.9).round();
+      final index = _cacheIndex;
+      if (index != null && index.count > 0) {
+        final total = index.totalBytes();
+        if (total <= maxCacheBytes) return;
+        final victims = index.victimsToFit(target);
+        for (final cacheId in victims) {
+          final entry = index.entry(cacheId);
+          final file = entry?.kind == 'cover'
+              ? File('${_coverDir.path}${Platform.pathSeparator}$cacheId')
+              : _audioFile(cacheId);
+          try {
+            if (await file.exists()) await file.delete();
+          } catch (_) {
+            // 删除失败也继续删后面的，避免一项卡住整个清理。
+          }
+          index.remove(cacheId);
+        }
+        await index.flushNow();
+        return;
+      }
+      // 索引不可用（首次启动 / 文件损坏）：回退目录扫描。
       final infos = <({File file, int length, DateTime modified})>[];
       var total = 0;
       final now = DateTime.now();
@@ -350,7 +406,6 @@ class MediaProxyServer {
       }
       if (total <= maxCacheBytes) return;
       infos.sort((a, b) => a.modified.compareTo(b.modified));
-      final target = (maxCacheBytes * 0.9).round();
       for (final info in infos) {
         if (total <= target) break;
         try {
@@ -385,6 +440,13 @@ class MediaProxyServer {
           .encode(List<int>.generate(18, (_) => random.nextInt(256)))
           .replaceAll('=', '');
       final proxy = MediaProxyServer._(server, root, secret);
+      try {
+        proxy._cacheIndex = await MediaCacheIndex.open(
+          File('${root.path}${Platform.pathSeparator}cache_index.json'),
+        );
+      } catch (_) {
+        proxy._cacheIndex = null;
+      }
       server.listen(
         proxy._handle,
         onError: (Object error) => AppLogger.instance.error(
@@ -842,6 +904,15 @@ class MediaProxyServer {
     final file = _audioFile(entry.cacheId);
     // 1) 已完整落盘的音频：直接读盘，不碰网络也不取链。
     if (await hasContent(file, minBytes: _minAudioBytes)) {
+      try {
+        _cacheIndex?.touch(
+          entry.cacheId,
+          sizeBytes: await file.length(),
+          kind: 'audio',
+        );
+      } catch (_) {
+        // 索引更新失败不影响读盘。
+      }
       onCacheHit?.call(cacheKey ?? '', MediaCacheHit.file);
       _reportProgress(cacheKey, const CacheFileProgress());
       // 类型以磁盘边车为准：缓存里可能是 FLAC，按 MP3 报给播放器会解码失败。
@@ -868,6 +939,15 @@ class MediaProxyServer {
     if (cacheKey != null && _isWholeFileRequest(request)) {
       if (await _waitForInflightDownload(cacheKey, entry.cacheId)) {
         if (await hasContent(file, minBytes: _minAudioBytes)) {
+          try {
+            _cacheIndex?.touch(
+              entry.cacheId,
+              sizeBytes: await file.length(),
+              kind: 'audio',
+            );
+          } catch (_) {
+            // 索引更新失败不影响读盘。
+          }
           onCacheHit?.call(cacheKey, MediaCacheHit.file);
           _reportProgress(cacheKey, const CacheFileProgress());
           final contentType = await _localContentType(entry);
@@ -1083,6 +1163,56 @@ class MediaProxyServer {
     onResolveProgress?.call(cacheKey, progress);
   }
 
+  /// 同一请求内的断流续传最大重试次数。
+  static const int _maxResumeRetries = 3;
+
+  /// 续传前的退避基数（400ms × 第几次）。
+  static const Duration _resumeBackoff = Duration(milliseconds: 400);
+
+  /// 疑似试听片段：声明时长 ≥ 2 分钟却不足 520KB。
+  static const int _trialMinDurationSeconds = 120;
+  static const int _trialMaxBytes = 520 * 1024;
+
+  /// 本次收到的内容是否像「试听片段 / 截断流」，不应进入持久缓存。
+  ///
+  /// 上游正常返回 200 但只给 30 秒试听时 `received == length`，单看
+  /// [isDownloadComplete] 会把它当完整文件归档，下次播放直接命中残片。
+  /// 这里补一层基于「声明时长 + 体积」的启发式判定：时长 ≥ 2 分钟却不足
+  /// 520KB，几乎可以确定是试听片段。
+  @visibleForTesting
+  static bool looksLikeShortTrial({
+    required int received,
+    Duration? duration,
+    int? expectedLength,
+  }) {
+    if (received <= 0) return false;
+    if (expectedLength != null &&
+        expectedLength > 0 &&
+        received + 4096 < expectedLength) {
+      return true;
+    }
+    if (duration != null &&
+        duration.inSeconds >= _trialMinDurationSeconds &&
+        received < _trialMaxBytes) {
+      return true;
+    }
+    return false;
+  }
+
+  /// 续传响应是否可接受：必须是 206，且 Content-Range 起点等于已收字节数。
+  @visibleForTesting
+  static bool isAcceptableResumeResponse({
+    required int statusCode,
+    required String? contentRange,
+    required int expectedStart,
+  }) {
+    if (statusCode != HttpStatus.partialContent) return false;
+    if (contentRange == null) return false;
+    final match = RegExp(r'bytes\s+(\d+)-').firstMatch(contentRange);
+    if (match == null) return false;
+    return int.tryParse(match.group(1)!) == expectedStart;
+  }
+
   /// 把远端音频边转发给播放器边写盘。
   ///
   /// 缓存文件只认 `<cacheId>.audio`：下载过程写进**每次请求独有的**临时文件
@@ -1094,10 +1224,11 @@ class MediaProxyServer {
   /// `.downloading`，区间请求清理时会把正在写的那份删掉，对方收尾 rename
   /// 就报 `PathNotFoundException`，缓存永远建不起来。
   ///
-  /// **不做断点续传**：每次下载都从 0 开始。续传要求「残片末尾之后接着拼」
-  /// 严格连续，多路并发下任何一次判断失误都会拼出「长度正确但内容错位」的
-  /// 文件——能通过大小检查、能通过格式嗅探，却播两秒就 `Error decoding audio`。
-  /// 重下一首歌的代价远小于留一个查不出来的坏缓存。
+  /// **只允许同一请求内续传，不允许跨请求复用旧残片**：请求开始时仍从头写，
+  /// 旧的 `.part` 会被覆盖；只有本次请求的流中途断开（超时 / 提前 EOF）时，
+  /// 才用已收字节数作为 `Range: bytes=<received>-` 起点重连，最多 3 次。
+  /// 这样既能让弱网下的长曲少断一次，又不会把上次残留的残片拼进来——后者
+  /// 能通过大小检查、能通过格式嗅探，却播两秒就 `Error decoding audio`。
   Future<bool> _proxyAudio(
     HttpRequest request,
     _RemoteEntry entry,
@@ -1113,7 +1244,6 @@ class MediaProxyServer {
       // `bytes=0-` 就是「从头整段拉」：不转发 Range，让上游返回 200 全量，
       // 这样首次播放也能边播边存；真正的拖动（带具体区间）才原样透传。
       final fullFromStart = rawRange == null || rawRange == 'bytes=0-';
-      const resumeFrom = 0;
 
       HttpClientResponse upstream;
       while (true) {
@@ -1136,7 +1266,6 @@ class MediaProxyServer {
             'contentLength': '${upstream.contentLength}',
             'mime': upstream.headers.contentType?.mimeType ?? '',
             'upstreamMs': '${upstreamWatch.elapsedMilliseconds}',
-            'resumeFrom': '$resumeFrom',
           },
         );
 
@@ -1163,9 +1292,6 @@ class MediaProxyServer {
         }
         break;
       }
-
-      // 不做续传：上游回 206（客户端拖动）时原样透传该区间，
-      // 不拼接本地内容、也不落盘。
 
       final response = request.response;
       final length = upstream.contentLength;
@@ -1196,6 +1322,9 @@ class MediaProxyServer {
           upstream.statusCode == HttpStatus.ok &&
           length >= _minAudioBytes &&
           looksLikeAudio(mime);
+      // 只有完整 200 且长度已知的下载才允许在同一请求内续传；拖动请求
+      // （206 透传）不落盘也不续传。
+      final resumable = cacheable && length > 0;
       if (cacheable) {
         await cacheFile.parent.create(recursive: true);
         // 从头写。此时已持有写盘独占，不会有第二个请求同时写这个文件。
@@ -1213,12 +1342,99 @@ class MediaProxyServer {
         }),
       );
       var received = 0;
-      await for (final chunk in upstream.timeout(_readTimeout)) {
+      var resumeAttempts = 0;
+      var current = upstream;
+
+      while (true) {
+        try {
+          await for (final chunk in current.timeout(_readTimeout)) {
+            if (clientGone) break;
+            received += chunk.length;
+            response.add(chunk);
+            sink?.add(chunk);
+          }
+        } catch (e) {
+          AppLogger.instance.debug(
+            LogModule.proxy,
+            '上游音频流中断',
+            fields: {
+              'cacheKey': entry.cacheKey ?? '',
+              'received': '$received',
+              'expected': '$length',
+              'kind': describeError(e),
+            },
+          );
+        }
         if (clientGone) break;
-        received += chunk.length;
-        response.add(chunk);
-        sink?.add(chunk);
+        if (received >= length) break;
+        if (!resumable || resumeAttempts >= _maxResumeRetries) break;
+
+        // 同一请求内续传：以已收字节数为 Range 起点重连，最多 3 次。
+        HttpClientResponse? next;
+        var fatal = false;
+        while (resumeAttempts < _maxResumeRetries) {
+          resumeAttempts++;
+          await Future<void>.delayed(_resumeBackoff * resumeAttempts);
+          if (clientGone) break;
+          try {
+            final resumeRequest = await client.getUrl(Uri.parse(entry.url));
+            applyHeaders(resumeRequest, entry.headers);
+            resumeRequest.headers.set(
+              HttpHeaders.rangeHeader,
+              'bytes=$received-',
+            );
+            final candidate = await resumeRequest.close().timeout(_readTimeout);
+            if (!isAcceptableResumeResponse(
+              statusCode: candidate.statusCode,
+              contentRange: candidate.headers.value(
+                HttpHeaders.contentRangeHeader,
+              ),
+              expectedStart: received,
+            )) {
+              await candidate.drain<void>().catchError((_) {});
+              AppLogger.instance.warn(
+                LogModule.proxy,
+                '续传响应不可用，放弃续传',
+                fields: {
+                  'cacheKey': entry.cacheKey ?? '',
+                  'status': '${candidate.statusCode}',
+                  'range':
+                      candidate.headers.value(HttpHeaders.contentRangeHeader) ??
+                      '',
+                  'expectedStart': '$received',
+                },
+              );
+              fatal = true;
+              break;
+            }
+            next = candidate;
+            break;
+          } catch (e) {
+            AppLogger.instance.warn(
+              LogModule.proxy,
+              '续传连接失败',
+              fields: {
+                'cacheKey': entry.cacheKey ?? '',
+                'attempt': '$resumeAttempts',
+                'kind': describeError(e),
+              },
+            );
+          }
+        }
+        if (fatal || next == null) break;
+        current = next;
+        AppLogger.instance.info(
+          LogModule.proxy,
+          '弱网断流，已续传',
+          fields: {
+            'cacheKey': entry.cacheKey ?? '',
+            'resumeFrom': '$received',
+            'attempt': '$resumeAttempts',
+            'expected': '$length',
+          },
+        );
       }
+
       await sink?.flush();
       await sink?.close();
       sink = null;
@@ -1239,13 +1455,32 @@ class MediaProxyServer {
           length: length,
           received: received,
         );
-        if (finished) {
+        final duration = entry.cacheKey == null
+            ? null
+            : _tracks[entry.cacheKey]?.item.duration;
+        final suspectedTrial =
+            finished &&
+            looksLikeShortTrial(
+              received: received,
+              duration: duration,
+              expectedLength: length,
+            );
+        if (finished && !suspectedTrial) {
           try {
             // 先写临时名再原子改名：中途失败不会破坏已有的好缓存。
             await part.rename(cacheFile.path);
             // 记下真实 MIME，供本次进程内的透传响应使用。
             // 不做持久化：本地命中时一律按文件内容嗅探，上游说什么不算数。
             entry.contentType = upstream.headers.contentType?.toString();
+            try {
+              _cacheIndex?.touch(
+                entry.cacheId,
+                sizeBytes: await cacheFile.length(),
+                kind: 'audio',
+              );
+            } catch (_) {
+              // 索引更新失败不影响播放。
+            }
             unawaited(enforceLimit());
           } catch (e) {
             AppLogger.instance.warn(
@@ -1256,7 +1491,7 @@ class MediaProxyServer {
             );
           }
         } else {
-          // 没下完：立即删，绝不留到下次（下次一律从头重下）。
+          // 没下完，或看起来是试听片段：立即删，绝不留到下次。
           try {
             if (await part.exists()) await part.delete();
           } catch (_) {
@@ -1264,12 +1499,13 @@ class MediaProxyServer {
           }
           AppLogger.instance.debug(
             LogModule.proxy,
-            '下载未完成，丢弃临时缓存',
+            suspectedTrial ? '疑似试听片段，不写入持久缓存' : '下载未完成，丢弃临时缓存',
             fields: {
               'cacheKey': entry.cacheKey ?? '',
               'received': '$received',
               'expected': '$length',
               'clientGone': '$clientGone',
+              'suspectedTrial': '$suspectedTrial',
             },
           );
         }
@@ -1317,7 +1553,8 @@ class MediaProxyServer {
   ///
   /// 曾经这里还有一条 `resumable` 旁路，把「残片 + 本次能拼成完整文件」当成
   /// 已完成，结果上游在响应头之后提前断开时，半截残片被 rename 成正式缓存，
-  /// 之后每次播放都读这个坏文件。现在不做续传，这条旁路已删除。
+  /// 之后每次播放都读这个坏文件。现在只允许同一请求内的 Range 续传，
+  /// 跨请求的旧残片仍然一律丢弃。
   @visibleForTesting
   static bool isDownloadComplete({
     required bool clientGone,
@@ -1339,6 +1576,15 @@ class MediaProxyServer {
   Future<void> _serveCover(HttpRequest request, _RemoteEntry entry) async {
     final file = coverFile(_root, entry.cacheId);
     if (await hasContent(file, minBytes: _minCoverBytes)) {
+      try {
+        _cacheIndex?.touch(
+          entry.cacheId,
+          sizeBytes: await file.length(),
+          kind: 'cover',
+        );
+      } catch (_) {
+        // 索引更新失败不影响读盘。
+      }
       await _serveFile(request, file, contentType: guessImageType(entry.url));
       return;
     }
@@ -1399,6 +1645,15 @@ class MediaProxyServer {
         // 成功即清掉失败标记，避免后续请求仍被负缓存挡住。
         _coverFailures.remove(entry.cacheId);
         _coverTransientFailures.remove(entry.cacheId);
+        try {
+          _cacheIndex?.touch(
+            entry.cacheId,
+            sizeBytes: bytes.length,
+            kind: 'cover',
+          );
+        } catch (_) {
+          // 索引更新失败不影响响应。
+        }
         unawaited(enforceLimit());
       } else {
         // 拿到了 200 却不是图片：多半是防盗链返回的 HTML 或空响应。
@@ -1545,6 +1800,10 @@ class MediaProxyServer {
       response.headers.contentLength = end - start + 1;
       await response.addStream(file.openRead(start, end + 1));
     }
+    // 先把数据真正写进 socket 再 close：大文件走本地缓存时，客户端可能
+    // 还没读完内核缓冲就遇到 close，表现为 `Connection closed while
+    // receiving data`。flush 后 close 能避免这类截断。
+    await response.flush();
     await response.close();
   }
 

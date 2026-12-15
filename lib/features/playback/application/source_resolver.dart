@@ -164,7 +164,13 @@ class SourceResolver {
           source,
           cacheable: cacheable,
         );
-        return source;
+        return ResolvedSource(
+          source.url,
+          source.headers,
+          source.userAgent,
+          source.quality,
+          candidateSource.identity,
+        );
       } catch (e) {
         primaryError = e;
         if (skipFallback(e)) allowFallback = false;
@@ -195,7 +201,13 @@ class SourceResolver {
             direct,
             cacheable: cacheable,
           );
-          return direct;
+          return ResolvedSource(
+            direct.url,
+            direct.headers,
+            direct.userAgent,
+            direct.quality,
+            candidateSource.identity,
+          );
         }
       }
     }
@@ -349,7 +361,17 @@ class SourceResolver {
   ///
   /// [source] 为空时退回首选来源；Track 完全没有来源时（极少见）退回
   /// 「插件 id + 曲目 id」，保持与旧行为一致。
-  String mediaKey(Track item, [AudioQuality? quality, TrackSource? source]) {
+  ///
+  /// [actualQuality] 是插件实际返回的档位（可能因降级低于请求档位）：
+  /// 传入时会替代 [quality] 进键，避免「请求无损但只拿到 320k」时把低档
+  /// 内容缓存到无损键下。多数 MusicFree / LX 插件不回填该字段，此时为 null，
+  /// 仍按请求档位建键。
+  String mediaKey(
+    Track item, [
+    AudioQuality? quality,
+    TrackSource? source,
+    String? actualQuality,
+  ]) {
     final AudioQuality q = quality ?? _ref.read(audioQualityProvider);
     final s = source ?? item.primarySource;
     final identity = s?.identity ?? '';
@@ -360,7 +382,24 @@ class SourceResolver {
     final key = identity.isNotEmpty
         ? identity
         : '$owner:${id.isNotEmpty ? id : item.title}';
-    return '$key:${item.artist}:${q.musicFreeValue}';
+    final actualKey = qualityKeyOf(actualQuality);
+    final qualityToken = switch (actualKey) {
+      kQuality128k => AudioQuality.low.musicFreeValue,
+      kQuality320k => AudioQuality.standard.musicFreeValue,
+      kQualityFlac => AudioQuality.high.musicFreeValue,
+      kQualityFlac24bit => AudioQuality.lossless.musicFreeValue,
+      _ => q.musicFreeValue,
+    };
+    return '$key:${item.artist}:$qualityToken';
+  }
+
+  /// 按 identity 在曲目的来源里找对应的一条；找不到返回 null。
+  TrackSource? sourceByIdentity(Track item, String? identity) {
+    if (identity == null || identity.isEmpty) return null;
+    for (final s in item.trackSources) {
+      if (s.identity == identity) return s;
+    }
+    return null;
   }
 
   /// 把解析结果写入链接缓存（失败静默）。
