@@ -260,6 +260,7 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
     BackupSection.history => Icons.history_rounded,
     BackupSection.plugins => Icons.extension_rounded,
     BackupSection.playback => Icons.play_circle_outline_rounded,
+    BackupSection.stats => Icons.bar_chart_rounded,
     BackupSection.font => Icons.font_download_outlined,
   };
 

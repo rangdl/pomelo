@@ -194,6 +194,7 @@ enum BackupSection {
   history('history', '播放历史'),
   plugins('plugins', '插件'),
   playback('playback', '播放快照'),
+  stats('stats', '听歌统计'),
   font('font', '自定义字体');
 
   const BackupSection(this.key, this.label);
@@ -237,10 +238,15 @@ class BackupBundle {
       BackupSection.favorites => 'favorites.json',
       BackupSection.history => 'history.json',
       BackupSection.plugins => 'plugins.json',
+      BackupSection.stats => 'stats.json',
       _ => null,
     };
     if (path == null) return null;
     final value = jsonOf(path);
+    if (section == 'stats' && value is Map) {
+      final entries = value['entries'];
+      return entries is List ? entries.length : null;
+    }
     return value is List ? value.length : null;
   }
 

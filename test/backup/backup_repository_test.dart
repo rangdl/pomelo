@@ -410,4 +410,82 @@ void main() {
     expect(await File('${fontDir.path}/custom.ttf').readAsBytes(), bytes);
     expect(await File('${fontDir.path}/other.ttf').exists(), isFalse);
   });
+
+  test('听歌统计导出带曲目快照，跨设备恢复按 identity 对齐本地曲目', () async {
+    // 源设备先入库一首占位曲目，让统计曲目的本地自增 id 与目标设备错开。
+    await library.save(track('placeholder', title: '占位曲目'));
+    final saved = await library.save(track('song-a', title: '统计曲目'));
+    final localId = int.parse(saved.track.id);
+    await library.recordListening(
+      at: DateTime(2026, 3, 7, 12),
+      listened: const Duration(seconds: 90),
+      trackId: localId,
+      validPlay: true,
+    );
+
+    final bundle = await repo.export({'stats'});
+    final stats = jsonOf(bundle, BackupSection.stats) as Map;
+    expect((stats['entries'] as List).length, 1);
+    expect((stats['tracks'] as Map).length, 1);
+
+    // 另一台设备：本地已有同一首歌，但自增 id 不同。
+    final other = LibraryDatabase.memory();
+    addTearDown(other.close);
+    final otherLibrary = TrackLibraryRepository(other);
+    final otherBackup = BackupRepository(
+      appVersion: '0.1.18+19',
+      database: other,
+    );
+    final localSaved = await otherLibrary.save(track('song-a', title: '统计曲目'));
+    final otherLocalId = int.parse(localSaved.track.id);
+    expect(otherLocalId, isNot(localId));
+
+    final result = await otherBackup.import(bundle);
+    expect(result.written, contains('stats'));
+    expect(result.failed, isEmpty);
+
+    final buckets = await otherLibrary.loadListeningStats();
+    expect(buckets.length, 1);
+    expect(buckets.single.trackId, otherLocalId, reason: '恢复后应指向本地曲目');
+    expect(buckets.single.plays, 1);
+    expect(buckets.single.playedMs, 90000);
+    expect((await other.select(other.tracks).get()).length, 1);
+  });
+
+  test('听歌统计恢复：只恢复统计时本地收藏曲目不会被孤儿清理误删', () async {
+    final saved = await library.save(track('fav-a'), kind: 'favorite');
+    final favId = int.parse(saved.track.id);
+    await library.recordListening(
+      at: DateTime(2026, 3, 7, 12),
+      listened: const Duration(seconds: 40),
+      trackId: favId,
+      validPlay: true,
+    );
+    final bundle = await repo.export({'stats'});
+
+    // 目标设备有本地收藏但没有任何统计记录。
+    final other = LibraryDatabase.memory();
+    addTearDown(other.close);
+    final otherLibrary = TrackLibraryRepository(other);
+    final otherBackup = BackupRepository(
+      appVersion: '0.1.18+19',
+      database: other,
+    );
+    await otherLibrary.save(track('fav-a'), kind: 'favorite');
+
+    final result = await otherBackup.import(bundle, sections: {'stats'});
+    expect(result.written, ['stats']);
+
+    final favorites = await otherLibrary.loadLibrary('favorite');
+    expect(favorites.map((t) => t.primarySource!.id), [
+      'fav-a',
+    ], reason: '只恢复统计不能把本地收藏的曲目当孤儿删掉');
+  });
+
+  test('听歌统计导出为空时也保留可恢复的空结构', () async {
+    final bundle = await repo.export({'stats'});
+    final stats = jsonOf(bundle, BackupSection.stats) as Map;
+    expect(stats['entries'], isEmpty);
+    expect(stats['tracks'], isEmpty);
+  });
 }

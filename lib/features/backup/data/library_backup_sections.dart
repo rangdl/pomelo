@@ -105,6 +105,44 @@ class LibraryBackupSections {
     return snapshot?.toJson();
   }
 
+  /// 听歌统计导出：统计桶 + 曲目快照。
+  ///
+  /// `trackId` 是本地自增主键，跨设备不可直接信任；因此每条被统计引用的
+  /// 曲目都附带一份完整快照（含来源 identity），恢复时靠 identity 对齐本地
+  /// 曲目，找不到再按备份里的原 id 写回。
+  Future<Map<String, dynamic>> exportListeningStats() async {
+    final rows =
+        await (_db.select(_db.listeningStats)..orderBy([
+              (t) => OrderingTerm.asc(t.day),
+              (t) => OrderingTerm.asc(t.trackId),
+            ]))
+            .get();
+    final trackIds = {
+      for (final r in rows)
+        if (r.trackId > 0) r.trackId,
+    };
+    final tracks = <String, dynamic>{};
+    for (final id in trackIds) {
+      final track = await _loadTrack(id);
+      if (track == null) continue;
+      tracks['$id'] = trackToJson(track);
+    }
+    return {
+      'version': 1,
+      'entries': [
+        for (final r in rows)
+          {
+            'day': r.day,
+            'trackId': r.trackId,
+            'plays': r.plays,
+            'playedMs': r.playedMs,
+            if (r.lastPlayedAt != null) 'lastPlayedAt': r.lastPlayedAt,
+          },
+      ],
+      'tracks': tracks,
+    };
+  }
+
   // ---- 导入 ----
 
   /// 全量替换收藏 / 历史。
@@ -232,14 +270,144 @@ class LibraryBackupSections {
         );
   }
 
+  /// 覆盖听歌统计。
+  ///
+  /// 全量替换 `listening_stats`。备份里的 `trackId` 通过曲目快照对齐到
+  /// 本地 id：先在本地按 `identity` 找已有曲目，找不到再写入快照曲目；
+  /// 仍无法对齐的条目归到 `trackId = 0`（只保留总时长，不误挂到别的曲目）。
+  /// 多条记录对齐到同一本地曲目时按 `day + trackId` 合并累加。
+  Future<void> importListeningStats(Map<String, dynamic> payload) async {
+    final rawEntries = payload['entries'];
+    if (rawEntries is! List) {
+      throw const FormatException('听歌统计备份缺少 entries 列表');
+    }
+    final rawTracks = payload['tracks'];
+    final trackMap = rawTracks is Map
+        ? <String, dynamic>{
+            for (final e in rawTracks.entries) '${e.key}': e.value,
+          }
+        : const <String, dynamic>{};
+
+    await _db.transaction(() async {
+      // 1. 对齐曲目快照 → 本地 trackId。
+      final idMap = <int, int>{};
+      for (final entry in trackMap.entries) {
+        final oldId = int.tryParse(entry.key);
+        if (oldId == null || oldId <= 0) continue;
+        final raw = entry.value;
+        if (raw is! Map) continue;
+        final Track track;
+        try {
+          track = trackFromStored(
+            Map<String, dynamic>.from(raw.cast<dynamic, dynamic>()),
+          );
+        } catch (_) {
+          continue;
+        }
+        final existingId = await _findTrackIdByIdentity(track);
+        if (existingId != null) {
+          idMap[oldId] = existingId;
+          continue;
+        }
+        final writtenId = await _insertTrackWithId(track, oldId, <int>{});
+        idMap[oldId] = writtenId;
+      }
+
+      // 2. 解析统计桶并按对齐后的 id 合并。
+      final merged = <String, _StatsEntry>{};
+      for (final item in rawEntries) {
+        if (item is! Map) continue;
+        final map = <String, dynamic>{
+          for (final e in item.entries) '${e.key}': e.value,
+        };
+        final day = '${map['day'] ?? ''}';
+        if (day.isEmpty) continue;
+        final oldTrackId = int.tryParse('${map['trackId'] ?? 0}') ?? 0;
+        final trackId = oldTrackId > 0 ? (idMap[oldTrackId] ?? 0) : 0;
+        final plays = (map['plays'] as num?)?.toInt() ?? 0;
+        final playedMs = (map['playedMs'] as num?)?.toInt() ?? 0;
+        if (plays <= 0 && playedMs <= 0) continue;
+        final lastPlayedAt = (map['lastPlayedAt'] as num?)?.toInt();
+        final key = '$day|$trackId';
+        final prev = merged[key];
+        if (prev == null) {
+          merged[key] = _StatsEntry(
+            day: day,
+            trackId: trackId,
+            plays: plays,
+            playedMs: playedMs,
+            lastPlayedAt: lastPlayedAt,
+          );
+        } else {
+          final prevAt = prev.lastPlayedAt;
+          final nextAt = lastPlayedAt == null
+              ? prevAt
+              : (prevAt == null || lastPlayedAt > prevAt)
+              ? lastPlayedAt
+              : prevAt;
+          merged[key] = _StatsEntry(
+            day: day,
+            trackId: trackId,
+            plays: prev.plays + plays,
+            playedMs: prev.playedMs + playedMs,
+            lastPlayedAt: nextAt,
+          );
+        }
+      }
+
+      // 3. 全量替换。
+      await _db.delete(_db.listeningStats).go();
+      for (final e in merged.values) {
+        await _db
+            .into(_db.listeningStats)
+            .insert(
+              ListeningStatsCompanion.insert(
+                day: e.day,
+                trackId: Value(e.trackId),
+                plays: Value(e.plays),
+                playedMs: Value(e.playedMs),
+                lastPlayedAt: Value(e.lastPlayedAt),
+              ),
+            );
+      }
+    });
+  }
+
+  /// 按来源 identity 在本地找已有曲目（与入库精确匹配同规则）。
+  Future<int?> _findTrackIdByIdentity(Track track) async {
+    for (final source in track.trackSources) {
+      if (source.id.isEmpty) continue;
+      final key = source.sourceKey;
+      final query = _db.select(_db.trackSources);
+      if (key != null && key.isNotEmpty) {
+        query.where(
+          (t) => t.sourceKey.equals(key) & t.sourceId.equals(source.id),
+        );
+      } else {
+        final pluginId = source.pluginId ?? '';
+        if (pluginId.isEmpty) continue;
+        query.where(
+          (t) => t.pluginId.equals(pluginId) & t.sourceId.equals(source.id),
+        );
+      }
+      query
+        ..orderBy([(t) => OrderingTerm.asc(t.id)])
+        ..limit(1);
+      final rows = await query.get();
+      if (rows.isNotEmpty) return rows.first.trackId;
+    }
+    return null;
+  }
+
   // ---- 快照（恢复前的回滚点） ----
 
-  /// 把当前四个 section 导出成一份 JSON，作为恢复失败时的回滚点。
+  /// 把当前各库内 section 导出成一份 JSON，作为恢复失败时的回滚点。
   Future<Map<String, dynamic>> snapshot() async => {
     'favorites': await exportTracks(favorite),
     'history': await exportTracks(history),
     'plugins': await exportPlugins(),
     'playback': await exportPlayback(),
+    'stats': await exportListeningStats(),
   };
 
   /// 用快照覆盖回库（尽力而为，逐项 try）。
@@ -278,6 +446,12 @@ class LibraryBackupSections {
     if (wanted('playback') && playback is Map) {
       await _tryRestore(
         () => importPlayback(Map<String, dynamic>.from(playback)),
+      );
+    }
+    final stats = snapshot['stats'];
+    if (wanted('stats') && stats is Map) {
+      await _tryRestore(
+        () => importListeningStats(Map<String, dynamic>.from(stats)),
       );
     }
   }
@@ -487,6 +661,14 @@ class LibraryBackupSections {
     for (final row in entries) {
       if (keepKinds.contains(row.kind)) keep.add(row.trackId);
     }
+    // 听歌统计引用着的曲目同样不能删：删了统计就断链，Top 曲目少一首，
+    // 之后同 id 被新曲目占用还会张冠李戴。
+    final statRows = await (_db.select(
+      _db.listeningStats,
+    )..where((t) => t.trackId.isBiggerThanValue(0))).get();
+    for (final row in statRows) {
+      keep.add(row.trackId);
+    }
 
     final allTracks = await _db.select(_db.tracks).get();
     final orphans = [
@@ -610,4 +792,21 @@ class _TrackRecord {
   final int position;
   final int? playedAt;
   final Track track;
+}
+
+/// 听歌统计恢复时合并用的一行。
+class _StatsEntry {
+  const _StatsEntry({
+    required this.day,
+    required this.trackId,
+    required this.plays,
+    required this.playedMs,
+    required this.lastPlayedAt,
+  });
+
+  final String day;
+  final int trackId;
+  final int plays;
+  final int playedMs;
+  final int? lastPlayedAt;
 }

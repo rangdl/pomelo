@@ -33,6 +33,7 @@ void main() {
     final sections = config.effectiveSections;
     expect(sections.contains(BackupSection.settings.key), isTrue);
     expect(sections.contains(BackupSection.favorites.key), isTrue);
+    expect(sections.contains(BackupSection.stats.key), isTrue);
     expect(sections.contains(BackupSection.font.key), isFalse);
   });
 

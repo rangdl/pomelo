@@ -58,6 +58,9 @@ class BackupRepository {
   /// 播放快照。
   static const playbackPath = 'playback.json';
 
+  /// 听歌统计。
+  static const statsPath = 'stats.json';
+
   /// 插件记录。
   static const pluginsPath = 'plugins.json';
 
@@ -148,6 +151,11 @@ class BackupRepository {
           final library = _library;
           if (library != null) {
             put(playbackPath, section, await library.exportPlayback());
+          }
+        case BackupSection.stats:
+          final library = _library;
+          if (library != null) {
+            put(statsPath, section, await library.exportListeningStats());
           }
         case BackupSection.font:
           final font = await _exportFont(section);
@@ -331,6 +339,23 @@ class BackupRepository {
               );
             }
           }
+        case BackupSection.stats:
+          final value = bundle.typedJsonOf<Map>(statsPath);
+          final library = _library;
+          if (library != null && value != null) {
+            try {
+              await library.importListeningStats(
+                Map<String, dynamic>.from(value.cast<dynamic, dynamic>()),
+              );
+              ok = true;
+            } catch (e) {
+              AppLogger.instance.warn(
+                LogModule.storage,
+                '恢复听歌统计失败',
+                fields: {'kind': describeError(e)},
+              );
+            }
+          }
         case BackupSection.font:
           ok = await _importFonts(bundle);
       }
@@ -490,7 +515,8 @@ class BackupRepository {
               k == BackupSection.favorites.key ||
               k == BackupSection.history.key ||
               k == BackupSection.plugins.key ||
-              k == BackupSection.playback.key,
+              k == BackupSection.playback.key ||
+              k == BackupSection.stats.key,
         )
         .toSet();
     final library = _library;
@@ -618,6 +644,7 @@ class BackupRepository {
       BackupSection.history,
       BackupSection.plugins,
       BackupSection.playback,
+      BackupSection.stats,
     };
     final touchedLibrary = librarySections.any((s) => sections.contains(s.key));
     if (library != null && touchedLibrary) {
