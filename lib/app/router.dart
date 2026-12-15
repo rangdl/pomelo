@@ -23,6 +23,7 @@ import '../features/settings/presentation/nav_bar_settings_screen.dart';
 import '../features/playback/presentation/equalizer_screen.dart';
 import '../features/settings/presentation/playback_settings_screen.dart';
 import '../features/settings/presentation/settings_screen.dart';
+import '../features/settings/presentation/listening_stats_screen.dart';
 import '../features/settings/presentation/storage_settings_screen.dart';
 import '../features/playback/presentation/now_playing_bar.dart';
 import '../features/plugins/presentation/plugin_picker_button.dart';
@@ -108,6 +109,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/settings/backup',
         builder: (context, state) =>
             const ShellDetailScaffold(child: BackupSettingsScreen()),
+      ),
+      GoRoute(
+        path: '/settings/stats',
+        builder: (context, state) =>
+            const ShellDetailScaffold(child: ListeningStatsScreen()),
       ),
       GoRoute(
         path: '/plugins',

@@ -203,6 +203,32 @@ class Plugins extends Table {
   Set<Column> get primaryKey => {id};
 }
 
+/// 听歌统计：按天 + 曲目聚合。
+///
+/// 只在**有效播放**时累加：累计播放 ≥ 30 秒或 ≥ 曲目时长 50%（取较小值），
+/// 试听/截断（`looksTruncated`）不计入 `plays`，但 `playedMs` 照常累计。
+/// 只保留最近 35 天（`pruneListeningStats`），避免无限增长。
+@DataClassName('ListeningStatRow')
+class ListeningStats extends Table {
+  /// 本地日期 `YYYY-MM-DD`。
+  TextColumn get day => text()();
+
+  /// 曲目本地 id；未入库曲目为 0（只累计总量，不参与 Top 曲目）。
+  IntColumn get trackId => integer().withDefault(const Constant(0))();
+
+  /// 该日该曲的有效播放次数。
+  IntColumn get plays => integer().withDefault(const Constant(0))();
+
+  /// 该日该曲累计播放时长（毫秒）。
+  IntColumn get playedMs => integer().withDefault(const Constant(0))();
+
+  /// 最近一次播放时间（毫秒时间戳）。
+  IntColumn get lastPlayedAt => integer().nullable()();
+
+  @override
+  Set<Column> get primaryKey => {day, trackId};
+}
+
 /// 迁移标记与杂项。
 @DataClassName('MetaRow')
 class Meta extends Table {

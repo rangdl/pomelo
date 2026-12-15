@@ -50,6 +50,12 @@ class SettingsScreen extends ConsumerWidget {
                 onTap: () => context.push('/settings/playback'),
               ),
               SettingsItem(
+                icon: Icons.insights_rounded,
+                title: '听歌统计',
+                subtitle: '累计时长、最近 7 天与最常听',
+                onTap: () => context.push('/settings/stats'),
+              ),
+              SettingsItem(
                 icon: Icons.settings_backup_restore_rounded,
                 title: '还原默认设置',
                 subtitle: '只重置外观与播放偏好，不动账号与备份配置',

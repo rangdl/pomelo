@@ -25,6 +25,7 @@ part 'database.g.dart';
     PlaybackQueue,
     PlaybackCursors,
     Plugins,
+    ListeningStats,
     Meta,
   ],
 )
@@ -50,7 +51,7 @@ class LibraryDatabase extends _$LibraryDatabase {
   }
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   /// 建表 + 索引。drift 的 `MigrationStrategy.onCreate` 默认按表定义建表，
   /// 这里额外补上手工索引（只在查询性能关键处建）。
@@ -81,6 +82,10 @@ class LibraryDatabase extends _$LibraryDatabase {
         await m.createTable(playbackQueue);
         await m.createTable(playbackCursors);
       }
+      // v3 → v4：听歌统计（按天 + 曲目聚合）。
+      if (from < 4) {
+        await m.createTable(listeningStats);
+      }
     },
   );
 
@@ -104,6 +109,10 @@ class LibraryDatabase extends _$LibraryDatabase {
     await customStatement(
       'CREATE INDEX IF NOT EXISTS idx_library_order '
       'ON library_entries(kind, position)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_listening_day '
+      'ON listening_stats(day)',
     );
   }
 }

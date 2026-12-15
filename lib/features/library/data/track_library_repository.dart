@@ -5,6 +5,7 @@ import 'package:drift/drift.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/models/track_source.dart';
 import '../../plugins/compat/track_matcher.dart';
+import '../domain/listening_stats.dart';
 import 'database.dart';
 
 /// 入库结果：这次是合并进已有实体，还是新建了一条。
@@ -538,6 +539,94 @@ class TrackLibraryRepository {
     await (_db.delete(
       _db.libraryEntries,
     )..where((e) => e.kind.equals(kind) & e.trackId.equals(trackId))).go();
+  }
+
+  // ---- 听歌统计 ----
+
+  /// 记录一次播放：按天 + 曲目累加时长，并按阈值累计有效播放次数。
+  ///
+  /// [trackId] 为本地曲目 id；未知（未入库）传 0，只累计总量。
+  /// 写库前由调用方节流（见 `ListeningStatsRecorder`），这里不做去抖。
+  Future<void> recordListening({
+    required DateTime at,
+    required Duration listened,
+    required int trackId,
+    bool validPlay = false,
+  }) async {
+    if (listened <= Duration.zero && !validPlay) return;
+    final day = dayKeyOf(at);
+    final ms = listened.inMilliseconds;
+    final existing =
+        await (_db.select(_db.listeningStats)
+              ..where((t) => t.day.equals(day) & t.trackId.equals(trackId)))
+            .getSingleOrNull();
+    final nowMs = at.millisecondsSinceEpoch;
+    if (existing == null) {
+      await _db
+          .into(_db.listeningStats)
+          .insert(
+            ListeningStatsCompanion.insert(
+              day: day,
+              trackId: Value(trackId),
+              plays: Value(validPlay ? 1 : 0),
+              playedMs: Value(ms),
+              lastPlayedAt: Value(nowMs),
+            ),
+          );
+    } else {
+      await (_db.update(
+        _db.listeningStats,
+      )..where((t) => t.day.equals(day) & t.trackId.equals(trackId))).write(
+        ListeningStatsCompanion(
+          plays: Value(existing.plays + (validPlay ? 1 : 0)),
+          playedMs: Value(existing.playedMs + ms),
+          lastPlayedAt: Value(nowMs),
+        ),
+      );
+    }
+    await pruneListeningStats(now: at);
+  }
+
+  /// 读全部统计桶（按天升序）。
+  Future<List<ListeningDayBucket>> loadListeningStats() async {
+    final rows = await (_db.select(
+      _db.listeningStats,
+    )..orderBy([(t) => OrderingTerm.asc(t.day)])).get();
+    return [
+      for (final r in rows)
+        ListeningDayBucket(
+          day: r.day,
+          trackId: r.trackId,
+          plays: r.plays,
+          playedMs: r.playedMs,
+          lastPlayedAt: r.lastPlayedAt,
+        ),
+    ];
+  }
+
+  /// 只保留最近 35 天。
+  Future<void> pruneListeningStats({DateTime? now}) async {
+    final cutoff = retentionCutoffDay(now ?? DateTime.now());
+    await (_db.delete(
+      _db.listeningStats,
+    )..where((t) => t.day.isSmallerThanValue(cutoff))).go();
+  }
+
+  /// 清空听歌统计。
+  Future<void> clearListeningStats() async {
+    await _db.delete(_db.listeningStats).go();
+  }
+
+  /// 按曲目 id 读若干曲目（Top 曲目展示用）。
+  Future<Map<int, Track>> loadTracksByIds(Iterable<int> ids) async {
+    final list = ids.where((e) => e > 0).toSet().toList();
+    if (list.isEmpty) return const {};
+    final out = <int, Track>{};
+    for (final id in list) {
+      final track = await loadTrack(id);
+      if (track != null) out[id] = track;
+    }
+    return out;
   }
 
   void _remember(String identity, int trackId) {
