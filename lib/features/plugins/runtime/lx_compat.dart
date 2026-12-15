@@ -548,6 +548,20 @@ function __lx_do_request(url, options, callback) {
 function __lx_sources_map() {
   var payload = globalThis.__lx_initPayload || {};
   var sources = payload.sources;
+  // 官方脚本两种写法都有：对象 {key: {...}} 与数组 [{key/name, qualitys}]。
+  // 数组必须先归一成对象，否则 Object.keys 得到的是下标。
+  if (Array.isArray(sources)) {
+    var map = {};
+    for (var i = 0; i < sources.length; i++) {
+      var item = sources[i];
+      if (item == null) continue;
+      var key = typeof item === 'string'
+        ? item
+        : (item.key || item.name || item.source || '');
+      if (key) map[key] = item;
+    }
+    return map;
+  }
   return (sources && typeof sources === 'object') ? sources : {};
 }
 

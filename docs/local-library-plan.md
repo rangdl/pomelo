@@ -34,7 +34,7 @@
 | 5 | `source_resolver.dart` 按 `trackSources` 逐来源取链；`mediaKey` 带来源；`switchSource()` + 播放页「切换播放来源」入口 | `test/playback/source_resolver_test.dart`（新增 2 条） |
 | 6 | `lib/features/backup/data/library_backup_sections.dart`；`BackupRepository` 四个库内 section 走 SQLite，快照/回滚改为导出 JSON | `test/backup/*`（改造 6 条 + 新增 1 条） |
 
-`flutter analyze` 零问题；`flutter test` 442 通过。
+`flutter analyze` 零问题；`flutter test` 当时 442 通过（当前 845，以实际运行为准）。
 
 ### 实现期发现的偏差
 
@@ -239,7 +239,7 @@ CREATE TABLE track_sources (
   source_key   TEXT,                       -- 可空：MF / LX 私有源等
   source_id    TEXT    NOT NULL,
   raw          TEXT    NOT NULL,           -- 仅 compat 读写
-  match_kind   TEXT    NOT NULL,           -- exact / rule / scored / new
+  match_kind   TEXT    NOT NULL,           -- exact / rule / scored / created
   match_score  REAL,                       -- 打分匹配时记录，便于回溯
   priority     INTEGER NOT NULL DEFAULT 0,
   created_at   INTEGER NOT NULL            -- 入库时间（毫秒）

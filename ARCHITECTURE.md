@@ -156,8 +156,8 @@ StatefulShellRoute.indexedStack        # 一级导航壳(3 个入口)
 ## 3. 主题系统
 
 - `ThemeModeOption`(system / light / dark)与 `AppThemeColor`(默认蓝 `#3B82F6`,蓝/橙/绿/紫/粉/青可选)各自 `Notifier` 持有,`settings.json` 持久化(应用支持目录),启动时由 `main()` 注入 `ProviderScope`。
-- 双主题同 seed(主题色,`pomeloTheme(brightness, seedColor)`);背景走 iOS 分组列表风格:浅色 `#F2F2F7` / 深色 `#1C1C1E`,卡片为 surfaceContainerHigh。
-- 玻璃组件(`liquid_glass_widgets`)通过 `LiquidGlassWidgets.wrap(brightnessResolver: Theme.maybeBrightnessOf)` 跟随**应用主题**;使用范围仅限移动端底部导航栏。
+- 双主题同 seed(主题色,`pomeloTheme(brightness, seedColor)`);背景走 iOS 分组列表风格:浅色 `#F2F2F7` / 深色 `#1C1C1E`,卡片为 `cardTheme.color`(浅色纯白 / 深色 `#2C2C2E`),不是 surfaceContainerHigh。
+- 玻璃组件(`liquid_glass_widgets`)通过 `LiquidGlassWidgets.wrap(brightnessResolver: Theme.maybeBrightnessOf)` 跟随**应用主题**;目前用于移动端底部导航栏与迷你播放胶囊(`now_playing_bar.dart` 的 `GlassContainer`)。
 
 ## 4. 扩展约定
 
@@ -192,7 +192,7 @@ StatefulShellRoute.indexedStack        # 一级导航壳(3 个入口)
 - **备份范围**：设置 / 媒体库 / 收藏 / 播放记录 / 插件 / 播放队列 / 自定义字体。收藏、播放记录、播放队列的 `track_id` 指向媒体库数字 id，配置层 `effectiveSections` / `effectiveRestoreSections` 在勾选这三项时会强制联动 `library`。
 - **不引 WebDAV 第三方包**：pub.dev 上的包都强依赖 dio 且不暴露证书回调，与现有原生 `HttpClient` 网络栈和 `tlsPolicy` 不符；自研 `WebDavClient` 实现 PROPFIND / MKCOL / PUT / GET / MOVE / DELETE，MOVE 覆盖返回 409 时先 DELETE 再重试，服务器不支持 MOVE（405/501）时回退为直接 PUT。
 - **密码不落明文**：WebDAV 密码只存 `flutter_secure_storage`，`settings.json` 只存地址/用户名/范围（含 `includeCredentials`、`restoreScope`）；导出的备份包也剔除 `webdav` 字段。
-- **坚果云限流加固**：`WebDavClient` 内置全局滚动窗口限流（580 次/30 分钟，留余量）、429/5xx 指数退避重试（尊重 `Retry-After`）、MKCOL 目录结果缓存去重。单次备份典型 3 个请求（MKCOL + PUT `.tmp` + MOVE），`MOVE` 409 时再加 DELETE + MOVE；备份成功后异步探测并清理旧版单 JSON 文件。
+- **坚果云限流加固**：`WebDavClient` 内置全局滚动窗口限流（580 次/30 分钟，留余量）、429/5xx 指数退避重试（尊重 `Retry-After`）、MKCOL 目录结果缓存去重（缓存是客户端实例级的，每次备份新建实例，跨操作不共享）。单次备份典型 3 个请求（MKCOL + PUT `.tmp` + MOVE），`MOVE` 409 时再加 DELETE + MOVE；`baseUrl` 带子路径时要逐段建目录，请求数更多；备份成功后异步探测并清理旧版单 JSON 文件。
 - **恢复语义是全量**：先二次确认；恢复前把将被覆盖的本地数据（库内 section 汇总成 `backup_restore_tmp/library.json`，字体与插件 KV 目录各自复制到同目录快照）留一份回滚点；**勾选且包内有的范围清空本地对应表后按备份的数字 id 原样写回**，**未勾选的范围清空本地数据**（`settings` 除外，恢复 `settings` 时保留本地 `webdav` 配置；插件范围清空 `plugins` 表，但不主动清空 `plugins/storage` 目录，只覆盖包内出现的 KV 文件；字体清空 `fonts/` 目录）。不做增量、不按 `identity` 匹配。恢复后需重启生效。
 - **数据源与运行时一致**：媒体库、收藏、播放记录、插件、播放队列的运行时与备份都走 `library.sqlite` 的同一张表。**不允许**「运行时读文件、备份读库表」——曾经这样导致备份里的插件段永远为空，且换端恢复后插件没有登录态（见 `docs/pitfalls.md` §13）。
 
@@ -209,9 +209,9 @@ StatefulShellRoute.indexedStack        # 一级导航壳(3 个入口)
 
 - 主 isolate 只保留门面 `PomeloPluginRuntime`(`features/plugins/runtime/pomelo_plugin_runtime.dart`),通过 `SendPort` 发送 `{id, method, args}`。
 - worker isolate 里跑 QuickJS(`plugin_worker.dart` 的 `_WorkerEngine`),同一时刻只处理一个请求,结果以 `{id, ok, data|error}` 回传;全局结果位因此不会被并发调用互相覆盖。
-- 主 isolate 侧调用带超时,超时即 `Isolate.kill(immediate)` 止损,UI 不会跟着卡死。
+- 主 isolate 侧调用带超时;超时后先发 dispose 并最多等 2 秒让 worker 释放原生内存,再 `Isolate.kill(immediate)` 止损,UI 不会跟着卡死。
 - fetch polyfill 依赖 `rootBundle`,只能在主 isolate 读取,启动时作为参数传给 worker。
-- 插件实例闲置 10 分钟自动回收(`plugin_providers.dart`),避免用过的插件常驻一份引擎。
+- 插件实例闲置 10 分钟自动回收(`plugin_providers.dart`),避免用过的插件常驻一份引擎。例外:当前选中的搜索插件常驻,不挂回收计时器。
 - 插件内 `sendMessage('pluginLog' / 'lxLog')` 走独立日志通道,不占用调用结果。
 - PM 插件由 `pm_compat.dart` 注入全局 `pm` 并登记声明,worker 以 `fn(ctx, params)` 调用;声明解析与校验在 `PomeloDefinition`(`features/plugins/domain/plugin_definition.dart`)。
 - LX 脚本由兼容层(`lx_compat.dart`)包装成与自有格式同形的 `getMediaSource` 导出,宿主不区分插件出身。
@@ -223,7 +223,9 @@ StatefulShellRoute.indexedStack        # 一级导航壳(3 个入口)
 - `Track{id?,title,artists,album,artwork,duration,genre,releaseDate,trackSources}`；
   `id` 是本地媒体库 `tracks.id` 自增主键（插件返回的未入库曲目为 null），
   插件内曲目 id 在 `TrackSource.id` 上；`identity` 是 `TrackSource` 的计算属性
-  （`sourceKey:id` 或 `pluginId:id`），不落盘；`raw` 是插件原始条目(不透明,仅兼容层读写)。
+  （`sourceKey:id` 或 `pluginId:id`），不落盘；`raw` 是插件原始条目(不透明,仅兼容层解读)。
+  持久化层只搬运不透明字符串，编解码统一走兼容层的 `rawToStorage` / `rawFromStorage`，
+  不直接碰 `Track.raw`。
   一首歌可有多条 `TrackSource`，按优先级排列。
 - `MediaItem` 是密封类(歌单/专辑/歌手),`MediaSource` 是播放地址,`LyricDoc` 是歌词+译文,`Comment` 是评论。
 - **所有插件↔宿主转换只在 `lib/features/plugins/compat/` 完成**:插件返回的 Map 由 `track_adapter.dart`

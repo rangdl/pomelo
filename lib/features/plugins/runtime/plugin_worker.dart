@@ -53,6 +53,7 @@ class PluginHost {
     String appVersion = '',
     String os = 'android',
     String storageDir = '',
+    String storageOwnerId = '',
   }) async {
     final inbox = ReceivePort();
     final ready = Completer<SendPort>();
@@ -124,6 +125,7 @@ class PluginHost {
         'appVersion': appVersion,
         'os': os,
         'storageDir': storageDir,
+        'storageOwnerId': storageOwnerId,
       },
       debugName: 'pomelo-plugin',
       errorsAreFatal: true,
@@ -270,6 +272,7 @@ Future<void> pluginWorkerMain(Map<String, dynamic> message) async {
     appVersion: '${message['appVersion'] ?? ''}',
     os: '${message['os'] ?? 'android'}',
     storageDir: '${message['storageDir'] ?? ''}',
+    storageOwnerId: '${message['storageOwnerId'] ?? ''}',
   );
 
   await for (final dynamic raw in commands) {
@@ -305,6 +308,7 @@ class _WorkerEngine {
     this.appVersion = '',
     this.os = 'android',
     this.storageDir = '',
+    this.storageOwnerId = '',
   }) : _js = QuickJsRuntime2(stackSize: stackSize, memoryLimit: memoryLimit) {
     _js.onMessage('pluginLog', (dynamic args) => _log('plugin', args));
     _js.onMessage('lxLog', (dynamic args) => _log('lx', args));
@@ -332,6 +336,12 @@ class _WorkerEngine {
 
   /// 插件持久化存储目录（主 Isolate 计算后传入，worker 内无路径服务）。
   final String storageDir;
+
+  /// 宿主分配的稳定插件 id（`PluginRecord.id`，如 `pm.<hash>`）。
+  ///
+  /// 存储文件名、缓存前缀都用它，而不是插件自己声明的 id 或显示名：
+  /// 规范已不再允许插件声明 id，卸载清理也按这个 id 找文件。
+  final String storageOwnerId;
 
   /// PM 插件加载成功后才创建；LX/MusicFree 插件保持 null。
   PluginStorage? _storage;
@@ -576,16 +586,30 @@ $source
       }
       final c = config.cast<String, dynamic>();
       _format = 'pm';
-      final id = _pickString(c['id']) ?? '';
-      if (id.isNotEmpty) {
-        _js.evaluate('globalThis.__pm_state.pluginId = ${jsonEncode(id)}');
-        if (storageDir.isNotEmpty) {
-          _storage = PluginStorage(
-            Directory(storageDir),
-            id,
-            onWarn: (message) => _log('storage', message, level: 'warn'),
-          );
-        }
+      // 插件自报的 id 只作为旧数据迁移线索；规范已不允许声明它。
+      final declaredId = _pickString(c['id']) ?? '';
+      // 宿主分配的稳定 id 才是身份标识（存储、缓存、卸载清理都用它）。
+      // 没有传入时退回显示名，保证单测与旧调用路径仍能工作。
+      final stableId = storageOwnerId.isNotEmpty ? storageOwnerId : name;
+      if (declaredId.isNotEmpty && declaredId != stableId) {
+        _log(
+          'plugin',
+          '插件声明了 id=$declaredId，宿主改用稳定 id=$stableId',
+          level: 'warn',
+        );
+      }
+      _js.evaluate(
+        'globalThis.__pm_state.pluginId = ${jsonEncode(stableId)}',
+      );
+      if (storageDir.isNotEmpty) {
+        final root = Directory(storageDir);
+        // 旧版本按插件自报 id 存过文件：目标不存在时改名接续。
+        PluginStorage.migrateFile(root, from: declaredId, to: stableId);
+        _storage = PluginStorage(
+          root,
+          stableId,
+          onWarn: (message) => _log('storage', message, level: 'warn'),
+        );
       }
       final sources =
           (c['sources'] as List?)
@@ -611,8 +635,10 @@ $source
         'isLxCompat': false,
         'isPm': true,
         'format': 'pm',
-        'id': id,
-        'name': _pickString(c['name']) ?? id,
+        'id': declaredId,
+        'name':
+            _pickString(c['name']) ??
+            (declaredId.isNotEmpty ? declaredId : stableId),
         'version': _pickString(c['version']) ?? '',
         'apiVersion': c['apiVersion'],
         'minHostVersion': c['minHostVersion'],

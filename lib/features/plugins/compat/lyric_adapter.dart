@@ -48,15 +48,18 @@ LyricCandidate? lyricCandidateFromPlugin(
     if (single != null && single.trim().isNotEmpty) artists.add(single.trim());
   }
 
+  // 条目自带歌词时不需要再问插件，pluginId 按约定置空。
+  final embedded = embeddedLyricOf(raw);
   return LyricCandidate(
     id: id,
-    pluginId: pluginId,
+    pluginId: embedded == null ? pluginId : '',
     title: _scalarString(raw['title']),
     artists: artists,
     duration: duration,
     score: score,
     tags: tags,
     extra: extra,
+    embedded: embedded,
   );
 }
 

@@ -32,10 +32,11 @@
 
 ## 识别与初始化
 
-1. 先反射 `module.exports`：存在函数即按 MusicFree 插件处理。
-2. 否则检测 `__lx_requestHandler` 或 `__lx_initPayload`，存在即按 LX 脚本处理。
-3. LX 脚本必须上报 `inited`；宿主等待初始化完成，超时或报错则加载失败。
-4. 两者都不满足时报「无法识别的插件格式」。
+1. 先看是否调用了 `pm.definePlugin`：是则按 PM 插件处理（PM 优先）。
+2. 否则反射 `module.exports`：存在函数即按 MusicFree 插件处理。
+3. 否则检测 `__lx_requestHandler` 或 `__lx_initPayload`，存在即按 LX 脚本处理。
+4. LX 脚本必须上报 `inited`；宿主等待初始化完成，超时或报错则加载失败。
+5. 都不满足时报「无法识别的插件格式」。
 
 ## lx 协议
 
@@ -104,7 +105,7 @@
 
 ## 已知差异
 
-- `lx.utils.crypto` 的 AES 只支持 AES-128（`aes-128-cbc` / `aes-128-ecb`，含 PKCS7 与 NoPadding），与官方移动版一致；官方桌面版走 Node `createCipheriv`，还支持 `aes-192/256` 等 mode。SHA、DES 不在官方 API 内，本运行时也不额外提供。
+- `lx.utils.crypto` 的 AES 按 key 长度支持 128/192/256 位（CBC/ECB，含 PKCS7 与 NoPadding）；SHA、DES 不在官方 API 内，本运行时也不额外提供。
 - `lx.env` 固定为 `'mobile'`（官方移动版即 `mobile`，桌面版为 `desktop`）；依赖桌面端分支的脚本会走移动端逻辑。`env` 是字符串，`env?.platform` 在官方与本运行时都取不到值。
 - `lx.request` 未实现代理与证书控制，重定向固定跟随 5 次。
 

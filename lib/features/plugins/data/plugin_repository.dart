@@ -1,4 +1,5 @@
 import '../../../shared/logging/app_logger.dart';
+import '../../../shared/version_compare.dart';
 
 import 'dart:convert';
 import 'dart:io';
@@ -440,7 +441,8 @@ class PluginRepository {
         loaded,
         hostVersion: PomeloPluginRuntime.hostVersion,
       );
-      if (definition.version == plugin.version) return null;
+      // 逐段数字比较，且只在远端更新时提示：相等或更低都不该引导降级。
+      if (!isNewerVersion(definition.version, plugin.version)) return null;
       return PluginUpdateResult(
         source: source,
         version: definition.version,
@@ -464,7 +466,7 @@ class PluginRepository {
       );
     }
 
-    if (loaded.version.trim() == plugin.version.trim()) return null;
+    if (!isNewerVersion(loaded.version, plugin.version)) return null;
     return PluginUpdateResult(
       source: source,
       version: loaded.version,

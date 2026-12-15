@@ -100,8 +100,7 @@ const int _cursorId = 1;
 ///
 /// **兼容旧格式**：v2 及之前整份 JSON 存在 `snapshots(kind='playback')`。
 /// 新表没有游标时回落到旧行，读到后顺手回填到新表（懒迁移）。这样
-/// `JsonToSqliteMigrator` 在库升级**之后**才写入的旧快照也能被接住——
-/// 它写入时新表已经建好、但还没有数据。
+/// 旧版本写入的 `snapshots` 行也能被接住（新表建好但还没有数据时）。
 Future<PlaybackSnapshot?> loadPlaybackSnapshot({
   LibraryDatabase? database,
 }) async {

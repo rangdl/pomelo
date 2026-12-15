@@ -1,7 +1,7 @@
-/// 听歌统计的纯逻辑：有效播放判定、日期分桶、7 天 / 24 小时聚合与裁剪。
+/// 听歌统计的纯逻辑：有效播放判定、日期分桶与聚合。
 ///
 /// 与数据库、播放器解耦，全部可单测。存储形态见 `tables.dart` 的
-/// `ListeningStats`（按天 + 曲目聚合）。
+/// `PlayHistory`：一次播放一行，统计从它聚合。
 library;
 
 /// 一次有效播放的最小累计时长。
@@ -11,6 +11,12 @@ const Duration kValidPlayMinDuration = Duration(seconds: 30);
 const double kValidPlayMinRatio = 0.5;
 
 /// 日桶保留天数。
+///
+/// TODO(retention): 目前**不自动清理** `play_history`，这个常量没有调用方。
+/// 真要启用前先解决两个问题：
+/// 1. 统计页支持 7/30/90/365 天，35 天会把 90/365 天的数据截断，保留期
+///    必须 ≥ 最长统计范围；
+/// 2. 清理需要一个触发点（启动时或按天节流），并配 `played_at` 索引。
 const int kListeningRetentionDays = 35;
 
 /// 本地日期键 `YYYY-MM-DD`。

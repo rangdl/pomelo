@@ -356,10 +356,10 @@ class MusicfreeCompat {
       '搜索/取链/歌词等不依赖 HTML 解析的方法不受影响。'
     );
   };
-  var cheerio = {
-    load: __pmCheerioUnsupported,
-    default: null
-  };
+  // 模块本身可调用：`const $ = require('cheerio'); $(html)` 也能拿到
+  // 明确的不支持说明，而不是 "TypeError: $ is not a function"。
+  var cheerio = function () { __pmCheerioUnsupported(); };
+  cheerio.load = __pmCheerioUnsupported;
   cheerio.default = cheerio;
   __pluginModules['cheerio'] = cheerio;
 })();

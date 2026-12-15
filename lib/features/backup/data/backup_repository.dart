@@ -259,7 +259,16 @@ class BackupRepository {
     final written = <String>[];
     final failed = <String>[];
     final present = bundle.contains.toSet();
-    final selected = sections ?? present;
+    var selected = sections ?? present;
+    // 强制联动：收藏 / 播放记录 / 播放队列的 track_id 指向媒体库。
+    // UI 的预勾选可以被用户取消，这里是最后一道防线——少了媒体库，
+    // 下游恢复要么违反外键，要么留下悬空引用。
+    final needsLibrary = BackupSection.requiresLibrary.any(
+      (s) => selected.contains(s.key),
+    );
+    if (needsLibrary && present.contains(BackupSection.library.key)) {
+      selected = {...selected, BackupSection.library.key};
+    }
     final target = present.intersection(selected);
 
     // 先确定本次会触碰的本地文件，统一做快照，再逐个覆盖。

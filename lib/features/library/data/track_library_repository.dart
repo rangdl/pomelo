@@ -4,6 +4,7 @@ import 'package:drift/drift.dart';
 
 import '../../../shared/models/track.dart';
 import '../../../shared/models/track_source.dart';
+import '../../plugins/compat/track_adapter.dart';
 import '../../plugins/compat/track_matcher.dart';
 import '../domain/listening_stats.dart';
 import 'database.dart';
@@ -95,7 +96,7 @@ class TrackLibraryRepository {
           id: r.sourceId,
           pluginId: r.pluginId,
           sourceKey: r.sourceKey,
-          raw: _decodeRaw(r.raw),
+          raw: rawFromStorage(r.rawPayload),
           variants: bySource[r.id] ?? const <TrackVariant>[],
         ),
     ];
@@ -444,17 +445,21 @@ class TrackLibraryRepository {
             pluginId: source.pluginId ?? '',
             sourceKey: Value(source.sourceKey),
             sourceId: source.id,
-            raw: Value(jsonEncode(source.raw)),
+            rawPayload: Value(rawToStorage(source)),
             matchKind: Value(kind.name),
             matchScore: Value(score),
             priority: Value(priority),
             createdAt: now,
           ),
         );
-    if (source.variants.isNotEmpty) {
+    // 同一档位只留一条：插件可能重复声明，唯一约束会让整次入库失败。
+    final variants = <String, TrackVariant>{
+      for (final v in source.variants) v.qualityKey: v,
+    }.values.toList(growable: false);
+    if (variants.isNotEmpty) {
       await _db.batch((batch) {
         batch.insertAll(_db.trackVariants, [
-          for (final v in source.variants)
+          for (final v in variants)
             TrackVariantsCompanion.insert(
               sourcePk: sourcePk,
               qualityKey: v.qualityKey,
@@ -608,19 +613,40 @@ class TrackLibraryRepository {
         );
   }
 
-  /// 更新一次播放记录（同一会话的累计时长与有效标记）。
+  /// 累加一次播放记录（同一会话的增量时长、有效标记与完成标记）。
+  ///
+  /// [listened] 是**本次增量**，不是会话总量：`listened_ms` 在原值上累加，
+  /// 不新增列。`valid_play` 用累加后的总数判定（≥30 秒，或 ≥曲目时长一半），
+  /// 一旦有效就不会被后续片段改回 false；`completed` 同样只置 true。
   Future<void> updatePlay({
     required int id,
     required Duration listened,
-    bool validPlay = false,
+    Duration? trackDuration,
     bool completed = false,
   }) async {
-    await (_db.update(_db.playHistory)..where((h) => h.id.equals(id))).write(
-      PlayHistoryCompanion(
-        listenedMs: Value(listened.inMilliseconds),
-        validPlay: Value(validPlay),
-        completed: Value(completed),
-      ),
+    final delta = listened.inMilliseconds;
+    final durationMs = trackDuration?.inMilliseconds ?? 0;
+    final minValidMs = kValidPlayMinDuration.inMilliseconds;
+    await _db.customUpdate(
+      'UPDATE play_history SET '
+      'listened_ms = listened_ms + ?, '
+      'valid_play = MAX(valid_play, CASE '
+      '  WHEN listened_ms + ? >= ? THEN 1 '
+      '  WHEN ? > 0 AND (listened_ms + ?) * 2 >= ? THEN 1 '
+      '  ELSE 0 END), '
+      'completed = MAX(completed, ?) '
+      'WHERE id = ?',
+      variables: [
+        Variable.withInt(delta),
+        Variable.withInt(delta),
+        Variable.withInt(minValidMs),
+        Variable.withInt(durationMs),
+        Variable.withInt(delta),
+        Variable.withInt(durationMs),
+        Variable.withInt(completed ? 1 : 0),
+        Variable.withInt(id),
+      ],
+      updates: {_db.playHistory},
     );
   }
 
@@ -704,19 +730,6 @@ class TrackLibraryRepository {
       releaseDate: row.releaseDate,
       trackSources: sources,
     );
-  }
-
-  static Map<String, Object?> _decodeRaw(String text) {
-    if (text.trim().isEmpty) return const {};
-    try {
-      final decoded = jsonDecode(text);
-      if (decoded is Map) {
-        return {for (final e in decoded.entries) '${e.key}': e.value};
-      }
-    } catch (_) {
-      // raw 是可丢弃缓存：解析失败按空处理，曲目仍可展示。
-    }
-    return const {};
   }
 
   static String _preferNonEmpty(String existing, String incoming) =>

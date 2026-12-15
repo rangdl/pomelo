@@ -711,7 +711,8 @@ class MediaProxyServer {
   /// 报 `Failed to open`——这正是「播放过一次之后，冷启动直接点播放失败、
   /// 第二次才正常」的原因（第二次链接已缓存，代理秒回）。
   ///
-  /// 播放前先等这次取链完成，open 时链接已在缓存里，代理可以立即响应。
+  /// 只提前取链，**不阻塞播放流程**：open 时若链接已就绪，代理可以立即响应；
+  /// 没就绪也由代理在请求内继续取链。
   /// 失败不影响调用方：真正的错误由播放器那条路径上报。
   Future<void> prefetchAudio(String cacheKey) async {
     if (_tracks[cacheKey] == null) return;

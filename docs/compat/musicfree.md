@@ -42,11 +42,11 @@
 | 基础元信息 | ✅ | platform / version / author / description / srcUrl |
 | API 方法 | ✅ | 对齐 MusicFree 官方 14 个方法（`plugin.d.ts` 的 `IPluginDefine`）；不提供 `getSearchSuggestions` / `getArtistInfo`（Pomelo 曾自扩，已移除） |
 | 音质档位 low / standard / high / super | ✅ | 宿主四档按 low/standard/high/super 传给插件 |
-| 条目 `platform` 字段 | ✅ | 与官方 `resetMediaItem` 一致：**所有类型**（曲目/歌单/专辑/歌手/歌词/标签）产出时写入来源插件 platform，下发插件时保留 |
+| 条目 `platform` 字段 | ✅ | 与官方 `resetMediaItem` 一致：曲目/歌单/专辑/歌手/标签产出时写入来源插件 platform，下发插件时保留。歌词候选（`LyricCandidate`）没有 platform 字段 |
 | 条目自带直链兜底 | ✅ | 插件无 `getMediaSource` 或取链失败时，按 `qualities[quality].url`（含降档）→ `url` 取直链 |
 | `require("axios")` / `require("he")` | ✅ | 见「已提供模块」 |
 | `require("crypto-js")` | ⚠️ | 仅 MD5（`CryptoJS.MD5(x).toString()` 场景） |
-| `require("cheerio")` | ❌ | **不再提供空桩**：可加载，首次调用即抛明确错误（空桩会静默返回空结果，排查成本高） |
+| `require("cheerio")` | ❌ | **不再提供空桩**：可加载，`cheerio.load(html)` 或直接 `$(html)` 都抛明确错误（空桩会静默返回空结果，排查成本高） |
 | dayjs / big-integer / qs / webdav | ❌ | 暂缓，用到再补 |
 | 全局 fetch / btoa / atob / console / setTimeout / setInterval | ✅ | setInterval 由兼容层补齐 |
 | 全局 URL / URLSearchParams / Buffer / TextEncoder / TextDecoder / AbortController | ⚠️ | TextEncoder / TextDecoder 已垫；`URL` 显式传 `undefined`（QuickJS 无）；其余 ❌，相关插件会 ReferenceError |
@@ -55,10 +55,10 @@
 | `userVariables` 配置 | ✅ | 反射定义 → 插件设置页填写 → 加载时注入 `env.userVariables` |
 | 歌词 translation | ✅ | 返回 `{rawLrc/lrc, translation}`，宿主按时间戳对齐后同步显示 |
 | 歌词 `lrc` URL | ✅ | 官方已废弃的 `lrc` 字段若为 http(s) 地址，宿主先下载再解析 |
-| 条目自带歌词 | ✅ | 与官方一致：`rawLrc` / `lrc` / `lyric` 优先于插件 `getLyric`（`lyric` 搜索的条目在搜索阶段已带歌词） |
+| 条目自带歌词 | ✅ | 与官方一致：`rawLrc` / `lrc` / `lyric` 优先于插件 `getLyric`；歌词搜索的条目自带歌词时直接物化，否则用它调 `getLyric` |
 | `supportedSearchType` | ✅ | 反射后裁剪搜索类型，UI 只展示插件支持的类型；未声明 = 不限制 |
 | `defaultSearchType` | ✅ | 切换插件时按插件声明选中搜索类型，未声明回退 `music` |
-| `lyric` 搜索类型 | ✅ | 独立渲染：展示歌词预览，点击按单曲播放 |
+| `lyric` 搜索类型 | ✅ | 官方协议里 `data` 是 `IMusicItem[]`（歌曲条目）：宿主映射成歌词候选，选中后带原始条目调 `getLyric` 取词 |
 | `getRecommendSheetTags` 结构 | ✅ | 兼容 `{pinned, data:[{title,data:[tag]}]}` / 平铺 / 裸数组，标签带 `_group`，UI 按分组展示 |
 | `cacheControl` | ✅ | 反射并持久化；`no-store` 时跳过宿主链接缓存 |
 | `hints` | ✅ | 反射并持久化，导入歌单/单曲面板展示各插件的提示 |
@@ -107,7 +107,7 @@
 ### env 与 console
 
 - `env`：`appVersion`、`os`、`userVariables`、`getUserVariables()`。
-- `console.log/info/warn/error` 通过 `sendMessage('pluginLog', ...)` 回传宿主，不占用插件调用返回值。
+- `console.log/info/warn/error` 实际走 `sendMessage('lxLog', ...)`（prelude 把 console 换成了 `__lx_console`），不占用插件调用返回值；`pluginLog` 通道也注册着，但 console 不走它。
 
 ## 新增模块
 

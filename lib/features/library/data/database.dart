@@ -56,7 +56,7 @@ class LibraryDatabase extends _$LibraryDatabase {
   }
 
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 6;
 
   /// 建表 + 索引。drift 的 `MigrationStrategy.onCreate` 默认按表定义建表，
   /// 这里额外补上手工索引（只在查询性能关键处建）。
@@ -129,6 +129,18 @@ class LibraryDatabase extends _$LibraryDatabase {
             [i, kept[i]],
           );
         }
+      }
+      // v5 → v6：同一来源的同一音质档位只留一行，并加唯一索引。
+      // 表定义里已有 uniqueKeys（新库建表即生效），老库只能靠索引补齐。
+      if (from < 6) {
+        await customStatement(
+          'DELETE FROM track_variants WHERE id NOT IN ('
+          'SELECT MIN(id) FROM track_variants GROUP BY source_pk, quality_key)',
+        );
+        await customStatement(
+          'CREATE UNIQUE INDEX IF NOT EXISTS idx_variant_unique '
+          'ON track_variants(source_pk, quality_key)',
+        );
       }
     },
   );

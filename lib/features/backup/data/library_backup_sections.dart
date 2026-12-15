@@ -4,6 +4,7 @@ import 'package:drift/drift.dart';
 
 import '../../library/data/database.dart';
 import '../../playback/data/playback_store.dart';
+import '../../plugins/compat/track_matcher.dart';
 
 /// 备份用的「section ↔ SQLite」双向转换。
 ///
@@ -60,7 +61,7 @@ class LibraryBackupSections {
             'pluginId': s.pluginId,
             if (s.sourceKey != null) 'sourceKey': s.sourceKey,
             'sourceId': s.sourceId,
-            'raw': s.raw,
+            'raw': s.rawPayload,
             'matchKind': s.matchKind,
             if (s.matchScore != null) 'matchScore': s.matchScore,
             'priority': s.priority,
@@ -195,7 +196,7 @@ class LibraryBackupSections {
                 pluginId: '${map['pluginId'] ?? ''}',
                 sourceKey: Value(map['sourceKey'] as String?),
                 sourceId: '${map['sourceId'] ?? ''}',
-                raw: Value('${map['raw'] ?? '{}'}'),
+                rawPayload: Value('${map['raw'] ?? '{}'}'),
                 matchKind: Value('${map['matchKind'] ?? 'exact'}'),
                 matchScore: Value((map['matchScore'] as num?)?.toDouble()),
                 priority: Value((map['priority'] as num?)?.toInt() ?? 0),
@@ -203,6 +204,9 @@ class LibraryBackupSections {
               ),
             );
       }
+      // 旧备份可能带重复档位（当时没有唯一约束）：跳过重复行，
+      // 否则一条脏数据会让整个媒体库恢复失败。
+      final seenVariants = <String>{};
       for (final item in rawVariants) {
         if (item is! Map) continue;
         final map = <String, dynamic>{
@@ -211,18 +215,44 @@ class LibraryBackupSections {
         final id = (map['id'] as num?)?.toInt();
         final sourcePk = (map['sourcePk'] as num?)?.toInt();
         if (id == null || sourcePk == null) continue;
+        final qualityKey = '${map['qualityKey'] ?? ''}';
+        if (!seenVariants.add('$sourcePk|$qualityKey')) continue;
         await _db
             .into(_db.trackVariants)
             .insert(
               TrackVariantsCompanion.insert(
                 id: Value(id),
                 sourcePk: sourcePk,
-                qualityKey: '${map['qualityKey'] ?? ''}',
+                qualityKey: qualityKey,
                 bitrate: Value((map['bitrate'] as num?)?.toInt()),
                 sampleRate: Value((map['sampleRate'] as num?)?.toInt()),
                 bitDepth: Value((map['bitDepth'] as num?)?.toInt()),
                 format: Value(map['format'] as String?),
                 available: Value(map['available'] != false),
+              ),
+            );
+      }
+      // 重建派生匹配键：它不随备份导出，缺了会让恢复后的规则/打分合并
+      // 找不到任何候选（只剩精确匹配）。与入库时用的归一化逻辑保持一致。
+      final trackRows = await _db.select(_db.tracks).get();
+      for (final row in trackRows) {
+        final artistsRaw = jsonDecode(row.artists);
+        final keys = computeMatchKeys(
+          title: row.title,
+          artists: artistsRaw is List
+              ? artistsRaw.map((e) => '$e').toList()
+              : const <String>[],
+        );
+        await _db
+            .into(_db.trackSearchKeys)
+            .insertOnConflictUpdate(
+              TrackSearchKeysCompanion.insert(
+                trackId: Value(row.id),
+                titleKey: keys.titleKey,
+                artistKey: keys.artistKey,
+                titleFirstChar: keys.titleFirstChar,
+                durationMs: Value(row.durationMs),
+                versionTag: Value(keys.versionTag),
               ),
             );
       }

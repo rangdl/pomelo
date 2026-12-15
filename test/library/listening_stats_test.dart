@@ -133,6 +133,39 @@ void main() {
       expect(buckets.single.plays, 1);
     });
 
+    test('updatePlay 累加时长，有效/完成标记只升不降', () async {
+      final saved = await repo.save(track('abc'));
+      final recordId = await repo.recordPlay(
+        trackId: saved.track.id!,
+        playedAt: DateTime(2026, 3, 7),
+        listened: const Duration(seconds: 5),
+      );
+      // 短曲 40s：累计到 20s 即达到 50%。
+      await repo.updatePlay(
+        id: recordId!,
+        listened: const Duration(seconds: 10),
+        trackDuration: const Duration(seconds: 40),
+      );
+      await repo.updatePlay(
+        id: recordId,
+        listened: const Duration(seconds: 6),
+        trackDuration: const Duration(seconds: 40),
+        completed: true,
+      );
+      // 再来一小段：不能把已经有效的标记改回 false。
+      await repo.updatePlay(
+        id: recordId,
+        listened: const Duration(seconds: 1),
+        trackDuration: const Duration(seconds: 40),
+      );
+      final row = await (db.select(
+        db.playHistory,
+      )..where((h) => h.id.equals(recordId))).getSingle();
+      expect(row.listenedMs, 22000, reason: '5 + 10 + 6 + 1 秒');
+      expect(row.validPlay, isTrue);
+      expect(row.completed, isTrue);
+    });
+
     test('按天数范围查询：范围外的记录不参与聚合', () async {
       final saved = await repo.save(track('abc'));
       final id = saved.track.id!;

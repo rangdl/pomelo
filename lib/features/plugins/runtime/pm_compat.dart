@@ -187,7 +187,10 @@ class PmCompat {
       xhr.onload = function () {
         var status = xhr.status || 0;
         var text = xhr.responseText == null ? '' : String(xhr.responseText);
-        if (text.length > 5 * 1024 * 1024) {
+        // 上限按字节而不是字符：中文一个字符占 3 字节，只看 length 会放过 15MB。
+        var textBytes = text.length;
+        try { textBytes = new TextEncoder().encode(text).length; } catch (e) {}
+        if (textBytes > 5 * 1024 * 1024) {
           reject(pmError('UPSTREAM_ERROR', '响应超过 5MB 上限: ' + full));
           return;
         }
@@ -255,6 +258,11 @@ class PmCompat {
       xhr.onload = function () {
         var status = xhr.status || 0;
         var buf = xhr.response;
+        // 二进制同样限 5MB：在 base64 编码之前拒绝，避免先膨胀再丢弃。
+        if (buf && buf.byteLength > 5 * 1024 * 1024) {
+          reject(pmError('UPSTREAM_ERROR', '响应超过 5MB 上限: ' + full));
+          return;
+        }
         var b64 = pmBytesToB64(buf ? new Uint8Array(buf) : new Uint8Array(0));
         if (opts.withHeaders) {
           resolve({

@@ -44,7 +44,12 @@ class ListeningStatsTracker {
 
   /// 当前会话已落库的记录 id；null 表示尚未建立（或已结算）。
   int? _recordId;
+
+  /// 会话开始时间：首次位置事件时确定，之后不再变。
   DateTime? _sessionStartedAt;
+
+  /// 本会话是否已播到曲尾（用于 `play_history.completed`）。
+  bool _completed = false;
 
   void start() {
     _posSub = positionStream.listen(_onPosition);
@@ -76,7 +81,8 @@ class ListeningStatsTracker {
     _lastPosition = position;
     _accumulated = Duration.zero;
     _recordId = null;
-    _sessionStartedAt = null;
+    _sessionStartedAt = now();
+    _completed = false;
     _dirty = false;
   }
 
@@ -97,6 +103,14 @@ class ListeningStatsTracker {
     }
     final last = _lastPosition;
     _lastPosition = position;
+    // 到达曲尾：之后的记录要带 completed。mpv 在完成后可能把位置清零，
+    // 所以只认「这一次看到的位置」，不回看历史最大值。
+    final duration = track?.duration;
+    if (duration != null &&
+        duration > Duration.zero &&
+        position >= duration - const Duration(seconds: 1)) {
+      _completed = true;
+    }
     if (last == null || position <= last) return;
     final delta = position - last;
     // 拖动 seek 会一次跳很远：单次增量超过 10s 不当作真实收听时长。
@@ -124,26 +138,26 @@ class ListeningStatsTracker {
     _dirty = false;
     final trackId = track?.id;
     if (trackId == null) return;
-    final valid = isValidPlay(
-      listened: listened,
-      trackDuration: track?.duration,
-    );
     try {
       final recordId = _recordId;
       if (recordId == null) {
-        final startedAt = _sessionStartedAt ?? now();
-        _sessionStartedAt = startedAt;
         _recordId = await repo.recordPlay(
           trackId: trackId,
-          playedAt: startedAt,
+          playedAt: _sessionStartedAt ?? now(),
           listened: listened,
-          validPlay: valid,
+          validPlay: isValidPlay(
+            listened: listened,
+            trackDuration: track?.duration,
+          ),
+          completed: _completed,
         );
       } else {
+        // 增量交给仓库累加：listened_ms 在原值上相加，valid/completed 只升不降。
         await repo.updatePlay(
           id: recordId,
           listened: listened,
-          validPlay: valid,
+          trackDuration: track?.duration,
+          completed: _completed,
         );
       }
     } catch (e) {
