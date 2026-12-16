@@ -34,7 +34,7 @@
 | 5 | `source_resolver.dart` 按 `trackSources` 逐来源取链；`mediaKey` 带来源；`switchSource()` + 播放页「切换播放来源」入口 | `test/playback/source_resolver_test.dart`（新增 2 条） |
 | 6 | `lib/features/backup/data/library_backup_sections.dart`；`BackupRepository` 四个库内 section 走 SQLite，快照/回滚改为导出 JSON | `test/backup/*`（改造 6 条 + 新增 1 条） |
 
-`flutter analyze` 零问题；`flutter test` 442 通过。
+`flutter analyze` 零问题；`flutter test` 当时 442 通过（当前 845，以实际运行为准）。
 
 ### 实现期发现的偏差
 
@@ -43,8 +43,8 @@
    drift 生成的 `TrackSourcesCompanion.raw` 会与 `Track.raw` 同名误伤。
 2. 入库后 `Track.id` 变为本地自增 id（`int?`），不再是插件内 id。所有按 `Track.id`
    比较的地方（并发测试等）需改看 `primarySource.id` 或 `Track.identity`。
-3. `mediaKey` 的语义已改变：shared 源的同一首歌在不同插件下**共用**缓存键
-   （对应「同 sourceKey 视为同一 id」的决策）；只有私有源才按插件隔离。
+3. `mediaKey` 的语义已改变：有 `sourceKey` 的同一首歌在不同插件下**共用**缓存键
+   （对应「同 sourceKey 视为同一 id」的决策）；只有无 `sourceKey` 的来源才按插件隔离。
 4. `AudioQuality` 与统一档位（`128k/320k/flac/flac24bit`）目前是两套枚举并存：
    `TrackVariant.qualityKey` 用统一档位，播放层仍用 `AudioQuality`，
    `qualityKeyOf` / `qualityFallbackOrder` 负责桥接。
@@ -58,10 +58,10 @@
 1. **`Track` 是本地媒体库的唯一实体**，`Track.id` 由本地生成（自增整数），与插件无关。
 2. **音质档位统一为 `128k / 320k / flac / flac24bit`**；MusicFree 的 `low/standard/high/super` 在兼容层转换。
 3. **`TrackSource` 上的 `identity` 是计算属性，不落盘**：由 `(sourceKey, id)` 或 `(pluginId, id)` 实时拼出。
-4. **不引入 `sourceIdSpace` 字段**：PM 插件的 `sourceKey` 一律视为共享命名空间；
+4. **不引入 `sourceIdSpace` 字段**：`TrackSource.identity` 只看 `sourceKey` 是否非空；
    跨插件同 `sourceKey` 默认认为 id 语义一致（用户已确认接受该风险）。
 5. **入库分两级匹配**：
-   - 内存索引（本次会话内，转换即合并）；
+   - 内存索引（本次会话内，入库成功后记录 identity → trackId；命中同样落库合并）；
    - 落库匹配（精确 → 规则合并 → 打分 → 新建）。
 6. **合并阈值**：规则式完全匹配优先；否则打分 `≥0.9` 自动合并，`0.6~0.9` 新建并记录疑似，`<0.6` 新建。
 7. **版本差异是否决条件**（`live` / `remaster` / `remix` / `伴奏` / `翻唱` 等），不参与打分。
@@ -71,7 +71,7 @@
 
 ---
 
-## 1. 现状盘点
+## 1. 现状盘点（改造前，历史记录）
 
 ### 1.1 现有模型
 
@@ -112,7 +112,9 @@ String? _identityOf(Map raw, TrackOrigin origin, String? sourceKey, String id) {
 | `identity` 落盘 | `trackToJson` | 规则一变，存量数据与计算值不一致 |
 | `identity` 依赖 `isPm` / `sharedSourceKeys` | `_identityOf` | 需要把插件信息塞进 Track 才能算 |
 
-### 1.3 现有持久化（迁移对象）
+### 1.3 现有持久化（改造前）
+
+> 本节记录改造前的迁移对象，2026-12-15 起旧 JSON 兼容路径已删除；当前运行时以 `library.sqlite` 为准。
 
 | 文件 | 内容 | 本方案是否迁移 |
 |---|---|---|
@@ -121,7 +123,7 @@ String? _identityOf(Map raw, TrackOrigin origin, String? sourceKey, String id) {
 | `playback_state.json` | 播放快照（队列 + 位置） | ✅ |
 | `plugins/plugins.json` | 插件记录 | ✅ |
 | `settings.json` | 24 个扁平设置键 | ❌ 保留 JSON 文件 |
-| `plugins/storage/*.json` | 插件 KV | ❌ 保留文件（worker 同步桥） |
+| `plugins/storage/*.json` | 插件 KV | ❌ 保留文件（worker 同步桥；备份随 `plugins` 一起打包） |
 | `media_links.json` | 播放链接缓存 | ❌ 保留文件 |
 | `fonts/` | 自定义字体 | ❌ 保留文件 |
 
@@ -161,26 +163,29 @@ class TrackSource {
   String get identity {
     if (id.isEmpty) return '';
     final key = sourceKey;
-    if (key != null && key.isNotEmpty) return '$key:$id';   // PM：全部视为共享
+    if (key != null && key.isNotEmpty) return '$key:$id';   // 有 sourceKey：跨插件共享
     final plugin = pluginId;
-    if (plugin != null && plugin.isNotEmpty) return '$plugin:$id';  // MF / LX
+    if (plugin != null && plugin.isNotEmpty) return '$plugin:$id';  // 无 sourceKey：插件隔离
     return id;
   }
 }
 ```
 
-- **PM 插件的 `sourceKey` 一律共享**：`kg:123` 在两个都声明 `kg` 的 PM 插件间视为同一首。
-- **MF / LX 的 `sourceKey` 为空**（`pm_compat.dart:58` 明确写 `'sourceKey': null`），走 `pluginId:id`。
+- **有 `sourceKey` 即跨插件共享**：`kg:123` 在两个都声明 `kg` 的插件间视为同一首；
+  与插件格式无关（PM 条目未带 `source` 时取插件主音源 key，MusicFree 多源插件同理）。
+- **`sourceKey` 为空时**（MF / LX 私有源、或聚合插件无法确定主源时），走 `pluginId:id`。
 - **风险**：两个插件同 `sourceKey` 但 id 语义不同会误合并。已确认接受；
-  入库时若发现同一 `(sourceKey, sourceId)` 被不同 `pluginId` 写入，记一条 warning 日志便于排查。
+  当前未单独记冲突 warning，精确查库命中多条时按 `track_sources.id` 升序取第一条归属。
 - `Track` 保留便捷 getter `String get identity => primarySource?.identity ?? ''`，
   让现有调用点少改。
 
 ### 2.3 `bitrate` / `format` 的位置修正
 
 **不是一个来源一个值，而是一个来源下多档。** 现有 `PluginSource.qualities`
-（`plugin_source.dart:14`）已声明「该源支持哪些档位」；`raw['qualities']`
-（`source_adapter.dart:45`）带各档直链。`TrackVariant` 就是这两者的强类型化。
+（`plugin_source.dart:14`）声明「该源支持哪些档位」；`raw['qualities']`
+（`source_adapter.dart:52`）带各档直链。`TrackVariant` 是这两者的强类型化；
+当前 `variantsOf` 从条目 `raw['qualities']` 解析 `qualityKey` 与 `format`，
+`bitrate` / `sampleRate` / `bitDepth` 字段仅在消息/库表结构预留，插件条目暂未填充。
 
 | 现有位置 | 新位置 |
 |---|---|
@@ -203,7 +208,7 @@ class TrackSource {
 
 - 只在 `compat/` 读写（架构硬规则 3）。
 - **视为可丢弃缓存**：反序列化失败、插件版本不匹配时置空，Track 仍可展示，播放时按 `pluginId + id` 重新调插件补全。
-- 播放路径若拿不到 raw 且插件不可用 → 该来源标记无效，不影响其它来源。
+- 播放时若某来源插件不可用/取链失败，取链循环会跳过该来源并继续其他来源（见 §6.1）。
 
 ---
 
@@ -231,12 +236,13 @@ CREATE TABLE track_sources (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,
   track_id     INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
   plugin_id    TEXT    NOT NULL,
-  source_key   TEXT,                       -- MF / LX 为空
+  source_key   TEXT,                       -- 可空：MF / LX 私有源等
   source_id    TEXT    NOT NULL,
   raw          TEXT    NOT NULL,           -- 仅 compat 读写
-  match_kind   TEXT    NOT NULL,           -- exact / rule / scored / new
+  match_kind   TEXT    NOT NULL,           -- exact / rule / scored / created
   match_score  REAL,                       -- 打分匹配时记录，便于回溯
-  priority     INTEGER NOT NULL DEFAULT 0
+  priority     INTEGER NOT NULL DEFAULT 0,
+  created_at   INTEGER NOT NULL            -- 入库时间（毫秒）
 );
 -- 精确匹配索引（两条，按 sourceKey 是否为空二选一）
 CREATE INDEX idx_source_shared  ON track_sources(source_key, source_id) WHERE source_key IS NOT NULL;
@@ -251,8 +257,7 @@ CREATE TABLE track_variants (
   sample_rate INTEGER,
   bit_depth   INTEGER,
   format      TEXT,
-  available   INTEGER NOT NULL DEFAULT 1,
-  UNIQUE(source_pk, quality_key)
+  available   INTEGER NOT NULL DEFAULT 1
 );
 
 -- 归一化派生键：模糊匹配的索引来源，与 tracks 一对一
@@ -293,11 +298,27 @@ CREATE TABLE snapshots (
   payload TEXT    NOT NULL                 -- PlaybackSnapshot.toJson 的 JSON
 );
 
+-- 播放队列（v3 起）
+CREATE TABLE playback_queue (
+  position   INTEGER PRIMARY KEY,          -- 队列下标，0 开始连续
+  track_json TEXT    NOT NULL              -- trackToJson() 的 JSON
+);
+
+-- 播放游标：单行，id 恒为 1（v3 起）
+CREATE TABLE playback_cursors (
+  id          INTEGER PRIMARY KEY,
+  queue_index INTEGER NOT NULL,
+  position_ms INTEGER NOT NULL,
+  duration_ms INTEGER,
+  mode        TEXT    NOT NULL
+);
+
 -- 插件记录（整条 JSON，避免拆 30+ 嵌套字段）
 CREATE TABLE plugins (
-  id      TEXT    PRIMARY KEY,
-  payload TEXT    NOT NULL,                -- PluginRecord.toJson 的 JSON
-  enabled INTEGER NOT NULL DEFAULT 1
+  id       TEXT    PRIMARY KEY,
+  payload  TEXT    NOT NULL,                -- PluginRecord.toJson 的 JSON
+  enabled  INTEGER NOT NULL DEFAULT 1,
+  position INTEGER NOT NULL DEFAULT 0
 );
 
 -- 迁移标记
@@ -324,8 +345,8 @@ CREATE TABLE meta (
 | 字段 | 计算方式 | 为什么不落库 |
 |---|---|---|
 | `TrackSource.identity` | 一行 getter | 规则变了要重算全库；且旧数据缺信息无法反推 |
-| `TrackSource.state` | 读时 join `plugins` 表 | 插件重装后应自动恢复，不应留旧状态 |
-| `TrackSource.variants` 的可用性 | 取链时更新 | 同源不同档可用性是运行时事实 |
+| `TrackSource.state` | 不落库；取链时按插件记录实时判断 | 插件重装后应自动恢复，不应留旧状态 |
+| `TrackSource.variants` 的可用性 | 由插件条目 `qualities` 解析时写入 `available` | 同源不同档可用性目前不在取链时回写 |
 
 ---
 
@@ -339,11 +360,11 @@ CREATE TABLE meta (
    ├─ compat 转换 → 内存 Track + 1 条 TrackSource（identity 现算）
    │
    ├─ ① 内存索引（本次会话，不落库）
-   │     Map<String identity, Track> + Map<String titleKey, List<Track>>
-   │     命中 → 复用 Track（`id` 仍为 null）
-   │     未命中 → 保持 `id = null`，进索引
+   │     Map<identity, trackId>（入库成功后记录）
+   │     命中 → 直接走合并并落库（新来源与补全字段都会写回）
+   │     未命中 → 保持 `id = null`
    │
-   └─ ② 用户产生持久化意图（收藏 / 加入队列 / 播放）
+   └─ ② 用户产生持久化意图（收藏 / 播放入库；加入队列只查不写）
          ├─ 该 Track 已落库（`id != null`）→ 直接写 track_sources（复用 track_id）
          └─ 未落库 → 入库事务：
               a) identity 精确查库（见 §4.2）
@@ -392,8 +413,8 @@ WHERE plugin_id = ? AND source_id = ?;
 
 ```
 title_key 完全相等
-且 artist_key 完全相等
-且 版本标记一致
+且 歌手集合一致（忽略顺序与大小写，允许单边包含）
+且 版本标记一致（版本否决已在前面执行）
 且 (两边都有 duration 时 |差| ≤ 5s；任一方缺失则不否决)
 ```
 
@@ -406,20 +427,19 @@ title_key 完全相等
 
 | 条件 | 权重 |
 |---|---|
-| 标题匹配（完整包含，或标题所有词都在候选标题里） | +0.3 |
-| 艺术家匹配 | +0.3 |
+| 标题完全相等或互相包含 | +0.3（否则字符集子集 +0.2） |
+| 艺术家集合完全一致 | +0.3（否则有交集 +0.2） |
 | 时长差 ≤ 10s | +0.2 |
 | 时长差 ≤ 30s | +0.1 |
 | 歌手名出现在标题 | +0.1 |
-| 专辑名出现在标题 | +0.1 |
-| 「Artist - Topic」类官方频道 | +0.1 |
+| 候选歌手名出现在标题 | +0.05 |
 
 阈值：
 
 | 置信度 | 处理 |
 |---|---|
 | ≥ 0.9 | 自动合并（`match_kind = scored`） |
-| 0.6 ~ 0.9 | **不合并**，新建 Track，记录 `suspected_match` 供将来 UI 提示 |
+| 0.6 ~ 0.9 | **不合并**，新建 Track（当前只在 `MatchResult.reason` 里说明，不落库 `suspected_match`） |
 | < 0.6 | 新建 Track |
 
 > 该打分规则参考 Spotube 的 `RealNewPipeAudioAPI.transformVideo`，但阈值
@@ -462,16 +482,15 @@ WHERE title_first_char = ?
 ### 5.1 `title_key` 的生成
 
 ```dart
-String titleKey(String title) {
-  var s = _toHalfWidth(title.toLowerCase());
-  s = s.replaceAll(RegExp(r'\s+'), '');                        // 去空白
-  s = s.replaceAll(RegExp(r'[（(【\[].*?[）)】\]]'), '');      // 去括号内容
-  s = _stripArtistSuffix(s);                                   // 去 " - 歌手" 后缀
-  return s;
-}
+// track_matcher.dart：computeMatchKeys
+// 1. 小写化后先提取版本标记并剥离版本词（必须在去括号之前）
+// 2. 去括号内容（中英文圆括号/方括号/书名号/花括号/尖括号）
+// 3. 仅当「 - 后缀」与某个歌手名匹配时剥掉歌手后缀
+// 4. 全角转半角、去空白、去掉常见标点
+String titleKey(String title, List<String> artists) { ... }
 ```
 
-**注意顺序**：版本词必须在去括号之前提取，存进 `version_tag`。
+**注意顺序**：版本词必须在去括号之前提取，存进 `version_tag`；歌手后缀只在后缀确实匹配歌手名时才剥，避免误伤标题自带分隔符的歌。
 
 ### 5.2 示例：同一首歌从两个插件进来
 
@@ -551,24 +570,24 @@ String titleKey(String title) {
 ### 6.1 选源顺序
 
 ```
-1. 用户手动选定的来源（若存在且有效）
-2. Track.trackSources 按 priority 顺序，第一个 state == active 的
-3. 全部无效 → 提示「无可用来源」，不自动找其它插件
+1. 按 Track.trackSources 顺序逐个尝试：跳过插件不存在/禁用/禁用取链/不支持取链的来源
+2. 全部来源失败 → 条目自带直链
+3. 仍有 sourceKey → 按兜底链在同音源其它插件间跨插件兜底（受熔断与总预算约束）
+4. 全部失败 → 报错「无法获取有效的播放链接」
 ```
 
-去掉现在「拿主插件 raw 发给候选插件」的兜底（`player_actions.dart`
-的兜底分支）：那是靠字段巧合，跨生态基本无效。多来源替代它。
+`TrackSource` 当前没有 `state` 枚举，来源有效性在取链时按插件记录实时判断，
+而不是预先落库或预计算。
 
 ### 6.2 切换来源
 
-`selectSource(track, sourceIndex)`：
+`switchSource(track, identity)`（`player_actions.dart`）：
 
-1. 更新 `track_sources.priority`（选中的置 0，其余顺延）；
-2. 失效缓存：链接缓存（`MediaLinkCache.remove`）、音频缓存（`proxy.evictAudio`）、
-   歌词缓存；
-3. 重新 `playItem`。
+1. 更新 `track_sources.priority`（选中的置 0，其余顺延，`TrackLibraryRepository.selectSource`）；
+2. 失效新旧来源的链接缓存（`MediaLinkCache.remove`）与音频缓存（`proxy.evictAudio`）；
+3. 用更新后的曲目 `safePlay` 重播。
 
-参考 Spotube `AlternativeTracksRepository.selectAlternative` 的四步失效。
+当前切换来源**不清理歌词缓存**（歌词缓存键由插件/曲目/来源/版本决定，见 `PluginContentService._lyricKeyOf`）。
 
 ### 6.3 缓存键必须带来源
 
@@ -576,7 +595,7 @@ String titleKey(String title) {
 `pluginId:id:artist:quality`，改后从 `TrackSource` 取值：
 
 ```
-cacheKey = '<本地id 或来源 identity>:<来源 identity>:<quality>'
+cacheKey = '<#本地id 或来源 identity>:<来源 identity>:<quality>'
 ```
 
 其中 `quality` 优先取插件实际返回的档位（降级时用实际档位，不与请求档位混用），
@@ -599,7 +618,7 @@ cacheKey = '<本地id 或来源 identity>:<来源 identity>:<quality>'
 ### 6.4 档位与用户偏好
 
 用户偏好 `AudioQuality`（low/standard/high/lossless）映射到 `qualityKey`
-后，在 `TrackVariant` 中按降级顺序选取：
+后，取链时经 `QualityDowngradePlan` 按降级顺序逐档请求：
 
 ```
 lossless → flac24bit → flac → 320k → 128k
@@ -609,62 +628,45 @@ low      → 128k
 ```
 
 `variants` 为空表示该来源不声明档位（大多数 MF/LX 插件），此时直接按用户
-偏好调 `getMediaSource(item, quality)`，不伪造 variant。
+偏好调 `getMediaSource(item, quality)`，不伪造 variant。`pickVariant` 目前只在模型层定义并经单测覆盖，播放取链实际走 `QualityDowngradePlan` 循环。
 
 ---
 
 ## 7. 来源有效性
 
-### 7.1 派生状态
+### 7.1 当前实现（按插件记录实时判断）
 
-```dart
-enum SourceState {
-  active,         // 插件存在且启用
-  pluginMissing,  // 插件已卸载
-  pluginDisabled, // 插件存在但被禁用
-  invalid,        // 插件更新后 sourceKey 与记录不符
-}
+当前**没有** `SourceState` 枚举，也不落库来源状态。取链时（`SourceResolver.resolve`）
+按 `Track.trackSources` 顺序遍历，每个来源实时检查插件记录：
 
-SourceState stateOf(TrackSource source, List<PluginRecord> plugins) {
-  final plugin = plugins.where((p) => p.id == source.pluginId).firstOrNull;
-  if (plugin == null) return SourceState.pluginMissing;
-  if (!plugin.enabled) return SourceState.pluginDisabled;
-  final key = source.sourceKey;
-  if (key != null && key.isNotEmpty &&
-      !effectiveSourceKeys(plugin).contains(key)) {
-    return SourceState.invalid;
-  }
-  return SourceState.active;
-}
-```
-
-**不落库**：读时 join `plugins` 表实时计算。插件重装后自动恢复。
+- 插件不存在 → 跳过；
+- 插件禁用（`enabled == false`）→ 跳过；
+- 插件禁用取链（`disableResolve`）或不支持取链（`canProvideMediaSource == false`）→ 跳过；
+- 否则尝试取链；插件恢复/重新安装后自然恢复可用，无需清理状态字段。
 
 ### 7.2 清理策略
 
 | 状态 | 策略 |
 |---|---|
-| `pluginMissing` | 用户可手动清理；超过阈值天数可自动清理（阈值待定） |
-| `pluginDisabled` | **不自动清理**，用户可能只是临时禁用 |
-| `invalid` | 提示用户，不自动删除 |
-
-`TrackSource` 删光后，`Track` 可保留（标记「无可用来源」）或删除，由 UI 决定。
+| 插件缺失/禁用 | 取链时跳过该来源；当前不自动清理 `track_sources` 行 |
+| 插件更新后 sourceKey 变化 | 取链时该来源找不到对应插件/能力，跳过并继续其它来源 |
 
 ---
 
 ## 8. 备份改造
 
-`BackupRepository` 现在按文件名读写 JSON（`backup_repository.dart`）。数据进库后改为按
-section 从 drift 导出/导入：
+`BackupRepository` 已改为按 section 从 drift 导出/导入（`library_backup_sections.dart`）：
 
-- **备份包格式**：zip，按 section 分文件；`BackupManifest.currentFormat = 4`，旧格式包直接拒绝。
+- **备份包格式**：zip，按 section 分文件；`BackupManifest.currentFormat = 4`，其他版本 zip 包直接拒绝；旧版单 JSON 包（format 1）仍由 `BackupArchive.decodeLegacyJson` 兼容识别。
 - **范围**：设置 / 媒体库 / 收藏 / 播放记录 / 插件 / 播放队列 / 自定义字体。收藏、播放记录、
   播放队列勾选时强制联动媒体库（`requiresLibrary`）。
 - **全量语义**：勾选即全量导出；恢复时清空本地对应表后按备份里的数字 `tracks.id` 原样写回；
-  未勾选的范围清空本地数据（`settings` 除外）。不按 identity 匹配、不做增量合并。
-- **快照回滚**：恢复前把将被覆盖的库内 section 导出到 `backup_restore_tmp/`，
-  写失败时从快照还原。
-- **`auth` 仍要剔除**（见 `docs/pitfalls.md` 第 12 条）。
+  未勾选的范围清空本地数据（`settings` 除外，保留本地 `webdav` 配置；`plugins` 只清表、`font` 清空 `fonts/`）。
+  不按 identity 匹配、不做增量合并。
+- **快照回滚**：恢复前把将被覆盖的本地数据导出到 `backup_restore_tmp/`（库内 section 汇总成 `library.json`，
+  字体与插件 KV 目录各自复制），写失败时只回滚失败项。
+- **播放快照**：导出/导入为 `playback.json`（形状保持 `PlaybackSnapshot.toJson()`），实际落库走 `playback_queue` / `playback_cursors`，导入时还会同步写一行 `snapshots(kind='playback')` 供旧版本读取。
+- **`auth` 仍要剔除**（见 `docs/pitfalls.md` 第 12 条）；开启 `includeCredentials` 时保留。
 
 ---
 
@@ -704,6 +706,7 @@ section 从 drift 导出/导入：
   `favorites`；旧 history 行、`listening_stats` 桶丢弃；`playback_queue` 逐条校验
   `trackJson`（必须带 `trackSources` 且 `id` 为 null 或整数），合法的保留；
   `tracks`、`track_sources`、`plugins` 等原样保留。
+- **备份包兼容**：zip 清单必须为 format 4；非 zip 的旧版单 JSON 包（format 1）仍可解码并转换（字体 base64 转二进制、其余 section 保持原样），format 高于 1 的旧包拒绝。
 
 ---
 
@@ -711,9 +714,9 @@ section 从 drift 导出/导入：
 
 | 事项 | 说明 | 建议 |
 |---|---|---|
-| `pluginMissing` 自动清理阈值 | 多少天未恢复才清理 | 暂不做自动，仅手动 |
-| 疑似合并（0.6~0.9）的 UI | 是否展示「可能是同一首歌」入口 | 先只记录 `match_kind`，UI 后置 |
-| 跨 `sourceKey` 冲突告警 | 同一 `(sourceKey, sourceId)` 被不同插件写入 | 记 warning 日志，不阻塞 |
+| 来源状态清理 | 插件缺失/禁用时取链跳过，但 `track_sources` 不自动清理 | 暂不做自动清理，后续再议 |
+| 疑似合并（0.6~0.9）的 UI | 是否展示「可能是同一首歌」入口 | 当前只返回 reason，未持久化疑似标记 |
+| 跨 `sourceKey` 冲突告警 | 同一 `(sourceKey, sourceId)` 被不同插件写入 | 目前未单独记 warning，按 id 升序取第一条归属 |
 | `version_tag` 词表 | 需要覆盖多少种版本词 | 先覆盖常见 8 类，按实际数据扩充 |
 
 ---

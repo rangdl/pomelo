@@ -250,7 +250,6 @@ class PlayerActions {
         await _openSource(item, ResolvedSource(url));
         if (_gen.isStale(generation)) return;
         _ref.read(playbackStageProvider.notifier).reset();
-        _recordHistory(item);
         _onPlaybackSucceeded(item);
         AppLogger.instance.info(
           LogModule.playback,
@@ -318,7 +317,6 @@ class PlayerActions {
       await _openSource(item, source);
       if (_gen.isStale(generation)) return;
       _ref.read(playbackStageProvider.notifier).reset();
-      _recordHistory(item);
       _onPlaybackSucceeded(item);
       AppLogger.instance.info(
         LogModule.playback,
@@ -440,12 +438,6 @@ class PlayerActions {
     final identity = item.identity;
     if (identity.isNotEmpty) return identity;
     return '${item.pluginId ?? ''}:${item.id ?? item.title}';
-  }
-
-  void _recordHistory(Track item) {
-    // 播放记录由 ListeningStatsTracker 按播放会话写入 play_history，
-    // 这里不再单独写历史，只通知来源插件上报播放（可选能力，失败静默）。
-    unawaited(_reportPlay(item));
   }
 
   /// 把「真正开始播放」通知给来源插件，用于平台侧的最近收听/播放历史。
@@ -1323,6 +1315,9 @@ class PlayerActions {
       auto: true,
     );
     _ref.read(playbackStageProvider.notifier).reset();
+    // 位置真的推进了才向来源插件上报播放（可选能力，失败静默）。
+    // 放在 open() 之后太早：命令发出不等于出声。
+    unawaited(_reportPlay(item));
   }
 }
 

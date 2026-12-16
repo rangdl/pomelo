@@ -102,6 +102,8 @@ final pluginRuntimeProvider =
       // 在切换选中项时重建，正在播放的插件会被销毁（表现为切一下搜索插件
       // 就断播）。这里只在「本插件被选中/被取消选中」时调整回收策略。
       final rt = await PomeloPluginRuntime.create(
+        // 稳定 id 用于插件存储与缓存命名空间（卸载清理也按它找文件）。
+        storageOwnerId: plugin.id,
         // 插件脚本里的 console/lx.log 统一落盘，排查音源问题时能看到上下文。
         onLog: (tag, message, {String level = 'info'}) {
           final fields = {'plugin': tag};

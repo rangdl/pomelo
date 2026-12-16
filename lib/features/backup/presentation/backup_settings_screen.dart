@@ -426,6 +426,9 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
     // ② 选恢复范围。默认预勾选「上次的恢复范围 ∩ 包内实际内容」。
     final picked = await _pickRestoreSections(bundle);
     if (picked == null || picked.isEmpty || !mounted) return;
+    // 记住这次选择，下次恢复弹层直接沿用（内部会补齐联动的媒体库）。
+    await ref.read(backupConfigProvider.notifier).setRestoreSections(picked);
+    if (!mounted) return;
 
     // ③ 二次确认：明确写出会覆盖什么、本地独有的会丢。
     final labels = [
@@ -478,6 +481,10 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
       // 让收藏/历史/播放快照等内存态从磁盘重建，避免之后被旧值写回。
       ref.invalidate(favoritesProvider);
       ref.invalidate(historyProvider);
+      // 入库仓库带有会话内的 identity 索引：不重建会继续指向恢复前的
+      // tracks.id，后续收藏/入队可能写到不存在的行。
+      ref.invalidate(trackLibraryRepositoryProvider);
+      ref.invalidate(libraryStoreProvider);
       if (mounted) setState(() => _busy = false);
     }
   }

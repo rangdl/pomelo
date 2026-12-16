@@ -128,11 +128,13 @@ void main() {
     test('只有 features/plugins/compat/ 可以读写 Track.raw', () {
       /// `raw` 是插件原始条目的透传口，按硬规则只能由兼容层碰。
       ///
-      /// 只匹配宿主模型上的访问（`item.raw` / `track.raw` / `this.raw`），
-      /// 不误伤其它对象同名字段——例如 LX 兼容层里 JS 响应对象的
-      /// `resp.raw` 是响应体字节，与插件条目无关。
-      /// 模型自身的字段声明与 `copyWith` 按目录排除。
-      final rawAccess = RegExp(r'\b(item|track|this|other)\.raw\b');
+      /// 匹配任意 `xxx.raw` 访问，只放过两类：
+      /// - `shared/models/` 里的字段声明与 `copyWith`；
+      /// - `features/plugins/compat/` 兼容层本身。
+      ///
+      /// LX 兼容层的 `resp.raw` 是暴露给脚本的响应体字段（LX API 的一部分），
+      /// 与 `Track.raw` 无关，按行显式豁免而不是把正则收窄成变量白名单。
+      final rawAccess = RegExp(r'\.raw\b');
 
       final violations = <String>[];
       for (final file in dartFiles) {
@@ -143,6 +145,7 @@ void main() {
         for (var i = 0; i < lines.length; i++) {
           final line = lines[i];
           if (line.trimLeft().startsWith('//')) continue;
+          if (line.contains('resp.raw')) continue;
           if (rawAccess.hasMatch(line)) {
             violations.add('$path:${i + 1}  ${line.trim()}');
           }

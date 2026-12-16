@@ -105,6 +105,17 @@ class AppFontNotifier extends Notifier<AppFontSelection> {
     await _persist(kind: AppFontKind.system);
   }
 
+  /// 一键还原：切回系统默认并删掉字体相关的持久化键。
+  ///
+  /// 与 [useSystem] 的区别：这里不写 `fontKind=system`，而是把键全部删掉，
+  /// 否则「还原」后自定义字体的路径仍留在磁盘上，[useCustom] 还能把它切回来。
+  Future<void> resetToDefault() async {
+    state = const AppFontSelection.system();
+    await ref
+        .read(settingsStoreProvider)
+        .removeKeys(['fontKind', 'customFontPath', 'customFontName']);
+  }
+
   /// 使用内置字体（与 loomy 同款）。
   Future<void> useBundled() async {
     if (state.kind == AppFontKind.bundled) return;

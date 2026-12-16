@@ -43,6 +43,27 @@ class PluginStorage {
     return '$encoded.json';
   }
 
+  /// 把旧 id 的存储文件改名到新 id（目标已存在时不动）。
+  ///
+  /// 旧版本用过插件自报的 id 作文件名；现在统一用宿主分配的稳定 id
+  /// （`PluginRecord.id`）。迁移失败不阻塞加载，旧文件留在原处。
+  static void migrateFile(
+    Directory root, {
+    required String from,
+    required String to,
+  }) {
+    if (from.isEmpty || to.isEmpty || from == to) return;
+    try {
+      final source = File('${root.path}/${fileNameFor(from)}');
+      final target = File('${root.path}/${fileNameFor(to)}');
+      if (source.existsSync() && !target.existsSync()) {
+        source.renameSync(target.path);
+      }
+    } catch (_) {
+      // 忽略：最坏情况是旧存储不再被读到，不影响插件运行。
+    }
+  }
+
   /// 删除某个插件的存储文件（插件卸载时调用，主 Isolate 可用）。
   static Future<void> deleteFor(String pluginId) async {
     final support = await getApplicationSupportDirectory();

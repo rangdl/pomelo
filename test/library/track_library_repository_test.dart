@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pomelo/features/backup/data/library_backup_sections.dart';
 import 'package:pomelo/features/library/data/database.dart';
 import 'package:pomelo/features/library/data/track_library_repository.dart';
 import 'package:pomelo/features/plugins/compat/track_matcher.dart';
@@ -350,5 +351,37 @@ void main() {
       );
     }(), completes);
     expect(third.track.id, isNotNull);
+  });
+
+  test('同一来源同一音质档位不能重复写入', () async {
+    await repo.save(
+      track(pluginId: 'pm.kugou', sourceKey: 'kg', sourceId: 'v1'),
+    );
+    final sourceRow = await db.select(db.trackSources).getSingle();
+    await expectLater(
+      db
+          .into(db.trackVariants)
+          .insert(
+            TrackVariantsCompanion.insert(
+              sourcePk: sourceRow.id,
+              qualityKey: kQuality320k,
+            ),
+          ),
+      throwsA(anything),
+    );
+  });
+
+  test('媒体库备份恢复后重建匹配键：同曲不同来源仍能规则合并', () async {
+    final first = await repo.save(
+      track(pluginId: 'pm.kugou', sourceKey: 'kg', sourceId: 'abc'),
+    );
+    final sections = LibraryBackupSections(db);
+    await sections.importLibrary(await sections.exportLibrary());
+
+    final second = await repo.save(
+      track(pluginId: 'pm.qq', sourceKey: 'tx', sourceId: 'xyz'),
+    );
+    expect(second.kind, MatchKind.rule, reason: '搜索键必须随恢复重建');
+    expect(second.track.id, first.track.id);
   });
 }

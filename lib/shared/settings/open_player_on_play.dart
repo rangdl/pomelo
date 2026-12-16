@@ -21,7 +21,9 @@ class OpenPlayerOnPlayNotifier extends Notifier<bool> {
   /// 与 [set] 的区别：这里**删除**磁盘上的键，而不是写入默认值——
   /// 配置文件里不出现这个键，等价于用户从未改过它。
   Future<void> resetToDefault() async {
-    state = false;
+    // 必须与 build() 的默认值一致：默认是开启，这里置 false 会让「一键还原」
+    // 把默认开启的功能关掉，且下次启动又变回 true。
+    state = true;
     await ref.read(settingsStoreProvider).removeKeys(['openPlayerOnPlay']);
   }
 

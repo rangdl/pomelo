@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 
+import '../../../shared/version_compare.dart';
 import 'plugin_load_result.dart';
 import 'plugin_source.dart';
 
@@ -333,17 +334,8 @@ class PomeloDefinition {
   }
 
   /// 逐段数字比较：[current] 是否 ≥ [required]。
-  static bool _versionAtLeast(String current, String required) {
-    final a = current.split(RegExp(r'[.-]'));
-    final b = required.split(RegExp(r'[.-]'));
-    final len = a.length > b.length ? a.length : b.length;
-    for (var i = 0; i < len; i++) {
-      final x = i < a.length ? (int.tryParse(a[i]) ?? 0) : 0;
-      final y = i < b.length ? (int.tryParse(b[i]) ?? 0) : 0;
-      if (x != y) return x > y;
-    }
-    return true;
-  }
+  static bool _versionAtLeast(String current, String required) =>
+      compareVersions(current, required) >= 0;
 
   /// 按 schema 合并已有设置：同 key 且类型兼容保留旧值，否则回退默认值。
   static Map<String, dynamic> mergeSettings(

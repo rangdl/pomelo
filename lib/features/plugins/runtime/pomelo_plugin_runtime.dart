@@ -99,6 +99,7 @@ class PomeloPluginRuntime {
   static Future<PomeloPluginRuntime> create({
     int stackSize = 1024 * 1024,
     int? memoryLimit = 64 * 1024 * 1024,
+    String storageOwnerId = '',
     void Function(String tag, String message, {String level})? onLog,
   }) async {
     final polyfill = await rootBundle.loadString(
@@ -113,6 +114,7 @@ class PomeloPluginRuntime {
       appVersion: _appVersion(),
       os: _platformName(),
       storageDir: '${support.path}/plugins/storage',
+      storageOwnerId: storageOwnerId,
     );
     host.onLog = onLog;
     final runtime = PomeloPluginRuntime._(host);
@@ -416,13 +418,15 @@ class PomeloPluginRuntime {
   List<Object> _toHostItems(List<Map<String, dynamic>> items, String type) {
     switch (type) {
       case 'lyric':
-        // 歌词候选只对 PM 有意义：MusicFree 没有这个搜索类型，
-        // 真出现了也按空处理，不会把候选当曲目播放。
-        if (!isPm) return const <Object>[];
-        return [
-          for (final item in items)
-            ?lyricCandidateFromPlugin(item, pluginId: pluginId),
-        ];
+        if (isPm) {
+          return [
+            for (final item in items)
+              ?lyricCandidateFromPlugin(item, pluginId: pluginId),
+          ];
+        }
+        // MusicFree 的 lyric 搜索返回 IMusicItem[]（官方协议）：条目是歌曲，
+        // 选中后再用它调 getLyric。原始条目放进 extra，取词时原样回传。
+        return [for (final item in items) ?_musicFreeLyricCandidate(item)];
       case 'sheet':
         return [
           for (final item in items)
@@ -446,6 +450,28 @@ class PomeloPluginRuntime {
   List<Track> _tracks(List<Map<String, dynamic>> items) => [
     for (final item in items) trackFromPlugin(item, origin: _origin),
   ];
+
+  /// MusicFree 歌词搜索条目 → 宿主歌词候选。
+  ///
+  /// 官方协议里 `type: 'lyric'` 的 `data` 是 `IMusicItem[]`，不是歌词文本；
+  /// 用户选中后宿主用它再调一次 `getLyric`。因此整条原始条目必须留在
+  /// [LyricCandidate.extra] 里，取词时才能取到用户选的那一版。
+  LyricCandidate? _musicFreeLyricCandidate(Map<String, dynamic> item) {
+    final track = trackFromPlugin(item, origin: _origin);
+    final source = track.primarySource;
+    if (source == null || source.id.isEmpty) return null;
+    final embedded = embeddedLyricOf(item);
+    return LyricCandidate(
+      id: source.id,
+      // 内嵌歌词不经过插件，此时没有 pluginId。
+      pluginId: embedded == null ? pluginId : '',
+      title: track.title,
+      artists: track.artists,
+      duration: track.duration,
+      extra: item,
+      embedded: embedded,
+    );
+  }
 
   List<MediaItem> _sheets(List<Map<String, dynamic>> items) => [
     for (final item in items)
@@ -583,10 +609,16 @@ class PomeloPluginRuntime {
         key,
       ], timeout: timeout);
     } else {
-      // MusicFree / LX 没有「指定歌词版本」的概念，只传曲目。
-      result = await invoke('getLyric', [
-        trackPayloadWithSource(track, sourceKey),
-      ], timeout: timeout);
+      // MusicFree：歌词搜索返回的是歌曲条目，候选 extra 里带着原始条目。
+      // 取词时必须用它，否则会取成「当前正在播放的那首」。
+      // LX 没有候选概念，仍只传曲目。
+      final payload = candidate != null && candidate.extra.isNotEmpty
+          ? <String, dynamic>{...candidate.extra}
+          : trackPayloadWithSource(track, sourceKey);
+      if (candidate != null && sourceKey != null) {
+        payload['sourceKey'] = sourceKey;
+      }
+      result = await invoke('getLyric', [payload], timeout: timeout);
     }
     return lyricFromPlugin(result);
   }

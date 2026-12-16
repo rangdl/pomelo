@@ -54,7 +54,8 @@ class SourceResolver {
     // 让用户干等数分钟。每轮迭代前检查一次，耗尽就放弃剩余候选。
     final budget = ResolveBudget(total: resolveTotalBudget)..start();
 
-    // 命中链接缓存（10 分钟内）直接复用，避免每次切歌都请求音源。
+    // 命中链接缓存直接复用，避免每次切歌都请求音源。缓存不设 TTL：
+    // 地址失效由代理请求失败发现，再淘汰缓存重新取链。
     // 播放失败后的重试传 forceRefresh，跳过缓存重新向音源要地址。
     // 插件声明 cacheControl: "no-store" 时链接可复用性差，整条缓存链路都跳过。
     final cacheKey = mediaKey(item, quality);

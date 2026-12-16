@@ -61,6 +61,14 @@ void main() {
       expect(commentTimeText(comment.createAt, now: now), '2 分钟前');
     });
 
+    test('time（Unix 秒）在没有 createAt/createTime 时使用', () {
+      final comment = commentFromPlugin({'time': 1735689600});
+      expect(
+        comment.createAt,
+        DateTime.fromMillisecondsSinceEpoch(1735689600000),
+      );
+    });
+
     test('缺字段时给出占位而不是 null', () {
       final comment = commentFromPlugin(const {});
       expect(comment.author, '匿名');

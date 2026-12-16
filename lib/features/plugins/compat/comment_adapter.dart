@@ -23,11 +23,19 @@ Comment commentFromPlugin(Map raw) {
     body: firstText(raw, const ['comment', 'content', 'text']),
     avatar: firstText(raw, const ['avatar', 'avatarUrl']),
     likes: _likeCount(raw),
-    createAt: dateFromEpoch(raw['createAt'] ?? raw['createTime']),
+    // createAt/createTime 是毫秒；规范里的 time 是 Unix 秒，需要换算。
+    createAt: dateFromEpoch(
+      raw['createAt'] ?? raw['createTime'] ?? _secondsToMs(raw['time']),
+    ),
     location: firstText(raw, const ['location']),
     replies: replies,
     replyCount: _explicitReplyCount(raw),
   );
+}
+
+int? _secondsToMs(Object? value) {
+  final seconds = intOf(value);
+  return seconds == null ? null : seconds * 1000;
 }
 
 int _likeCount(Map raw) {

@@ -161,20 +161,17 @@ class BackupConfigNotifier extends Notifier<BackupConfig> {
     await update(state.copyWith(selectedSections: next));
   }
 
-  /// 仅切换某个恢复范围勾选。
+  /// 记住本次恢复范围（恢复弹层确认后调用）。
   ///
-  /// 与 [toggleSection] 分开写同一个字段的意图：**恢复范围不该因为改了
-  /// 备份范围而变**。两者各存一份，互不影响。
-  Future<void> toggleRestoreSection(
-    BackupSection section,
-    bool selected,
-  ) async {
-    final next = {...state.effectiveRestoreSections};
-    if (selected) {
-      next.add(section.key);
-    } else {
-      next.remove(section.key);
-    }
+  /// 与备份范围分开存：**恢复范围不该因为改了备份范围而变**。
+  /// 收藏/历史/队列勾选时同样强制补上媒体库，保证落盘的 restoreScope
+  /// 与真正执行的范围一致。
+  Future<void> setRestoreSections(Set<String> sections) async {
+    final next = {...sections};
+    final needsLibrary = BackupSection.requiresLibrary.any(
+      (s) => next.contains(s.key),
+    );
+    if (needsLibrary) next.add(BackupSection.library.key);
     await update(state.copyWith(restoreSections: next));
   }
 

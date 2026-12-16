@@ -664,9 +664,11 @@ class $TrackSourcesTable extends TrackSources
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _rawMeta = const VerificationMeta('raw');
+  static const VerificationMeta _rawPayloadMeta = const VerificationMeta(
+    'rawPayload',
+  );
   @override
-  late final GeneratedColumn<String> raw = GeneratedColumn<String>(
+  late final GeneratedColumn<String> rawPayload = GeneratedColumn<String>(
     'raw',
     aliasedName,
     false,
@@ -727,7 +729,7 @@ class $TrackSourcesTable extends TrackSources
     pluginId,
     sourceKey,
     sourceId,
-    raw,
+    rawPayload,
     matchKind,
     matchScore,
     priority,
@@ -780,8 +782,8 @@ class $TrackSourcesTable extends TrackSources
     }
     if (data.containsKey('raw')) {
       context.handle(
-        _rawMeta,
-        raw.isAcceptableOrUnknown(data['raw']!, _rawMeta),
+        _rawPayloadMeta,
+        rawPayload.isAcceptableOrUnknown(data['raw']!, _rawPayloadMeta),
       );
     }
     if (data.containsKey('match_kind')) {
@@ -839,7 +841,7 @@ class $TrackSourcesTable extends TrackSources
         DriftSqlType.string,
         data['${effectivePrefix}source_id'],
       )!,
-      raw: attachedDatabase.typeMapping.read(
+      rawPayload: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}raw'],
       )!,
@@ -878,7 +880,10 @@ class TrackSourceRow extends DataClass implements Insertable<TrackSourceRow> {
   final String sourceId;
 
   /// 插件原始条目 JSON。仅 compat 层读写，可丢弃。
-  final String raw;
+  ///
+  /// Dart getter 叫 `rawPayload`，SQL 列名仍是 `raw`：这样持久化层不会
+  /// 直接碰 `Track.raw` 的语义（架构硬规则 3），备份格式与迁移也不变。
+  final String rawPayload;
 
   /// 命中方式：exact / rule / scored / new。
   final String matchKind;
@@ -895,7 +900,7 @@ class TrackSourceRow extends DataClass implements Insertable<TrackSourceRow> {
     required this.pluginId,
     this.sourceKey,
     required this.sourceId,
-    required this.raw,
+    required this.rawPayload,
     required this.matchKind,
     this.matchScore,
     required this.priority,
@@ -911,7 +916,7 @@ class TrackSourceRow extends DataClass implements Insertable<TrackSourceRow> {
       map['source_key'] = Variable<String>(sourceKey);
     }
     map['source_id'] = Variable<String>(sourceId);
-    map['raw'] = Variable<String>(raw);
+    map['raw'] = Variable<String>(rawPayload);
     map['match_kind'] = Variable<String>(matchKind);
     if (!nullToAbsent || matchScore != null) {
       map['match_score'] = Variable<double>(matchScore);
@@ -930,7 +935,7 @@ class TrackSourceRow extends DataClass implements Insertable<TrackSourceRow> {
           ? const Value.absent()
           : Value(sourceKey),
       sourceId: Value(sourceId),
-      raw: Value(raw),
+      rawPayload: Value(rawPayload),
       matchKind: Value(matchKind),
       matchScore: matchScore == null && nullToAbsent
           ? const Value.absent()
@@ -951,7 +956,7 @@ class TrackSourceRow extends DataClass implements Insertable<TrackSourceRow> {
       pluginId: serializer.fromJson<String>(json['pluginId']),
       sourceKey: serializer.fromJson<String?>(json['sourceKey']),
       sourceId: serializer.fromJson<String>(json['sourceId']),
-      raw: serializer.fromJson<String>(json['raw']),
+      rawPayload: serializer.fromJson<String>(json['rawPayload']),
       matchKind: serializer.fromJson<String>(json['matchKind']),
       matchScore: serializer.fromJson<double?>(json['matchScore']),
       priority: serializer.fromJson<int>(json['priority']),
@@ -967,7 +972,7 @@ class TrackSourceRow extends DataClass implements Insertable<TrackSourceRow> {
       'pluginId': serializer.toJson<String>(pluginId),
       'sourceKey': serializer.toJson<String?>(sourceKey),
       'sourceId': serializer.toJson<String>(sourceId),
-      'raw': serializer.toJson<String>(raw),
+      'rawPayload': serializer.toJson<String>(rawPayload),
       'matchKind': serializer.toJson<String>(matchKind),
       'matchScore': serializer.toJson<double?>(matchScore),
       'priority': serializer.toJson<int>(priority),
@@ -981,7 +986,7 @@ class TrackSourceRow extends DataClass implements Insertable<TrackSourceRow> {
     String? pluginId,
     Value<String?> sourceKey = const Value.absent(),
     String? sourceId,
-    String? raw,
+    String? rawPayload,
     String? matchKind,
     Value<double?> matchScore = const Value.absent(),
     int? priority,
@@ -992,7 +997,7 @@ class TrackSourceRow extends DataClass implements Insertable<TrackSourceRow> {
     pluginId: pluginId ?? this.pluginId,
     sourceKey: sourceKey.present ? sourceKey.value : this.sourceKey,
     sourceId: sourceId ?? this.sourceId,
-    raw: raw ?? this.raw,
+    rawPayload: rawPayload ?? this.rawPayload,
     matchKind: matchKind ?? this.matchKind,
     matchScore: matchScore.present ? matchScore.value : this.matchScore,
     priority: priority ?? this.priority,
@@ -1005,7 +1010,9 @@ class TrackSourceRow extends DataClass implements Insertable<TrackSourceRow> {
       pluginId: data.pluginId.present ? data.pluginId.value : this.pluginId,
       sourceKey: data.sourceKey.present ? data.sourceKey.value : this.sourceKey,
       sourceId: data.sourceId.present ? data.sourceId.value : this.sourceId,
-      raw: data.raw.present ? data.raw.value : this.raw,
+      rawPayload: data.rawPayload.present
+          ? data.rawPayload.value
+          : this.rawPayload,
       matchKind: data.matchKind.present ? data.matchKind.value : this.matchKind,
       matchScore: data.matchScore.present
           ? data.matchScore.value
@@ -1023,7 +1030,7 @@ class TrackSourceRow extends DataClass implements Insertable<TrackSourceRow> {
           ..write('pluginId: $pluginId, ')
           ..write('sourceKey: $sourceKey, ')
           ..write('sourceId: $sourceId, ')
-          ..write('raw: $raw, ')
+          ..write('rawPayload: $rawPayload, ')
           ..write('matchKind: $matchKind, ')
           ..write('matchScore: $matchScore, ')
           ..write('priority: $priority, ')
@@ -1039,7 +1046,7 @@ class TrackSourceRow extends DataClass implements Insertable<TrackSourceRow> {
     pluginId,
     sourceKey,
     sourceId,
-    raw,
+    rawPayload,
     matchKind,
     matchScore,
     priority,
@@ -1054,7 +1061,7 @@ class TrackSourceRow extends DataClass implements Insertable<TrackSourceRow> {
           other.pluginId == this.pluginId &&
           other.sourceKey == this.sourceKey &&
           other.sourceId == this.sourceId &&
-          other.raw == this.raw &&
+          other.rawPayload == this.rawPayload &&
           other.matchKind == this.matchKind &&
           other.matchScore == this.matchScore &&
           other.priority == this.priority &&
@@ -1067,7 +1074,7 @@ class TrackSourcesCompanion extends UpdateCompanion<TrackSourceRow> {
   final Value<String> pluginId;
   final Value<String?> sourceKey;
   final Value<String> sourceId;
-  final Value<String> raw;
+  final Value<String> rawPayload;
   final Value<String> matchKind;
   final Value<double?> matchScore;
   final Value<int> priority;
@@ -1078,7 +1085,7 @@ class TrackSourcesCompanion extends UpdateCompanion<TrackSourceRow> {
     this.pluginId = const Value.absent(),
     this.sourceKey = const Value.absent(),
     this.sourceId = const Value.absent(),
-    this.raw = const Value.absent(),
+    this.rawPayload = const Value.absent(),
     this.matchKind = const Value.absent(),
     this.matchScore = const Value.absent(),
     this.priority = const Value.absent(),
@@ -1090,7 +1097,7 @@ class TrackSourcesCompanion extends UpdateCompanion<TrackSourceRow> {
     required String pluginId,
     this.sourceKey = const Value.absent(),
     required String sourceId,
-    this.raw = const Value.absent(),
+    this.rawPayload = const Value.absent(),
     this.matchKind = const Value.absent(),
     this.matchScore = const Value.absent(),
     this.priority = const Value.absent(),
@@ -1105,7 +1112,7 @@ class TrackSourcesCompanion extends UpdateCompanion<TrackSourceRow> {
     Expression<String>? pluginId,
     Expression<String>? sourceKey,
     Expression<String>? sourceId,
-    Expression<String>? raw,
+    Expression<String>? rawPayload,
     Expression<String>? matchKind,
     Expression<double>? matchScore,
     Expression<int>? priority,
@@ -1117,7 +1124,7 @@ class TrackSourcesCompanion extends UpdateCompanion<TrackSourceRow> {
       if (pluginId != null) 'plugin_id': pluginId,
       if (sourceKey != null) 'source_key': sourceKey,
       if (sourceId != null) 'source_id': sourceId,
-      if (raw != null) 'raw': raw,
+      if (rawPayload != null) 'raw': rawPayload,
       if (matchKind != null) 'match_kind': matchKind,
       if (matchScore != null) 'match_score': matchScore,
       if (priority != null) 'priority': priority,
@@ -1131,7 +1138,7 @@ class TrackSourcesCompanion extends UpdateCompanion<TrackSourceRow> {
     Value<String>? pluginId,
     Value<String?>? sourceKey,
     Value<String>? sourceId,
-    Value<String>? raw,
+    Value<String>? rawPayload,
     Value<String>? matchKind,
     Value<double?>? matchScore,
     Value<int>? priority,
@@ -1143,7 +1150,7 @@ class TrackSourcesCompanion extends UpdateCompanion<TrackSourceRow> {
       pluginId: pluginId ?? this.pluginId,
       sourceKey: sourceKey ?? this.sourceKey,
       sourceId: sourceId ?? this.sourceId,
-      raw: raw ?? this.raw,
+      rawPayload: rawPayload ?? this.rawPayload,
       matchKind: matchKind ?? this.matchKind,
       matchScore: matchScore ?? this.matchScore,
       priority: priority ?? this.priority,
@@ -1169,8 +1176,8 @@ class TrackSourcesCompanion extends UpdateCompanion<TrackSourceRow> {
     if (sourceId.present) {
       map['source_id'] = Variable<String>(sourceId.value);
     }
-    if (raw.present) {
-      map['raw'] = Variable<String>(raw.value);
+    if (rawPayload.present) {
+      map['raw'] = Variable<String>(rawPayload.value);
     }
     if (matchKind.present) {
       map['match_kind'] = Variable<String>(matchKind.value);
@@ -1195,7 +1202,7 @@ class TrackSourcesCompanion extends UpdateCompanion<TrackSourceRow> {
           ..write('pluginId: $pluginId, ')
           ..write('sourceKey: $sourceKey, ')
           ..write('sourceId: $sourceId, ')
-          ..write('raw: $raw, ')
+          ..write('rawPayload: $rawPayload, ')
           ..write('matchKind: $matchKind, ')
           ..write('matchScore: $matchScore, ')
           ..write('priority: $priority, ')
@@ -1383,6 +1390,10 @@ class $TrackVariantsTable extends TrackVariants
 
   @override
   Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  List<Set<GeneratedColumn>> get uniqueKeys => [
+    {sourcePk, qualityKey},
+  ];
   @override
   TrackVariantRow map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
@@ -4872,7 +4883,7 @@ typedef $$TrackSourcesTableCreateCompanionBuilder =
       required String pluginId,
       Value<String?> sourceKey,
       required String sourceId,
-      Value<String> raw,
+      Value<String> rawPayload,
       Value<String> matchKind,
       Value<double?> matchScore,
       Value<int> priority,
@@ -4885,7 +4896,7 @@ typedef $$TrackSourcesTableUpdateCompanionBuilder =
       Value<String> pluginId,
       Value<String?> sourceKey,
       Value<String> sourceId,
-      Value<String> raw,
+      Value<String> rawPayload,
       Value<String> matchKind,
       Value<double?> matchScore,
       Value<int> priority,
@@ -4963,8 +4974,8 @@ class $$TrackSourcesTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get raw => $composableBuilder(
-    column: $table.raw,
+  ColumnFilters<String> get rawPayload => $composableBuilder(
+    column: $table.rawPayload,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -5066,8 +5077,8 @@ class $$TrackSourcesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
-  ColumnOrderings<String> get raw => $composableBuilder(
-    column: $table.raw,
+  ColumnOrderings<String> get rawPayload => $composableBuilder(
+    column: $table.rawPayload,
     builder: (column) => ColumnOrderings(column),
   );
 
@@ -5136,8 +5147,10 @@ class $$TrackSourcesTableAnnotationComposer
   GeneratedColumn<String> get sourceId =>
       $composableBuilder(column: $table.sourceId, builder: (column) => column);
 
-  GeneratedColumn<String> get raw =>
-      $composableBuilder(column: $table.raw, builder: (column) => column);
+  GeneratedColumn<String> get rawPayload => $composableBuilder(
+    column: $table.rawPayload,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<String> get matchKind =>
       $composableBuilder(column: $table.matchKind, builder: (column) => column);
@@ -5237,7 +5250,7 @@ class $$TrackSourcesTableTableManager
                 Value<String> pluginId = const Value.absent(),
                 Value<String?> sourceKey = const Value.absent(),
                 Value<String> sourceId = const Value.absent(),
-                Value<String> raw = const Value.absent(),
+                Value<String> rawPayload = const Value.absent(),
                 Value<String> matchKind = const Value.absent(),
                 Value<double?> matchScore = const Value.absent(),
                 Value<int> priority = const Value.absent(),
@@ -5248,7 +5261,7 @@ class $$TrackSourcesTableTableManager
                 pluginId: pluginId,
                 sourceKey: sourceKey,
                 sourceId: sourceId,
-                raw: raw,
+                rawPayload: rawPayload,
                 matchKind: matchKind,
                 matchScore: matchScore,
                 priority: priority,
@@ -5261,7 +5274,7 @@ class $$TrackSourcesTableTableManager
                 required String pluginId,
                 Value<String?> sourceKey = const Value.absent(),
                 required String sourceId,
-                Value<String> raw = const Value.absent(),
+                Value<String> rawPayload = const Value.absent(),
                 Value<String> matchKind = const Value.absent(),
                 Value<double?> matchScore = const Value.absent(),
                 Value<int> priority = const Value.absent(),
@@ -5272,7 +5285,7 @@ class $$TrackSourcesTableTableManager
                 pluginId: pluginId,
                 sourceKey: sourceKey,
                 sourceId: sourceId,
-                raw: raw,
+                rawPayload: rawPayload,
                 matchKind: matchKind,
                 matchScore: matchScore,
                 priority: priority,

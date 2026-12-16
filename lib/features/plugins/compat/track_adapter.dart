@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../../../shared/models/track.dart';
 import '../../../shared/models/track_source.dart';
 import '../domain/plugin_record.dart';
@@ -103,6 +105,31 @@ List<TrackVariant> variantsOf(Map raw) {
         .compareTo(kQualityKeys.indexOf(b.qualityKey)),
   );
   return out;
+}
+
+/// 把来源的原始条目编码成持久化用的不透明字符串。
+///
+/// 存储层（媒体库、备份）只搬运这个字符串，不解读内容：
+/// 插件的原始格式只在兼容层里进出。
+String rawToStorage(TrackSource source) => jsonEncode(source.raw);
+
+/// 从不透明字符串还原来源的原始条目；损坏时降级为空 Map。
+///
+/// `raw` 被视为可丢弃缓存：解析失败不阻塞播放，需要时再按
+/// `pluginId + id` 向插件补全。
+Map<String, Object?> rawFromStorage(String text) {
+  if (text.trim().isEmpty) return const <String, Object?>{};
+  try {
+    final decoded = jsonDecode(text);
+    if (decoded is Map) {
+      return <String, Object?>{
+        for (final entry in decoded.entries) '${entry.key}': entry.value,
+      };
+    }
+  } catch (_) {
+    // 损坏的缓存直接丢弃。
+  }
+  return const <String, Object?>{};
 }
 
 /// 把「单曲详情」并回原条目，得到新宿主曲目。

@@ -50,7 +50,11 @@ class TrackSources extends Table {
   TextColumn get sourceId => text()();
 
   /// 插件原始条目 JSON。仅 compat 层读写，可丢弃。
-  TextColumn get raw => text().withDefault(const Constant('{}'))();
+  ///
+  /// Dart getter 叫 `rawPayload`，SQL 列名仍是 `raw`：这样持久化层不会
+  /// 直接碰 `Track.raw` 的语义（架构硬规则 3），备份格式与迁移也不变。
+  TextColumn get rawPayload =>
+      text().named('raw').withDefault(const Constant('{}'))();
 
   /// 命中方式：exact / rule / scored / new。
   TextColumn get matchKind => text().withDefault(const Constant('new'))();
@@ -84,6 +88,12 @@ class TrackVariants extends Table {
   TextColumn get format => text().nullable()();
 
   BoolColumn get available => boolean().withDefault(const Constant(true))();
+
+  /// 同一来源的同一档位只允许一行：重复插入会让选档结果不确定。
+  @override
+  List<Set<Column>> get uniqueKeys => [
+    {sourcePk, qualityKey},
+  ];
 }
 
 /// 归一化派生键，与 `tracks` 一对一。模糊匹配的候选集从这里查。

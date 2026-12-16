@@ -66,8 +66,8 @@ class SettingsResetService {
     _ref.read(consecutiveFailureLimitProvider.notifier).resetToDefault();
     await _ref.read(fallbackChainsProvider.notifier).resetToDefault();
 
-    // 字体：切回系统默认（内部会写盘，语义是在删掉自定义字体配置之后）。
-    await _ref.read(appFontProvider.notifier).useSystem();
+    // 字体：切回系统默认并删除字体键（含自定义字体的路径）。
+    await _ref.read(appFontProvider.notifier).resetToDefault();
 
     await _resetPlayerVolumeAndSpeed();
 
@@ -80,7 +80,11 @@ class SettingsResetService {
   }
 
   /// 音量与速度不是「设置项」而是播放器实例属性，单独重置。
+  ///
+  /// 除了改播放器内存值，还要删掉持久化键：这两个键在白名单里，只改内存
+  /// 的话下次启动会把旧值读回来，等于没还原。
   Future<void> _resetPlayerVolumeAndSpeed() async {
+    await _ref.read(settingsStoreProvider).removeKeys(['volume', 'speed']);
     try {
       final player = _ref.read(audioPlayerProvider);
       await player.setVolume(100);
