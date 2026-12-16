@@ -62,6 +62,34 @@ add_subdirectory("runner")
 
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
+
+# audiotags 1.4.5 的 windows/CMakeLists.txt 会在插件目录（Flutter 生成的
+# .plugin_symlinks/audiotags 符号链接）内执行 `cmake -E tar -xzf windows.tar.gz`，
+# 而 CMake 的 libarchive 拒绝穿过符号链接写文件（Cannot extract through symlink），
+# Windows 构建会直接失败。这里在 include 插件之前，把符号链接解析成真实路径，
+# 预先下载并解压 audiotags.dll 到真实插件的 windows/ 目录；插件自身的
+# `if(NOT EXISTS .../audiotags.dll)` 看到 dll 已存在就会跳过解压。
+set(_audiotags_link "${CMAKE_CURRENT_SOURCE_DIR}/flutter/ephemeral/.plugin_symlinks/audiotags")
+if(EXISTS "${_audiotags_link}")
+  get_filename_component(_audiotags_real "${_audiotags_link}" REALPATH)
+  set(_audiotags_win "${_audiotags_real}/windows")
+  set(_audiotags_dll "${_audiotags_win}/audiotags.dll")
+  if(NOT EXISTS "${_audiotags_dll}")
+    set(_audiotags_archive "${_audiotags_win}/windows.tar.gz")
+    if(NOT EXISTS "${_audiotags_archive}")
+      file(DOWNLOAD
+        "https://github.com/erikas-taroza/audiotags/releases/download/v1.4.5/windows.tar.gz"
+        "${_audiotags_archive}"
+        TLS_VERIFY ON
+      )
+    endif()
+    execute_process(
+      COMMAND ${CMAKE_COMMAND} -E tar -xzf "${_audiotags_archive}"
+      WORKING_DIRECTORY "${_audiotags_win}"
+    )
+  endif()
+endif()
+
 include(flutter/generated_plugins.cmake)
 
 
