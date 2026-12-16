@@ -44,6 +44,28 @@ if File.directory?(audiotags_ios_dir)
     system('unzip', '-q', '-o', archive, '-d', xcframework_dir) ||
       raise('解压 audiotags ios.zip 失败')
   end
+
+  # 另一个上游遗留问题：包里的 ios/Classes/bridge_generated.h 是旧版 FRB 生成的头，
+  # 而预编译 libaudiotags.a 是 FRB 2.7 新版（符号为 frb_pde_ffi_dispatcher_* 等）。
+  # AudiotagsPlugin.m / SwiftAudiotagsPlugin.swift 还引用旧头文件里的
+  # dummy_method_to_enforce_bundling()（引用已不存在的 wire_read、drop_dart_object 等），
+  # Xcode 链接时报一堆 Undefined symbol。上游 main 已修复（commit 2a19cb9
+  # “Remove old FRB files from ios/macos”，但未发版），这里等效地去掉两处旧引用。
+  # 升级 audiotags 后若上游已修复，可删掉这段与前面的 xcframework 下载钩子。
+  m_file = File.join(audiotags_ios_dir, 'Classes', 'AudiotagsPlugin.m')
+  if File.exist?(m_file)
+    content = File.read(m_file)
+    patched = content.sub(%r{^#import "\.\./Runner/bridge_generated\.h"\n}, '')
+                      .sub(/^\s*dummy_method_to_enforce_bundling\(\);\n/, '')
+    File.write(m_file, patched) if patched != content
+  end
+  swift_file = File.join(audiotags_ios_dir, 'Classes', 'SwiftAudiotagsPlugin.swift')
+  if File.exist?(swift_file)
+    content = File.read(swift_file)
+    patched = content.sub(/^\s*let _ = dummy\(\)\n/, '')
+                      .sub(/\n\s*public static func dummy\(\) -> Int64\n\s*\{ return dummy_method_to_enforce_bundling\(\) \}\n/, "\n")
+    File.write(swift_file, patched) if patched != content
+  end
 end
 
 # Uncomment this line to define a global platform for your project
