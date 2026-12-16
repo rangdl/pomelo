@@ -74,6 +74,176 @@ class _TrackRef {
   final bool auto;
 }
 
+/// 一次独立运行的音频缓存任务（按 cacheId 单飞）。
+///
+/// 缓存不再由播放器那一条 HTTP 请求顺带写盘，而是独立跑：
+/// 请求到达时若还没有完整缓存，就启动（或复用）这个任务；请求侧只从
+/// `.part` 读已下载的部分，没下到就等它下到。播放器断开、切歌、seek
+/// 都不影响任务本身——任务会一直把整首拉完、校验后归档。
+class _AudioCacheTask {
+  _AudioCacheTask({
+    required this.cacheId,
+    required this.cacheKey,
+    required this.entry,
+    required this.partFile,
+    required this.audioFile,
+  });
+
+  final String cacheId;
+  final String? cacheKey;
+  final _RemoteEntry entry;
+  final File partFile;
+  final File audioFile;
+
+  /// 取链后的上游地址与请求头（Range 超时回退透传时要用）。
+  String? url;
+  Map<String, String>? headers;
+
+  /// 上游已返回可缓存的 200 音频响应，[totalLength]/[contentType] 可用。
+  bool headersReady = false;
+
+  /// 已写入 `.part` 的字节数；只有写盘完成的字节才计入。
+  int downloadedBytes = 0;
+
+  /// 上游声明的总长度；chunked 等未知长度时为 null。
+  int? totalLength;
+
+  /// 上游响应类型（流式返回给客户端用）。
+  String? contentType;
+
+  /// 下载循环是否已经结束（成功、失败或取消）。
+  bool downloadDone = false;
+
+  /// 是否成功归档为 `.audio`。
+  bool succeeded = false;
+
+  /// 是否因链接过期而失败。
+  bool linkExpired = false;
+
+  /// 是否因取链失败而失败。
+  bool resolveFailed = false;
+
+  /// 上游不可缓存时，透传回退要用的地址与请求头。
+  String? fallbackUrl;
+  Map<String, String>? fallbackHeaders;
+
+  /// 是否被主动取消（清除/淘汰缓存时）。
+  bool cancelled = false;
+
+  HttpClient? client;
+
+  bool _finalizing = false;
+  bool _finalized = false;
+  final Completer<void> _finalizedCompleter = Completer<void>();
+  final Completer<void> _archiveCompleter = Completer<void>();
+  int _readers = 0;
+  final List<Completer<void>> _drainedWaiters = [];
+  final List<Completer<void>> _changeWaiters = [];
+
+  /// 进入收尾（`.part` 已写完、不再接受新读者）时完成。
+  Future<void> get finalized => _finalizedCompleter.future;
+
+  /// 整个任务收尾完成（rename / 删除 `.part` 均已落定）时完成。
+  Future<void> get archiveDone => _archiveCompleter.future;
+
+  bool get isFinalized => _finalized;
+
+  void notify() {
+    if (_changeWaiters.isEmpty) return;
+    final waiters = List<Completer<void>>.of(_changeWaiters);
+    _changeWaiters.clear();
+    for (final waiter in waiters) {
+      if (!waiter.isCompleted) waiter.complete();
+    }
+  }
+
+  /// 等下一次进度/状态变化（用于整段流式输出等待新数据）。
+  Future<void> nextChange() {
+    if (downloadDone) return Future<void>.value();
+    final completer = Completer<void>();
+    _changeWaiters.add(completer);
+    return completer.future;
+  }
+
+  Future<void> waitForHeaders() => waitUntil(
+    () => headersReady || downloadDone || resolveFailed || linkExpired,
+  );
+
+  Future<bool> waitForBytes(int needed, {Duration? timeout}) => waitUntil(
+    () => downloadedBytes >= needed || downloadDone,
+    timeout: timeout,
+  );
+
+  Future<void> waitDownloadDone() => waitUntil(() => downloadDone);
+
+  Future<bool> waitUntil(bool Function() condition, {Duration? timeout}) async {
+    if (condition()) return true;
+    if (timeout == null) {
+      while (!condition()) {
+        await nextChange();
+      }
+      return true;
+    }
+    final deadline = DateTime.now().add(timeout);
+    while (!condition()) {
+      final remaining = deadline.difference(DateTime.now());
+      if (remaining <= Duration.zero) return condition();
+      try {
+        await nextChange().timeout(remaining);
+      } on TimeoutException {
+        return condition();
+      }
+    }
+    return true;
+  }
+
+  /// 请求侧要读 `.part` 时先占一个读租约，任务收尾会等所有读者释放
+  /// 后再 rename/删除（Windows 上打开中的文件无法改名或删除）。
+  bool acquireReader() {
+    if (_finalizing || _finalized) return false;
+    _readers++;
+    return true;
+  }
+
+  void releaseReader() {
+    if (_readers > 0) _readers--;
+    if (_readers == 0 && _drainedWaiters.isNotEmpty) {
+      final waiters = List<Completer<void>>.of(_drainedWaiters);
+      _drainedWaiters.clear();
+      for (final waiter in waiters) {
+        if (!waiter.isCompleted) waiter.complete();
+      }
+    }
+  }
+
+  /// 进入收尾阶段：不再接受新的读者，并通知等待「收尾开始」的请求
+  /// 重新判断走正式缓存还是透传（此时 `.part` 已写完、不再变化）。
+  void beginFinalize() {
+    _finalizing = true;
+    if (!_finalizedCompleter.isCompleted) _finalizedCompleter.complete();
+  }
+
+  Future<void> waitReadersDrained() async {
+    while (_readers > 0) {
+      final completer = Completer<void>();
+      _drainedWaiters.add(completer);
+      await completer.future;
+    }
+  }
+
+  void markFinalized() {
+    _finalized = true;
+    if (!_archiveCompleter.isCompleted) _archiveCompleter.complete();
+  }
+
+  void cancel() {
+    if (cancelled) return;
+    cancelled = true;
+    notify();
+    client?.close(force: true);
+  }
+}
+
 /// 一次取链结果（代理只关心「能播的地址 + 必要的请求头」）。
 class ProxiedSource {
   const ProxiedSource(
@@ -286,6 +456,13 @@ class MediaProxyServer {
   }
 
   Future<void> clearAudioCache() async {
+    // 先取消并等运行中的缓存任务收尾，否则任务可能在清空目录后又把
+    // `.part` 改名写回正式缓存。
+    final tasks = _cacheTasks.values.toList();
+    for (final task in tasks) {
+      task.cancel();
+    }
+    await Future.wait(tasks.map((t) => t.finalized));
     await _clearDir(_audioDir);
     _cacheIndex?.clear();
     await _cacheIndex?.flushNow();
@@ -683,14 +860,19 @@ class MediaProxyServer {
   ///
   /// 上次边播边存可能因中断留下残片；不清掉会一直读到坏文件。
   Future<void> evictAudio(String cacheKey) async {
+    final cacheId = _hash('audio:$cacheKey');
+    final task = _cacheTasks[cacheId];
+    if (task != null) {
+      task.cancel();
+      await task.finalized;
+    }
     final file = File(
-      '${_audioDir.path}${Platform.pathSeparator}${_hash('audio:$cacheKey')}'
-      '.audio',
+      '${_audioDir.path}${Platform.pathSeparator}$cacheId.audio',
     );
     try {
       if (await file.exists()) await file.delete();
       // 残片一并清掉：否则下次播放会拿这个坏残片当续传起点。
-      final part = File('${file.path}.downloading');
+      final part = File('${file.path}.part');
       final meta = File('${part.path}.meta');
       if (await part.exists()) await part.delete();
       if (await meta.exists()) await meta.delete();
@@ -860,39 +1042,7 @@ class MediaProxyServer {
     }
   }
 
-  /// 请求是否要整段文件（没有 Range，或 Range 从 0 开始）。
-  bool _isWholeFileRequest(HttpRequest request) {
-    final raw = request.headers.value(HttpHeaders.rangeHeader)?.trim();
-    if (raw == null || raw.isEmpty) return true;
-    return raw == 'bytes=0-';
-  }
-
-  /// 等另一路请求把同一首下完（最多 [timeout]）。
-  ///
-  /// 返回 true 表示缓存已就绪、调用方可以直接读盘；false 表示没人下载或
-  /// 下载失败，调用方照常走自己的下载流程。
-  ///
-  /// 为什么需要：播放器切歌/重播时会并发发多条 `bytes=0-`，若每条都自己去
-  /// 拉一遍，既浪费流量，多路同时写盘还会互相踩（曾导致 rename 失败、
-  /// 缓存永远建不起来）。
-  Future<bool> _waitForInflightDownload(
-    String cacheKey,
-    String cacheId, {
-    Duration timeout = const Duration(seconds: 30),
-  }) async {
-    if (!_writingParts.contains(cacheId)) return false;
-    final deadline = DateTime.now().add(timeout);
-    while (DateTime.now().isBefore(deadline)) {
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-      // 下载结束（成功归档或失败放弃）就不再等。
-      if (!_writingParts.contains(cacheId)) {
-        return _hasContentSync(_audioFile(cacheId));
-      }
-    }
-    return _hasContentSync(_audioFile(cacheId));
-  }
-
-  /// 处理音频请求：本地文件 → 链接缓存 → 取链/兜底，全部在这一层完成。
+  /// 处理音频请求：本地文件 → 独立缓存任务（从 `.part` 读 / 等）→ 兜底透传。
   ///
   /// [cacheKey] 非空表示是新式虚拟路径（播放器只知道这一条地址），
   /// 代理需要自己决定用缓存还是向音源取链。
@@ -905,62 +1055,8 @@ class MediaProxyServer {
     final file = _audioFile(entry.cacheId);
     // 1) 已完整落盘的音频：直接读盘，不碰网络也不取链。
     if (await hasContent(file, minBytes: _minAudioBytes)) {
-      try {
-        _cacheIndex?.touch(
-          entry.cacheId,
-          sizeBytes: await file.length(),
-          kind: 'audio',
-        );
-      } catch (_) {
-        // 索引更新失败不影响读盘。
-      }
-      onCacheHit?.call(cacheKey ?? '', MediaCacheHit.file);
-      _reportProgress(cacheKey, const CacheFileProgress());
-      // 类型以磁盘边车为准：缓存里可能是 FLAC，按 MP3 报给播放器会解码失败。
-      final contentType = await _localContentType(entry);
-      AppLogger.instance.info(
-        LogModule.proxy,
-        '音频命中本地文件',
-        fields: {
-          'bytes': '${await file.length()}',
-          'cacheKey': cacheKey ?? '',
-          'contentType': contentType,
-        },
-      );
-      await _serveFile(request, file, contentType: contentType);
+      await _serveCachedFile(request, entry, file, cacheKey);
       return;
-    }
-
-    // 1.5) 另一个请求正在下载同一首：从头拉的请求直接等它写完再读缓存，
-    // 不要重复下载。播放器切歌/重播会并发发多条 `bytes=0-`，重复下载既浪费
-    // 流量，两路同时写盘还会互相踩。
-    //
-    // 只对「从头整段拉」生效：带非零 Range 的请求（拖动、读尾部元数据）
-    // 没法用一份还没写完的文件，必须直接透传。
-    if (cacheKey != null && _isWholeFileRequest(request)) {
-      if (await _waitForInflightDownload(cacheKey, entry.cacheId)) {
-        if (await hasContent(file, minBytes: _minAudioBytes)) {
-          try {
-            _cacheIndex?.touch(
-              entry.cacheId,
-              sizeBytes: await file.length(),
-              kind: 'audio',
-            );
-          } catch (_) {
-            // 索引更新失败不影响读盘。
-          }
-          onCacheHit?.call(cacheKey, MediaCacheHit.file);
-          _reportProgress(cacheKey, const CacheFileProgress());
-          final contentType = await _localContentType(entry);
-          AppLogger.instance.info(
-            LogModule.proxy,
-            '等待中的下载完成，改用本地缓存',
-            fields: {'cacheKey': cacheKey, 'bytes': '${await file.length()}'},
-          );
-          await _serveFile(request, file, contentType: contentType);
-          return;
-        }
-      }
     }
     if (localOnly) {
       // 纯本地登记却找不到文件（被容量淘汰等）：让播放器走重新取链。
@@ -973,78 +1069,824 @@ class MediaProxyServer {
       return;
     }
 
-    // 2) 有播放链接缓存就直接用（不过期，失效由上游状态码判定）。
-    var remoteUrl = entry.url;
-    var headers = entry.headers;
-    final cached = cacheKey == null
-        ? null
-        : MediaLinkCache.instance?.get(cacheKey);
-    if (cached != null) {
-      remoteUrl = cached.url;
-      headers = cached.headers;
-      if (cacheKey != null) {
+    // 2) 没有完整缓存：启动（或复用）独立缓存任务。播放器断开、切歌、
+    // seek 都不影响任务；任务负责取链、下载、续传、归档。
+    final task = _ensureCacheTask(entry.cacheId, cacheKey, entry);
+    final rawRange = request.headers.value(HttpHeaders.rangeHeader)?.trim();
+    final wholeFile =
+        rawRange == null || rawRange.isEmpty || rawRange == 'bytes=0-';
+
+    await task.waitForHeaders();
+    // 任务可能已经完成并归档，优先读正式缓存。
+    if (await hasContent(file, minBytes: _minAudioBytes)) {
+      await _serveCachedFile(request, entry, file, cacheKey);
+      return;
+    }
+    if (task.resolveFailed) {
+      _reportProgress(cacheKey, const ResolveFailedProgress());
+      respondNotFound(request);
+      return;
+    }
+    if (task.linkExpired) {
+      respondNotFound(request);
+      return;
+    }
+    if (!task.headersReady) {
+      // 上游不可缓存（非 200 / 非音频 / 太小）或任务提前失败：回退直通上游。
+      final fallbackUrl = task.fallbackUrl;
+      if (fallbackUrl != null && fallbackUrl.isNotEmpty) {
+        await _proxyPassthrough(
+          request,
+          fallbackUrl,
+          task.fallbackHeaders,
+          rawRange,
+        );
+      } else {
+        respondNotFound(request);
+      }
+      return;
+    }
+
+    final total = task.totalLength!;
+    final contentType =
+        task.contentType ?? guessAudioType(task.url ?? entry.url);
+
+    if (wholeFile) {
+      await _streamTaskToResponse(
+        request,
+        task,
+        entry,
+        file,
+        cacheKey,
+        contentType,
+        total,
+        rawRange,
+      );
+      return;
+    }
+
+    // 3) 非零 Range（seek / 读尾部元数据）：从缓存任务读对应区间；
+    // 等缓存下到起点就边下边读，超时则回退上游透传（不写盘）。
+    final range = parseRange(rawRange, total);
+    if (range == null) {
+      final response = request.response;
+      response.statusCode = HttpStatus.requestedRangeNotSatisfiable;
+      response.headers.set(HttpHeaders.contentRangeHeader, 'bytes */$total');
+      await response.close();
+      return;
+    }
+    final (start, end) = range;
+    if (task.downloadedBytes <= start && !task.downloadDone) {
+      await task.waitForBytes(start + 1, timeout: _rangeWaitTimeout);
+    }
+    if (task.downloadedBytes > start) {
+      if (await _servePartRange(
+        request,
+        task,
+        file,
+        start,
+        end,
+        total,
+        contentType,
+        cacheKey,
+        entry,
+        rawRange,
+      )) {
+        return;
+      }
+    }
+    // 任务已完成：直接读正式缓存（可能已改名）。
+    if (await hasContent(file, minBytes: _minAudioBytes)) {
+      await _serveCachedFile(request, entry, file, cacheKey);
+      return;
+    }
+    final fallbackUrl = task.url ?? task.fallbackUrl;
+    if (fallbackUrl != null && fallbackUrl.isNotEmpty) {
+      await _proxyPassthrough(
+        request,
+        fallbackUrl,
+        task.headers ?? task.fallbackHeaders,
+        rawRange,
+      );
+    } else {
+      respondNotFound(request);
+    }
+  }
+
+  /// 读正式缓存文件并响应（含命中日志与进度上报）。
+  Future<void> _serveCachedFile(
+    HttpRequest request,
+    _RemoteEntry entry,
+    File file,
+    String? cacheKey,
+  ) async {
+    try {
+      _cacheIndex?.touch(
+        entry.cacheId,
+        sizeBytes: await file.length(),
+        kind: 'audio',
+      );
+    } catch (_) {
+      // 索引更新失败不影响读盘。
+    }
+    onCacheHit?.call(cacheKey ?? '', MediaCacheHit.file);
+    _reportProgress(cacheKey, const CacheFileProgress());
+    final contentType = await _localContentType(entry);
+    AppLogger.instance.info(
+      LogModule.proxy,
+      '音频命中本地文件',
+      fields: {
+        'bytes': '${await file.length()}',
+        'cacheKey': cacheKey ?? '',
+        'contentType': contentType,
+      },
+    );
+    await _serveFile(request, file, contentType: contentType);
+  }
+
+  /// 确保某个 cacheId 有独立缓存任务在跑（单飞）。
+  _AudioCacheTask _ensureCacheTask(
+    String cacheId,
+    String? cacheKey,
+    _RemoteEntry entry,
+  ) {
+    final existing = _cacheTasks[cacheId];
+    if (existing != null && !existing.isFinalized) return existing;
+    final audioFile = _audioFile(cacheId);
+    final task = _AudioCacheTask(
+      cacheId: cacheId,
+      cacheKey: cacheKey,
+      entry: entry,
+      partFile: File('${audioFile.path}.part'),
+      audioFile: audioFile,
+    );
+    _cacheTasks[cacheId] = task;
+    unawaited(_runCacheTask(task));
+    return task;
+  }
+
+  /// 取任务要用的上游地址：链接缓存 → 取链（含兜底）。
+  Future<ProxiedSource?> _taskSource(_AudioCacheTask task) async {
+    var url = task.entry.url;
+    var headers = task.entry.headers;
+    final cacheKey = task.cacheKey;
+    if (cacheKey != null) {
+      final cached = MediaLinkCache.instance?.get(cacheKey);
+      if (cached != null) {
+        url = cached.url;
+        headers = cached.headers;
         onCacheHit?.call(cacheKey, MediaCacheHit.link);
         _reportProgress(cacheKey, const CacheLinkProgress());
       }
+      if (url.isEmpty) {
+        AppLogger.instance.info(
+          LogModule.proxy,
+          '无链接缓存，开始取链',
+          fields: {'cacheKey': cacheKey},
+        );
+        final resolveWatch = Stopwatch()..start();
+        final resolved = await _resolveRemote(cacheKey);
+        AppLogger.instance.info(
+          LogModule.proxy,
+          resolved == null ? '取链失败' : '取链完成',
+          fields: {
+            'cacheKey': cacheKey,
+            'elapsedMs': '${resolveWatch.elapsedMilliseconds}',
+            if (resolved != null) 'host': hostOf(resolved.url),
+          },
+        );
+        if (resolved == null) {
+          _reportProgress(cacheKey, const ResolveFailedProgress());
+          return null;
+        }
+        url = resolved.url;
+        headers = resolved.headers;
+      }
     }
+    if (url.isEmpty) return null;
+    return ProxiedSource(url, headers, true);
+  }
 
-    // 3) 没有缓存链接：向音源取链（含兜底）。
-    if (remoteUrl.isEmpty) {
-      AppLogger.instance.info(
-        LogModule.proxy,
-        '无链接缓存，开始取链',
-        fields: {'cacheKey': cacheKey ?? ''},
+  /// 独立缓存任务主体：取链 → 无 Range 拉上游 → 顺序写 `.part` →
+  /// 断流 Range 续传 → 校验后原子改名 `.audio`。
+  ///
+  /// 任务不依附于播放器的 HTTP 连接：播放器断开、切歌都不取消它。
+  Future<void> _runCacheTask(_AudioCacheTask task) async {
+    final client = _newHttpClient();
+    task.client = client;
+    RandomAccessFile? raf;
+    var received = 0;
+    try {
+      final source = await _taskSource(task);
+      if (source == null) {
+        task.resolveFailed = true;
+        return;
+      }
+      if (task.cancelled) return;
+      var url = source.url;
+      var headers = source.headers;
+
+      HttpClientResponse? upstream;
+      for (var attempt = 0; attempt < 2; attempt++) {
+        if (task.cancelled) return;
+        final upstreamRequest = await client.getUrl(Uri.parse(url));
+        applyHeaders(upstreamRequest, headers);
+        final upstreamWatch = Stopwatch()..start();
+        final candidate = await upstreamRequest.close();
+        AppLogger.instance.info(
+          LogModule.proxy,
+          '上游已响应',
+          fields: {
+            'status': '${candidate.statusCode}',
+            'host': hostOf(url),
+            'contentLength': '${candidate.contentLength}',
+            'mime': candidate.headers.contentType?.mimeType ?? '',
+            'upstreamMs': '${upstreamWatch.elapsedMilliseconds}',
+          },
+        );
+        if (_isLinkExpired(candidate.statusCode)) {
+          await candidate.drain<void>().catchError((_) {});
+          AppLogger.instance.warn(
+            LogModule.proxy,
+            '播放链接已过期，准备重新取链',
+            fields: {'status': '${candidate.statusCode}'},
+          );
+          onLinkExpired?.call(task.cacheKey, task.cacheId);
+          if (task.cacheKey != null) {
+            onResolveProgress?.call(
+              task.cacheKey!,
+              const LinkExpiredProgress(),
+            );
+            MediaLinkCache.instance?.remove(task.cacheKey!);
+            if (attempt == 0) {
+              final retried = await _resolveRemote(task.cacheKey);
+              if (retried != null) {
+                url = retried.url;
+                headers = retried.headers;
+                continue;
+              }
+            }
+          }
+          task.linkExpired = true;
+          return;
+        }
+        upstream = candidate;
+        break;
+      }
+      if (upstream == null) {
+        task.linkExpired = true;
+        return;
+      }
+      if (task.cancelled) {
+        await upstream.drain<void>().catchError((_) {});
+        return;
+      }
+
+      final length = upstream.contentLength;
+      final mime = upstream.headers.contentType?.mimeType ?? '';
+      final cacheable =
+          upstream.statusCode == HttpStatus.ok &&
+          length >= _minAudioBytes &&
+          looksLikeAudio(mime);
+      if (!cacheable) {
+        await upstream.drain<void>().catchError((_) {});
+        task.fallbackUrl = url;
+        task.fallbackHeaders = headers;
+        AppLogger.instance.info(
+          LogModule.proxy,
+          '上游响应不可缓存，回退直通',
+          fields: {
+            'cacheKey': task.cacheKey ?? '',
+            'status': '${upstream.statusCode}',
+            'contentLength': '$length',
+            'mime': mime,
+          },
+        );
+        return;
+      }
+
+      await task.partFile.parent.create(recursive: true);
+      // 从头写：旧残片一律覆盖丢弃，不跨请求拼接。
+      raf = await task.partFile.open(mode: FileMode.write);
+      task.url = url;
+      task.headers = headers;
+      task.totalLength = length;
+      task.contentType =
+          upstream.headers.contentType?.toString() ?? guessAudioType(url);
+      task.headersReady = true;
+      task.notify();
+
+      var resumeAttempts = 0;
+      var current = upstream;
+      while (true) {
+        try {
+          await for (final chunk in current.timeout(_readTimeout)) {
+            if (task.cancelled) break;
+            await raf.writeFrom(chunk);
+            received += chunk.length;
+            task.downloadedBytes = received;
+            task.notify();
+          }
+        } catch (e) {
+          AppLogger.instance.debug(
+            LogModule.proxy,
+            '上游音频流中断',
+            fields: {
+              'cacheKey': task.cacheKey ?? '',
+              'received': '$received',
+              'expected': '$length',
+              'kind': describeError(e),
+            },
+          );
+        }
+        if (task.cancelled) break;
+        if (received >= length) break;
+        if (resumeAttempts >= _maxResumeRetries) break;
+
+        HttpClientResponse? next;
+        var fatal = false;
+        while (resumeAttempts < _maxResumeRetries) {
+          resumeAttempts++;
+          await Future<void>.delayed(_resumeBackoff * resumeAttempts);
+          if (task.cancelled) break;
+          try {
+            final resumeRequest = await client.getUrl(Uri.parse(url));
+            applyHeaders(resumeRequest, headers);
+            resumeRequest.headers.set(
+              HttpHeaders.rangeHeader,
+              'bytes=$received-',
+            );
+            final candidate = await resumeRequest.close().timeout(_readTimeout);
+            if (!isAcceptableResumeResponse(
+              statusCode: candidate.statusCode,
+              contentRange: candidate.headers.value(
+                HttpHeaders.contentRangeHeader,
+              ),
+              expectedStart: received,
+            )) {
+              await candidate.drain<void>().catchError((_) {});
+              AppLogger.instance.warn(
+                LogModule.proxy,
+                '续传响应不可用，放弃续传',
+                fields: {
+                  'cacheKey': task.cacheKey ?? '',
+                  'status': '${candidate.statusCode}',
+                  'range':
+                      candidate.headers.value(HttpHeaders.contentRangeHeader) ??
+                      '',
+                  'expectedStart': '$received',
+                },
+              );
+              fatal = true;
+              break;
+            }
+            next = candidate;
+            break;
+          } catch (e) {
+            AppLogger.instance.warn(
+              LogModule.proxy,
+              '续传连接失败',
+              fields: {
+                'cacheKey': task.cacheKey ?? '',
+                'attempt': '$resumeAttempts',
+                'kind': describeError(e),
+              },
+            );
+          }
+        }
+        if (fatal || next == null) break;
+        current = next;
+        AppLogger.instance.info(
+          LogModule.proxy,
+          '弱网断流，已续传',
+          fields: {
+            'cacheKey': task.cacheKey ?? '',
+            'resumeFrom': '$received',
+            'attempt': '$resumeAttempts',
+            'expected': '$length',
+          },
+        );
+      }
+
+      try {
+        await raf.flush();
+        await raf.close();
+      } catch (_) {
+        // 忽略关闭异常，下面统一兜底。
+      }
+      raf = null;
+
+      // 下载循环结束：先唤醒等待者读完已落盘的数据，再归档/清理。
+      task.downloadDone = true;
+      task.notify();
+      final finished = isDownloadComplete(
+        clientGone: false,
+        length: length,
+        received: received,
       );
-      final resolveWatch = Stopwatch()..start();
-      final resolved = await _resolveRemote(cacheKey);
-      AppLogger.instance.info(
+      final duration = task.cacheKey == null
+          ? null
+          : _tracks[task.cacheKey!]?.item.duration;
+      final suspectedTrial =
+          finished &&
+          looksLikeShortTrial(
+            received: received,
+            duration: duration,
+            expectedLength: length,
+          );
+      task.beginFinalize();
+      await task.waitReadersDrained();
+      if (!task.cancelled && finished && !suspectedTrial) {
+        try {
+          await task.partFile.rename(task.audioFile.path);
+          task.entry.contentType = upstream.headers.contentType?.toString();
+          task.succeeded = true;
+          try {
+            _cacheIndex?.touch(
+              task.cacheId,
+              sizeBytes: await task.audioFile.length(),
+              kind: 'audio',
+            );
+          } catch (_) {
+            // 索引更新失败不影响播放。
+          }
+          unawaited(enforceLimit());
+        } catch (e) {
+          AppLogger.instance.warn(
+            LogModule.storage,
+            '归档音频缓存失败',
+            fields: {'kind': describeError(e)},
+            exception: e,
+          );
+        }
+      } else if (!task.cancelled) {
+        AppLogger.instance.debug(
+          LogModule.proxy,
+          suspectedTrial ? '疑似试听片段，不写入持久缓存' : '下载未完成，丢弃临时缓存',
+          fields: {
+            'cacheKey': task.cacheKey ?? '',
+            'received': '$received',
+            'expected': '$length',
+            'suspectedTrial': '$suspectedTrial',
+          },
+        );
+      }
+    } catch (e) {
+      AppLogger.instance.error(
         LogModule.proxy,
-        resolved == null ? '取链失败' : '取链完成',
-        fields: {
-          'cacheKey': cacheKey ?? '',
-          'elapsedMs': '${resolveWatch.elapsedMilliseconds}',
-          if (resolved != null) 'host': hostOf(resolved.url),
-        },
+        '缓存任务失败',
+        fields: {'cacheKey': task.cacheKey ?? '', 'kind': describeError(e)},
+        exception: e,
       );
-      if (resolved == null) {
-        _reportProgress(cacheKey, const ResolveFailedProgress());
+    } finally {
+      try {
+        await raf?.close();
+      } catch (_) {
+        // 忽略。
+      }
+      client.close(force: true);
+      task.client = null;
+      if (!task.downloadDone) {
+        task.downloadDone = true;
+        task.notify();
+      }
+      task.beginFinalize();
+      await task.waitReadersDrained();
+      if (!task.succeeded) {
+        try {
+          if (await task.partFile.exists()) await task.partFile.delete();
+        } catch (_) {
+          // 忽略。
+        }
+      }
+      if (identical(_cacheTasks[task.cacheId], task)) {
+        _cacheTasks.remove(task.cacheId);
+      }
+      task.markFinalized();
+      task.notify();
+    }
+  }
+
+  /// 整段请求：从缓存任务的 `.part` 边下边读给播放器。
+  ///
+  /// 任务在后台继续下载；播放器断开只是停止本次读取并释放读租约，
+  /// 不会取消任务。
+  Future<void> _streamTaskToResponse(
+    HttpRequest request,
+    _AudioCacheTask task,
+    _RemoteEntry entry,
+    File file,
+    String? cacheKey,
+    String contentType,
+    int total,
+    String? rawRange,
+  ) async {
+    if (!task.acquireReader()) {
+      await task.finalized;
+      if (await hasContent(file, minBytes: _minAudioBytes)) {
+        await _serveCachedFile(request, entry, file, cacheKey);
+        return;
+      }
+      final fallbackUrl = task.url ?? task.fallbackUrl;
+      if (fallbackUrl != null && fallbackUrl.isNotEmpty) {
+        await _proxyPassthrough(
+          request,
+          fallbackUrl,
+          task.headers ?? task.fallbackHeaders,
+          rawRange,
+        );
+      } else {
+        respondNotFound(request);
+      }
+      return;
+    }
+    RandomAccessFile? raf;
+    var released = false;
+    try {
+      try {
+        raf = await task.partFile.open(mode: FileMode.read);
+      } catch (_) {
+        // 任务已收尾（`.part` 被改名/删除），按正式缓存处理。
+        task.releaseReader();
+        released = true;
+        await _afterTaskReaderFallback(
+          request,
+          task,
+          file,
+          entry,
+          cacheKey,
+          rawRange,
+        );
+        return;
+      }
+      final response = request.response;
+      response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+      response.headers.set(HttpHeaders.contentTypeHeader, contentType);
+      response.headers.set(HttpHeaders.connectionHeader, 'close');
+      response.statusCode = HttpStatus.ok;
+      response.headers.contentLength = total;
+      var clientGone = false;
+      final closed = Completer<void>();
+      unawaited(
+        response.done.then(
+          (_) {
+            // 我们还没主动 close 时 done 就完成，说明客户端那头已断开。
+            clientGone = true;
+            if (!closed.isCompleted) closed.complete();
+          },
+          onError: (Object _) {
+            clientGone = true;
+            if (!closed.isCompleted) closed.complete();
+          },
+        ),
+      );
+      var readPos = 0;
+      try {
+        while (true) {
+          final available = task.downloadedBytes - readPos;
+          if (available > 0) {
+            final want = available > 64 * 1024 ? 64 * 1024 : available;
+            await raf.setPosition(readPos);
+            final data = await raf.read(want);
+            if (data.isEmpty) break;
+            readPos += data.length;
+            response.add(data);
+            continue;
+          }
+          if (task.downloadDone) break;
+          if (clientGone) break;
+          await Future.any<void>([task.nextChange(), closed.future]);
+        }
+      } catch (_) {
+        // 客户端断开 / 响应关闭，停止本次读取；任务继续。
+      }
+      try {
+        await raf.close();
+      } catch (_) {
+        // 忽略。
+      }
+      raf = null;
+      // 先释放读租约，任务才能完成 rename / 删除。
+      task.releaseReader();
+      released = true;
+      // 等任务真正收尾再关闭响应：保证客户端拿到 EOF 时正式缓存已落盘。
+      await task.archiveDone;
+      try {
+        await response.flush();
+        await response.close();
+      } catch (_) {
+        // 客户端已断开，忽略。
+      }
+    } finally {
+      try {
+        await raf?.close();
+      } catch (_) {
+        // 忽略。
+      }
+      if (!released) task.releaseReader();
+    }
+  }
+
+  /// 读租约获取失败或 `.part` 已不存在时的兜底：正式缓存 → 上游透传 → 404。
+  Future<void> _afterTaskReaderFallback(
+    HttpRequest request,
+    _AudioCacheTask task,
+    File file,
+    _RemoteEntry entry,
+    String? cacheKey,
+    String? rawRange,
+  ) async {
+    await task.archiveDone;
+    if (await hasContent(file, minBytes: _minAudioBytes)) {
+      await _serveCachedFile(request, entry, file, cacheKey);
+      return;
+    }
+    final fallbackUrl = task.url ?? task.fallbackUrl;
+    if (fallbackUrl != null && fallbackUrl.isNotEmpty) {
+      await _proxyPassthrough(
+        request,
+        fallbackUrl,
+        task.headers ?? task.fallbackHeaders,
+        rawRange,
+      );
+    } else {
+      respondNotFound(request);
+    }
+  }
+
+  /// 从 `.part` 读取已下载的 Range 区间并返回 206。
+  ///
+  /// 起点已下到就边下边读（缓存进度追上后继续），只有起点在超时内
+  /// 还没下到才返回 false，由调用方回退上游透传。
+  Future<bool> _servePartRange(
+    HttpRequest request,
+    _AudioCacheTask task,
+    File file,
+    int start,
+    int end,
+    int total,
+    String contentType,
+    String? cacheKey,
+    _RemoteEntry entry,
+    String? rawRange,
+  ) async {
+    if (!task.acquireReader()) {
+      await task.finalized;
+      if (await hasContent(file, minBytes: _minAudioBytes)) {
+        await _serveCachedFile(request, entry, file, cacheKey);
+        return true;
+      }
+      return false;
+    }
+    RandomAccessFile? raf;
+    try {
+      try {
+        raf = await task.partFile.open(mode: FileMode.read);
+      } catch (_) {
+        return false;
+      }
+      final response = request.response;
+      response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+      response.headers.set(HttpHeaders.contentTypeHeader, contentType);
+      response.headers.set(HttpHeaders.connectionHeader, 'close');
+      response.statusCode = HttpStatus.partialContent;
+      response.headers.set(
+        HttpHeaders.contentRangeHeader,
+        'bytes $start-$end/$total',
+      );
+      response.headers.contentLength = end - start + 1;
+      var clientGone = false;
+      final closed = Completer<void>();
+      unawaited(
+        response.done.then(
+          (_) {
+            // 我们还没主动 close 时 done 就完成，说明客户端那头已断开。
+            clientGone = true;
+            if (!closed.isCompleted) closed.complete();
+          },
+          onError: (Object _) {
+            clientGone = true;
+            if (!closed.isCompleted) closed.complete();
+          },
+        ),
+      );
+      var pos = start;
+      try {
+        while (pos <= end) {
+          final available = task.downloadedBytes - pos;
+          if (available > 0) {
+            final remaining = end + 1 - pos;
+            final want = available < remaining
+                ? (available > 64 * 1024 ? 64 * 1024 : available)
+                : (remaining > 64 * 1024 ? 64 * 1024 : remaining);
+            await raf.setPosition(pos);
+            final data = await raf.read(want);
+            if (data.isEmpty) break;
+            pos += data.length;
+            response.add(data);
+            continue;
+          }
+          if (task.downloadDone) break;
+          if (clientGone) break;
+          try {
+            await Future.any<void>([task.nextChange(), closed.future])
+                .timeout(_readTimeout);
+          } on TimeoutException {
+            break;
+          }
+        }
+      } catch (_) {
+        // 客户端断开，忽略。
+      }
+      try {
+        await response.flush();
+        await response.close();
+      } catch (_) {
+        // 客户端已断开，忽略。
+      }
+      return true;
+    } finally {
+      try {
+        await raf?.close();
+      } catch (_) {
+        // 忽略。
+      }
+      task.releaseReader();
+    }
+  }
+
+  /// 直接透传上游响应（不写盘）：用于不可缓存响应与 Range 等待超时回退。
+  Future<void> _proxyPassthrough(
+    HttpRequest request,
+    String url,
+    Map<String, String>? headers,
+    String? rawRange,
+  ) async {
+    final client = _newHttpClient();
+    try {
+      final upstreamRequest = await client.getUrl(Uri.parse(url));
+      applyHeaders(upstreamRequest, headers);
+      final raw = rawRange?.trim();
+      if (raw != null && raw.isNotEmpty && raw != 'bytes=0-') {
+        upstreamRequest.headers.set(HttpHeaders.rangeHeader, raw);
+      }
+      final upstream = await upstreamRequest.close();
+      if (_isLinkExpired(upstream.statusCode)) {
+        await upstream.drain<void>().catchError((_) {});
         respondNotFound(request);
         return;
       }
-      remoteUrl = resolved.url;
-      headers = resolved.headers;
-    }
-
-    var resolvedEntry = _RemoteEntry(
-      url: remoteUrl,
-      cacheId: entry.cacheId,
-      headers: headers,
-      // cacheKey 必须带上：_proxyAudio 靠它上报链接过期进度并回调
-      // onLinkExpired。漏传时 entry.cacheKey 恒为 null，两件事都不会发生。
-      cacheKey: cacheKey,
-    );
-    final expired = await _proxyAudio(request, resolvedEntry, file);
-    // 链接过期：就地淘汰缓存并重新取链（可能走兜底），对播放器透明。
-    if (expired && cacheKey != null) {
-      MediaLinkCache.instance?.remove(cacheKey);
-      final retried = await _resolveRemote(cacheKey);
-      if (retried == null) {
-        respondNotFound(request);
-        return;
-      }
-      resolvedEntry = _RemoteEntry(
-        url: retried.url,
-        cacheId: entry.cacheId,
-        headers: retried.headers,
-        cacheKey: cacheKey,
+      final response = request.response;
+      response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+      response.headers.set(HttpHeaders.connectionHeader, 'close');
+      response.headers.set(
+        HttpHeaders.contentTypeHeader,
+        upstream.headers.contentType?.toString() ?? guessAudioType(url),
       );
-      // 第二次仍过期就不再重试（避免死循环），直接让播放器拿到 404，
-      // 否则这条响应永远不会被关闭，iOS 上会不断泄漏文件句柄。
-      final expiredAgain = await _proxyAudio(request, resolvedEntry, file);
-      if (expiredAgain) {
-        MediaLinkCache.instance?.remove(cacheKey);
-        respondNotFound(request);
+      response.statusCode = upstream.statusCode;
+      final contentRange = upstream.headers.value(
+        HttpHeaders.contentRangeHeader,
+      );
+      if (contentRange != null) {
+        response.headers.set(HttpHeaders.contentRangeHeader, contentRange);
       }
+      if (upstream.contentLength >= 0) {
+        response.headers.contentLength = upstream.contentLength;
+      }
+      var clientGone = false;
+      unawaited(
+        response.done.catchError((Object _) {
+          clientGone = true;
+        }),
+      );
+      try {
+        await for (final chunk in upstream.timeout(_readTimeout)) {
+          if (clientGone) break;
+          response.add(chunk);
+        }
+      } catch (_) {
+        // 上游中断或客户端断开。
+      }
+      try {
+        await response.close();
+      } catch (_) {
+        // 客户端已断开，忽略。
+      }
+    } catch (e) {
+      AppLogger.instance.error(
+        LogModule.proxy,
+        '代理透传失败',
+        fields: {'host': hostOf(url), 'kind': describeError(e)},
+        exception: e,
+      );
+      try {
+        await request.response.close();
+      } catch (_) {
+        // 忽略。
+      }
+      respondNotFound(request);
+    } finally {
+      client.close(force: true);
     }
   }
 
@@ -1067,12 +1909,14 @@ class MediaProxyServer {
   /// 同一缓存键正在进行的取链。
   final Map<String, Future<ProxiedSource?>> _resolving = {};
 
-  /// 正在写盘中的缓存文件（按 cacheId 独占）。
+  /// 正在运行的独立缓存任务（按 cacheId 单飞）。
+  final Map<String, _AudioCacheTask> _cacheTasks = {};
+
+  /// 非零 Range 等待缓存追上目标位置的最长时间；超时则回退为上游透传。
   ///
-  /// 播放器 open 时常并发送多条请求（探测 + 拉流），若都去写同一个
-  /// `.downloading` 残片，内容会互相覆盖/交错，rename 后就是坏文件。
-  /// 这里只允许一个请求落盘，其余照常透传给客户端但不写盘。
-  final Set<String> _writingParts = {};
+  /// m4a/mp4 的 moov 在文件尾，播放器常对尾部发 Range；如果缓存慢，
+  /// 不能把请求无限挂住，超时直接让上游回该区间（不写盘）。
+  static const Duration _rangeWaitTimeout = Duration(seconds: 5);
 
   Future<ProxiedSource?> _doResolveRemote(String cacheKey) async {
     final track = _tracks[cacheKey];
@@ -1212,337 +2056,6 @@ class MediaProxyServer {
     final match = RegExp(r'bytes\s+(\d+)-').firstMatch(contentRange);
     if (match == null) return false;
     return int.tryParse(match.group(1)!) == expectedStart;
-  }
-
-  /// 把远端音频边转发给播放器边写盘。
-  ///
-  /// 缓存文件只认 `<cacheId>.audio`：下载过程写进**每次请求独有的**临时文件
-  /// （`<cacheId>.audio.downloading.<时间戳>.tmp`），确认收满后才原子改名为
-  /// 正式文件。因此半截内容永远不会被当成可播资源。
-  ///
-  /// 临时文件为什么必须每次唯一：播放器会并发发多条请求（`bytes=0-` 整段拉，
-  /// 外加若干条尾部 Range 找 FLAC 元数据）。早先所有请求共用一个
-  /// `.downloading`，区间请求清理时会把正在写的那份删掉，对方收尾 rename
-  /// 就报 `PathNotFoundException`，缓存永远建不起来。
-  ///
-  /// **只允许同一请求内续传，不允许跨请求复用旧残片**：请求开始时仍从头写，
-  /// 旧的 `.part` 会被覆盖；只有本次请求的流中途断开（超时 / 提前 EOF）时，
-  /// 才用已收字节数作为 `Range: bytes=<received>-` 起点重连，最多 3 次。
-  /// 这样既能让弱网下的长曲少断一次，又不会把上次残留的残片拼进来——后者
-  /// 能通过大小检查、能通过格式嗅探，却播两秒就 `Error decoding audio`。
-  Future<bool> _proxyAudio(
-    HttpRequest request,
-    _RemoteEntry entry,
-    File cacheFile,
-  ) async {
-    final client = _newHttpClient();
-    IOSink? sink;
-    // 下载中的临时文件。只有一个，同一时刻只有一个请求写它
-    // （由 _writingParts 保证），其余请求只透传不落盘。
-    final part = File('${cacheFile.path}.part');
-    try {
-      final rawRange = request.headers.value(HttpHeaders.rangeHeader)?.trim();
-      // `bytes=0-` 就是「从头整段拉」：不转发 Range，让上游返回 200 全量，
-      // 这样首次播放也能边播边存；真正的拖动（带具体区间）才原样透传。
-      final fullFromStart = rawRange == null || rawRange == 'bytes=0-';
-
-      HttpClientResponse upstream;
-      while (true) {
-        final upstreamRequest = await client.getUrl(Uri.parse(entry.url));
-        applyHeaders(upstreamRequest, entry.headers);
-        if (!fullFromStart) {
-          upstreamRequest.headers.set(HttpHeaders.rangeHeader, rawRange);
-        }
-        final upstreamWatch = Stopwatch()..start();
-        upstream = await upstreamRequest.close();
-        // 代理在这里才第一次拿到上游响应——冷启动时上游还要做 TLS 握手，
-        // 这段耗时决定了播放器等多久才看到响应头。之前完全没有这条记录，
-        // 只能靠「猜」判断是不是卡在这里。
-        AppLogger.instance.info(
-          LogModule.proxy,
-          '上游已响应',
-          fields: {
-            'status': '${upstream.statusCode}',
-            'host': hostOf(entry.url),
-            'contentLength': '${upstream.contentLength}',
-            'mime': upstream.headers.contentType?.mimeType ?? '',
-            'upstreamMs': '${upstreamWatch.elapsedMilliseconds}',
-          },
-        );
-
-        // 链接过期（签名失效）时上游不会给内容：交给调用方重取链接。
-        if (_isLinkExpired(upstream.statusCode)) {
-          await upstream.drain<void>();
-          AppLogger.instance.warn(
-            LogModule.proxy,
-            '播放链接已过期，准备重新取链',
-            fields: {'status': '${upstream.statusCode}'},
-          );
-          onLinkExpired?.call(entry.cacheKey, entry.cacheId);
-          if (entry.cacheKey != null) {
-            onResolveProgress?.call(
-              entry.cacheKey!,
-              const LinkExpiredProgress(),
-            );
-          }
-          // 此时还没开始写盘（临时文件在上游响应成功后才创建），无需清理。
-          // 上游连接必须彻底释放：iOS 上泄漏会迅速耗尽文件句柄。
-          client.close(force: true);
-          // 不关闭客户端响应：交给调用方重新取链后再写。
-          return true;
-        }
-        break;
-      }
-
-      final response = request.response;
-      final length = upstream.contentLength;
-      response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
-      // 同上：转发流也强制短连接，避免并发 Range 请求堆积句柄。
-      response.headers.set(HttpHeaders.connectionHeader, 'close');
-      final contentTypeHeader =
-          upstream.headers.contentType?.toString() ?? guessAudioType(entry.url);
-      response.headers.set(HttpHeaders.contentTypeHeader, contentTypeHeader);
-
-      response.statusCode = upstream.statusCode;
-      final contentRange = upstream.headers.value(
-        HttpHeaders.contentRangeHeader,
-      );
-      if (contentRange != null) {
-        response.headers.set(HttpHeaders.contentRangeHeader, contentRange);
-      }
-      if (length >= 0) response.headers.contentLength = length;
-
-      // 只有「完整 200、长度已知且看起来确实是音频」才落盘；
-      // 拖动产生的区间请求、错误页（text/html 等）一律只透传不缓存。
-      final mime = upstream.headers.contentType?.mimeType ?? '';
-      // 同一 cacheId 已有请求在写盘时，本次不写（避免并发写坏同一残片）。
-      final canWrite = _writingParts.add(entry.cacheId);
-      final cacheable =
-          canWrite &&
-          fullFromStart &&
-          upstream.statusCode == HttpStatus.ok &&
-          length >= _minAudioBytes &&
-          looksLikeAudio(mime);
-      // 只有完整 200 且长度已知的下载才允许在同一请求内续传；拖动请求
-      // （206 透传）不落盘也不续传。
-      final resumable = cacheable && length > 0;
-      if (cacheable) {
-        await cacheFile.parent.create(recursive: true);
-        // 从头写。此时已持有写盘独占，不会有第二个请求同时写这个文件。
-        sink = part.openWrite(mode: FileMode.write);
-      } else if (canWrite) {
-        // 本次没落盘（不是完整 200 / 非音频），释放独占，别挡住别人。
-        _writingParts.remove(entry.cacheId);
-      }
-
-      // 客户端中途断开（拖动、切歌）时，尽快停止拉取上游。
-      var clientGone = false;
-      unawaited(
-        response.done.catchError((Object _) {
-          clientGone = true;
-        }),
-      );
-      var received = 0;
-      var resumeAttempts = 0;
-      var current = upstream;
-
-      while (true) {
-        try {
-          await for (final chunk in current.timeout(_readTimeout)) {
-            if (clientGone) break;
-            received += chunk.length;
-            response.add(chunk);
-            sink?.add(chunk);
-          }
-        } catch (e) {
-          AppLogger.instance.debug(
-            LogModule.proxy,
-            '上游音频流中断',
-            fields: {
-              'cacheKey': entry.cacheKey ?? '',
-              'received': '$received',
-              'expected': '$length',
-              'kind': describeError(e),
-            },
-          );
-        }
-        if (clientGone) break;
-        if (received >= length) break;
-        if (!resumable || resumeAttempts >= _maxResumeRetries) break;
-
-        // 同一请求内续传：以已收字节数为 Range 起点重连，最多 3 次。
-        HttpClientResponse? next;
-        var fatal = false;
-        while (resumeAttempts < _maxResumeRetries) {
-          resumeAttempts++;
-          await Future<void>.delayed(_resumeBackoff * resumeAttempts);
-          if (clientGone) break;
-          try {
-            final resumeRequest = await client.getUrl(Uri.parse(entry.url));
-            applyHeaders(resumeRequest, entry.headers);
-            resumeRequest.headers.set(
-              HttpHeaders.rangeHeader,
-              'bytes=$received-',
-            );
-            final candidate = await resumeRequest.close().timeout(_readTimeout);
-            if (!isAcceptableResumeResponse(
-              statusCode: candidate.statusCode,
-              contentRange: candidate.headers.value(
-                HttpHeaders.contentRangeHeader,
-              ),
-              expectedStart: received,
-            )) {
-              await candidate.drain<void>().catchError((_) {});
-              AppLogger.instance.warn(
-                LogModule.proxy,
-                '续传响应不可用，放弃续传',
-                fields: {
-                  'cacheKey': entry.cacheKey ?? '',
-                  'status': '${candidate.statusCode}',
-                  'range':
-                      candidate.headers.value(HttpHeaders.contentRangeHeader) ??
-                      '',
-                  'expectedStart': '$received',
-                },
-              );
-              fatal = true;
-              break;
-            }
-            next = candidate;
-            break;
-          } catch (e) {
-            AppLogger.instance.warn(
-              LogModule.proxy,
-              '续传连接失败',
-              fields: {
-                'cacheKey': entry.cacheKey ?? '',
-                'attempt': '$resumeAttempts',
-                'kind': describeError(e),
-              },
-            );
-          }
-        }
-        if (fatal || next == null) break;
-        current = next;
-        AppLogger.instance.info(
-          LogModule.proxy,
-          '弱网断流，已续传',
-          fields: {
-            'cacheKey': entry.cacheKey ?? '',
-            'resumeFrom': '$received',
-            'attempt': '$resumeAttempts',
-            'expected': '$length',
-          },
-        );
-      }
-
-      await sink?.flush();
-      await sink?.close();
-      sink = null;
-      // 无论客户端是否断开都尝试收尾：半断（TCP 未 FIN）时若跳过 close，
-      // 这条响应会挂在 idleTimeout 之外迟迟不释放。
-      try {
-        await response.close();
-      } catch (_) {
-        // 客户端已断开时 close 可能抛，忽略。
-      }
-
-      if (cacheable) {
-        // 只有「客户端没断开 + 真的收满声明长度」才归档。
-        // 其余情况（切歌、拖动、上游提前断开）一律丢弃临时文件——
-        // 半截内容留在磁盘上只会变成下次播放的坏缓存。
-        final finished = isDownloadComplete(
-          clientGone: clientGone,
-          length: length,
-          received: received,
-        );
-        final duration = entry.cacheKey == null
-            ? null
-            : _tracks[entry.cacheKey]?.item.duration;
-        final suspectedTrial =
-            finished &&
-            looksLikeShortTrial(
-              received: received,
-              duration: duration,
-              expectedLength: length,
-            );
-        if (finished && !suspectedTrial) {
-          try {
-            // 先写临时名再原子改名：中途失败不会破坏已有的好缓存。
-            await part.rename(cacheFile.path);
-            // 记下真实 MIME，供本次进程内的透传响应使用。
-            // 不做持久化：本地命中时一律按文件内容嗅探，上游说什么不算数。
-            entry.contentType = upstream.headers.contentType?.toString();
-            try {
-              _cacheIndex?.touch(
-                entry.cacheId,
-                sizeBytes: await cacheFile.length(),
-                kind: 'audio',
-              );
-            } catch (_) {
-              // 索引更新失败不影响播放。
-            }
-            unawaited(enforceLimit());
-          } catch (e) {
-            AppLogger.instance.warn(
-              LogModule.storage,
-              '归档音频缓存失败',
-              fields: {'kind': describeError(e)},
-              exception: e,
-            );
-          }
-        } else {
-          // 没下完，或看起来是试听片段：立即删，绝不留到下次。
-          try {
-            if (await part.exists()) await part.delete();
-          } catch (_) {
-            // 忽略。
-          }
-          AppLogger.instance.debug(
-            LogModule.proxy,
-            suspectedTrial ? '疑似试听片段，不写入持久缓存' : '下载未完成，丢弃临时缓存',
-            fields: {
-              'cacheKey': entry.cacheKey ?? '',
-              'received': '$received',
-              'expected': '$length',
-              'clientGone': '$clientGone',
-              'suspectedTrial': '$suspectedTrial',
-            },
-          );
-        }
-      }
-    } catch (e) {
-      AppLogger.instance.error(
-        LogModule.proxy,
-        '代理音频失败',
-        fields: {
-          'host': hostOf(entry.url.isEmpty ? '' : entry.url),
-          'kind': describeError(e),
-        },
-        exception: e,
-      );
-      try {
-        await sink?.close();
-      } catch (_) {
-        // 忽略。
-      }
-      // 异常退出：临时文件同样不能留。
-      try {
-        if (await part.exists()) await part.delete();
-      } catch (_) {
-        // 忽略。
-      }
-      try {
-        await request.response.close();
-      } catch (_) {
-        // 忽略。
-      }
-    } finally {
-      // 释放写盘独占（无论成功/失败/客户端断开）。
-      _writingParts.remove(entry.cacheId);
-      client.close(force: true);
-    }
-    return false;
   }
 
   /// 这次上游拉取是否真的收全了，可以归档成正式缓存。
