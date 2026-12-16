@@ -97,13 +97,21 @@ class LibraryDatabase extends _$LibraryDatabase {
       if (from < 5) {
         await m.createTable(favorites);
         await m.createTable(playHistory);
-        await customStatement(
-          'INSERT OR IGNORE INTO favorites(track_id, position, created_at) '
-          'SELECT track_id, position, COALESCE(played_at, 0) '
-          'FROM library_entries WHERE kind = \'favorite\'',
-        );
-        await customStatement('DROP TABLE library_entries');
-        await customStatement('DROP TABLE listening_stats');
+        // library_entries 只在 v1–v4 存在，且之前失败的迁移可能已经把它
+        // 删掉了（后台连接上的迁移不是原子的，执行到一半的状态会留在库里），
+        // 回填与删表都必须先确认表存在，否则迁移抛异常 → runApp 不执行 →
+        // 启动白屏。
+        if (await _tableExists('library_entries')) {
+          await customStatement(
+            'INSERT OR IGNORE INTO favorites(track_id, position, created_at) '
+            'SELECT track_id, position, COALESCE(played_at, 0) '
+            'FROM library_entries WHERE kind = \'favorite\'',
+          );
+          await customStatement('DROP TABLE library_entries');
+        }
+        // listening_stats 只在 v4 存在：v3 直接升 v5 的库从未有过这张表
+        //（from < 4 的建表块已随 v5 重构移除），无条件 DROP 会把迁移炸掉。
+        await customStatement('DROP TABLE IF EXISTS listening_stats');
         // 旧队列快照里的曲目若不符合新格式（id 不是本地数字 id 等），丢弃该行。
         final queueRows = await customSelect(
           'SELECT position, track_json FROM playback_queue ORDER BY position',
@@ -132,6 +140,16 @@ class LibraryDatabase extends _$LibraryDatabase {
       }
     },
   );
+
+  /// 表是否存在。迁移要兼容「老版本没有这张表」与「上次迁移执行到一半
+  /// 留下的残留状态」两种情况，任何对旧表的读写前都先确认。
+  Future<bool> _tableExists(String name) async {
+    final rows = await customSelect(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+      variables: [Variable.withString(name)],
+    ).get();
+    return rows.isNotEmpty;
+  }
 
   Future<void> _createIndexes() async {
     // 精确匹配用的两条部分索引；sourceKey 是否为空决定查哪条。
