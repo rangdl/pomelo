@@ -53,6 +53,8 @@ const List<String> resettableSettingsKeys = [
   // ---- 缓存 ----
   'cacheLimitMb',
   'tlsPolicy',
+  'offlineLibraryEnabled',
+  'localLibraryPath',
 ];
 
 /// **不参与还原**的键及其原因（供 UI 提示与审查对照）。

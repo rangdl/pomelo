@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/logging/app_logger.dart';
 import '../../../shared/models/comment.dart';
+import '../../../shared/models/local_source.dart';
 import '../../../shared/models/lyric_candidate.dart';
 import '../../../shared/models/lyric_doc.dart';
 import '../../../shared/models/media_item.dart';
@@ -220,6 +221,32 @@ class PlayerActions {
     final cacheKey = _resolver.mediaKey(item);
     final proxy = MediaProxyServer.instance;
 
+    // 本地音乐库来源优先：曲目已归档过，直接让代理提供本地文件的 HTTP 地址
+    // （播放器与未来的 DLNA 都只认 HTTP）。本地文件缺失（被用户删了/移动了）
+    // 时退回常规流程，按其它来源重新取链。
+    final localUrl = _localSourceUrl(item, proxy);
+    if (localUrl != null) {
+      if (_gen.isStale(generation)) return;
+      try {
+        await _openSource(item, ResolvedSource(localUrl));
+        if (_gen.isStale(generation)) return;
+        _ref.read(playbackStageProvider.notifier).reset();
+        _onPlaybackSucceeded(item);
+        AppLogger.instance.info(
+          LogModule.playback,
+          '已发起播放（本地音乐库）',
+          fields: {..._resolver.trackFields(item)},
+          trace: trace,
+        );
+        unawaited(prefetchNext());
+        return;
+      } catch (e) {
+        if (_gen.isStale(generation)) return;
+        _reportPlayFailure(item, '$e', auto: auto);
+        return;
+      }
+    }
+
     // 代理可用时：只登记曲目、把虚拟地址交给播放器。
     // 「本地文件 → 链接缓存 → 取链 → 兜底」全部由代理在该请求内完成，
     // 播放器拿到的永远是一条本地地址，因此重播、预取都只需这一条路径。
@@ -352,33 +379,65 @@ class PlayerActions {
     return owner.isNotEmpty;
   }
 
+  /// 曲目在本地音乐库里已有归档文件时，返回代理提供的本地 HTTP 地址。
+  ///
+  /// 文件不存在（被用户删除/移动）时返回 null，调用方退回常规取链。
+  /// 本地来源挂在来源列表末尾、不改变首选来源 identity，所以这里按
+  /// [Track.sourceOfPlugin] 查找，而不是只看 [Track.primarySource]。
+  ///
+  /// [proxy.localFileUrl] 会同步 stat 文件并返回 null，所以文件缺失时
+  /// 这里自然得到 null，不会把不存在的路径交给播放器。
+  String? _localSourceUrl(Track item, MediaProxyServer? proxy) {
+    if (proxy == null) return null;
+    final local = item.sourceOfPlugin(kLocalPluginId);
+    if (local == null || local.id.isEmpty) return null;
+    return proxy.localFileUrl(local.id);
+  }
+
   /// 用已解析出的地址打开播放器（含本地代理登记与封面地址改写）。
   Future<void> _openSource(Track item, ResolvedSource source) async {
     final player = _ref.read(audioPlayerProvider);
     final proxyServer = MediaProxyServer.instance;
+    // 本地音乐库来源：resolver 返回的是文件系统路径（非 http），同样交给
+    // 代理转成 HTTP 地址再给播放器，播放器永远只连 127.0.0.1。
+    final isLocalFile =
+        source.sourceIdentity?.startsWith(kLocalIdentityPrefix) == true;
     // 虚拟路径（127.0.0.1 的 /stream/ 地址）已经由代理托管，不能再套一层。
     final alreadyProxied =
         proxyServer != null && source.url.startsWith(proxyServer.baseUrl);
     final proxy = (!alreadyProxied && _canProxy(source.url))
         ? proxyServer
         : null;
-    // 有本地服务就让播放器只连 127.0.0.1：取链、防盗链头、边播边存都在服务端。
-    // 缓存键按实际取链来源（兜底/跨来源时可能不是首选来源）+ 实际档位。
-    final keySource = _resolver.sourceByIdentity(item, source.sourceIdentity);
-    final streamUrl = proxy == null
-        ? source.url
-        : proxy.streamUrl(
-            _resolver.mediaKey(item, null, keySource, source.quality),
-            source.url,
-            source.headers,
-          );
+    String streamUrl;
+    if (isLocalFile && proxyServer != null) {
+      streamUrl =
+          proxyServer.localFileUrl(source.url) ??
+          (_canProxy(source.url)
+              ? proxyServer.streamUrl(
+                  _resolver.mediaKey(item),
+                  source.url,
+                  source.headers,
+                )
+              : source.url);
+    } else if (proxy == null) {
+      streamUrl = source.url;
+    } else {
+      // 有本地服务就让播放器只连 127.0.0.1：取链、防盗链头、边播边存都在服务端。
+      // 缓存键按实际取链来源（兜底/跨来源时可能不是首选来源）+ 实际档位。
+      final keySource = _resolver.sourceByIdentity(item, source.sourceIdentity);
+      streamUrl = proxy.streamUrl(
+        _resolver.mediaKey(item, null, keySource, source.quality),
+        source.url,
+        source.headers,
+      );
+    }
     // 封面只接受 http(s)：data: 内联图与本地路径交给系统媒体控件会取不到。
     final coverUri = isRemoteHttpUrl(item.artwork)
         ? Uri.tryParse(cachedArtworkUrl(item.artwork))
         : null;
     await player.open(
       streamUrl,
-      headers: proxy == null ? source.headers : null,
+      headers: (proxy == null && !isLocalFile) ? source.headers : null,
       meta: MediaMeta(
         id: item.identity.isNotEmpty ? item.identity : source.url,
         title: item.title.isEmpty ? '未知歌曲' : item.title,
@@ -388,6 +447,28 @@ class PlayerActions {
         duration: item.duration,
       ),
     );
+  }
+
+  /// 把本地音乐库来源同步进内存中的队列与当前曲目。
+  ///
+  /// 归档服务把本地来源写进数据库后回调这里：内存里的 `Track` 还是归档前
+  /// 的旧对象（没有本地来源），不同步的话下次重播/自动切歌还会按远端地址
+  /// 重新下载一遍，再触发一次归档。
+  ///
+  /// 匹配规则：同一本地 id 或同一 identity（播放中的曲目可能是入库前的
+  /// 未关联对象，`id == null`，只能按 identity 对上）。
+  void _syncLocalSource(String cacheKey, Track updated) {
+    final trackId = updated.id;
+    final identity = updated.identity;
+    if (trackId == null || identity.isEmpty) return;
+    bool matches(Track item) =>
+        item.id == trackId || (item.id == null && item.identity == identity);
+
+    _ref.read(playQueueProvider.notifier).replaceWhere(matches, (_) => updated);
+    final current = _ref.read(nowPlayingProvider);
+    if (current != null && matches(current)) {
+      _ref.read(nowPlayingProvider.notifier).set(updated);
+    }
   }
 
   /// 播放时把未入库曲目关联到媒体库，并回写队列与当前曲目。
@@ -401,8 +482,7 @@ class PlayerActions {
       _ref
           .read(playQueueProvider.notifier)
           .replaceWhere(
-            (queued) =>
-                queued.id == null && queued.identity == item.identity,
+            (queued) => queued.id == null && queued.identity == item.identity,
             (_) => saved,
           );
       // 回写当前曲目（用户已切歌则不覆盖）。
@@ -442,8 +522,9 @@ class PlayerActions {
 
   /// 把「真正开始播放」通知给来源插件，用于平台侧的最近收听/播放历史。
   Future<void> _reportPlay(Track item) async {
+    // 本地音乐库来源没有对应的真实插件，跳过。
     final pluginId = item.pluginId ?? '';
-    if (pluginId.isEmpty) return;
+    if (pluginId.isEmpty || pluginId == kLocalPluginId) return;
     try {
       final repo = await _ref.read(pluginRepositoryProvider.future);
       final plugin = repo.plugins.where((p) => p.id == pluginId).firstOrNull;
@@ -620,23 +701,17 @@ class PlayerActions {
   }
 
   /// 入队后异步关联媒体库，命中则替换队列项。
-  Future<void> _linkAppended(
-    List<Track> items, {
-    required bool append,
-  }) async {
+  Future<void> _linkAppended(List<Track> items, {required bool append}) async {
     final linked = await _linkQueueItems(items);
     if (linked.isEmpty) return;
     final identities = {for (final t in items) t.identity};
-    _ref
-        .read(playQueueProvider.notifier)
-        .replaceWhere(
-          (queued) =>
-              queued.id == null && identities.contains(queued.identity),
-          (queued) {
-            final hit = linked.where((t) => t.identity == queued.identity);
-            return hit.isEmpty ? queued : hit.first;
-          },
-        );
+    _ref.read(playQueueProvider.notifier).replaceWhere(
+      (queued) => queued.id == null && identities.contains(queued.identity),
+      (queued) {
+        final hit = linked.where((t) => t.identity == queued.identity);
+        return hit.isEmpty ? queued : hit.first;
+      },
+    );
   }
 
   /// 设为下一首播放。
@@ -1118,8 +1193,12 @@ class PlayerActions {
     final proxy = MediaProxyServer.instance;
     final viaProxy = proxy != null && _canProxyTrack(item);
 
+    // 本地音乐库归档文件：刷新就是重新用本地地址打开（文件缺失才走取链）。
+    final localUrl = _localSourceUrl(item, proxy);
     ResolvedSource source;
-    if (viaProxy) {
+    if (localUrl != null) {
+      source = ResolvedSource(localUrl);
+    } else if (viaProxy) {
       // 与正常播放走同一条路径：一次 open 虚拟地址，取链在代理内部完成。
       // 刷新后依然边播边存、依然能在下次直接命中本地缓存。
       source = ResolvedSource(
@@ -1351,6 +1430,7 @@ final playerActionsProvider = Provider<PlayerActions>((ref) {
         .read(consecutiveFailureLimitProvider)
         .value;
     proxy.onResolveFailuresExhausted = actions._onResolveFailuresExhausted;
+    proxy.onAudioArchived = actions._syncLocalSource;
     ref.listen(consecutiveFailureLimitProvider, (_, next) {
       proxy.consecutiveFailureLimit = next.value;
     });

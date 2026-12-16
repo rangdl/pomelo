@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:drift/drift.dart';
 
+import '../../../shared/models/local_source.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/models/track_source.dart';
 import '../../plugins/compat/track_adapter.dart';
@@ -116,16 +117,15 @@ class TrackLibraryRepository {
   }
 
   /// 历史列表（按曲目去重取最近一次，分页，每页 [limit] 条）。
-  Future<List<Track>> loadHistory({
-    int limit = 30,
-    int offset = 0,
-  }) async {
-    final rows = await _db.customSelect(
-      'SELECT track_id, MAX(played_at) AS last_played_at '
-      'FROM play_history GROUP BY track_id '
-      'ORDER BY last_played_at DESC, track_id DESC LIMIT ? OFFSET ?',
-      variables: [Variable.withInt(limit), Variable.withInt(offset)],
-    ).get();
+  Future<List<Track>> loadHistory({int limit = 30, int offset = 0}) async {
+    final rows = await _db
+        .customSelect(
+          'SELECT track_id, MAX(played_at) AS last_played_at '
+          'FROM play_history GROUP BY track_id '
+          'ORDER BY last_played_at DESC, track_id DESC LIMIT ? OFFSET ?',
+          variables: [Variable.withInt(limit), Variable.withInt(offset)],
+        )
+        .get();
     final out = <Track>[];
     for (final row in rows) {
       final track = await loadTrack(row.read<int>('track_id'));
@@ -144,19 +144,74 @@ class TrackLibraryRepository {
     required String sourceId,
   }) async {
     if (pluginId.isEmpty || sourceId.isEmpty) return;
-    final existing = await (_db.select(
-      _db.trackSources,
-    )..where((s) => s.trackId.equals(trackId) & s.pluginId.equals(pluginId)))
-        .get();
+    final existing =
+        await (_db.select(_db.trackSources)..where(
+              (s) => s.trackId.equals(trackId) & s.pluginId.equals(pluginId),
+            ))
+            .get();
     if (existing.isNotEmpty) return;
-    final count = existing.length;
+    // 优先级要排在该曲目全部来源之后，不能只数同插件行数。
+    final total = await (_db.select(
+      _db.trackSources,
+    )..where((s) => s.trackId.equals(trackId))).get();
     await _insertSource(
       trackId,
       TrackSource(id: sourceId, pluginId: pluginId, sourceKey: sourceKey),
       MatchKind.exact,
       0,
-      count,
+      total.length,
     );
+  }
+
+  /// 给曲目追加（或更新）一条本地音乐库来源，返回曲目是否存在。
+  ///
+  /// 「边听边存」归档成功后调用：本地来源挂在 `track_sources` 末尾，
+  /// **不改变首选来源**——`Track.identity` 取自首选来源，收藏键、播放器
+  /// `_loadedId`、队列关联都依赖它；如果本地来源抢占首位，同一首歌在归档
+  /// 前后的身份就变了，收藏与播放进度会全部对不上。
+  ///
+  /// 同一曲目已有本地来源时更新其路径（重新归档 / 换音质后文件变了），
+  /// 不重复插入。
+  Future<bool> attachLocalSource(
+    int trackId, {
+    required String pluginId,
+    required String sourceId,
+  }) async {
+    if (trackId <= 0 || pluginId.isEmpty || sourceId.isEmpty) return false;
+    final track = await loadTrack(trackId);
+    if (track == null) return false;
+    final rows =
+        await (_db.select(_db.trackSources)
+              ..where(
+                (s) => s.trackId.equals(trackId) & s.pluginId.equals(pluginId),
+              )
+              ..orderBy([(s) => OrderingTerm.asc(s.priority)]))
+            .get();
+    if (rows.isNotEmpty) {
+      // 已有本地来源：只更新 sourceId（归档文件路径），保留原优先级。
+      await (_db.update(_db.trackSources)
+            ..where((s) => s.id.equals(rows.first.id)))
+          .write(TrackSourcesCompanion(sourceId: Value(sourceId)));
+      return true;
+    }
+    // 排在全部现有来源之后；优先用已有最大 priority + 1，避免手工数据
+    // 里 priority 不连续时出现并列。
+    final maxPriority = await _db
+        .customSelect(
+          'SELECT COALESCE(MAX(priority), -1) AS m FROM track_sources '
+          'WHERE track_id = ?',
+          variables: [Variable.withInt(trackId)],
+        )
+        .map((r) => r.read<int>('m'))
+        .getSingle();
+    await _insertSource(
+      trackId,
+      TrackSource(id: sourceId, pluginId: pluginId),
+      MatchKind.exact,
+      0,
+      maxPriority + 1,
+    );
+    return true;
   }
 
   /// 按来源 identity 查本地曲目 id（与入库精确匹配同规则）。
@@ -165,7 +220,9 @@ class TrackLibraryRepository {
     final key = source.sourceKey;
     final query = _db.select(_db.trackSources);
     if (key != null && key.isNotEmpty) {
-      query.where((t) => t.sourceKey.equals(key) & t.sourceId.equals(source.id));
+      query.where(
+        (t) => t.sourceKey.equals(key) & t.sourceId.equals(source.id),
+      );
     } else {
       final pluginId = source.pluginId ?? '';
       if (pluginId.isEmpty) return null;
@@ -508,6 +565,9 @@ class TrackLibraryRepository {
 
       final target = track.trackSources.where((s) => s.identity == identity);
       if (target.isEmpty) return false;
+      // 本地音乐库来源不参与「切换首选来源」：它始终追加在末尾，置顶会
+      // 改变 Track.identity（与「本地来源不改变 identity」的约定冲突）。
+      if (target.any((s) => s.pluginId == kLocalPluginId)) return false;
       if (track.primarySource?.identity == identity) return false;
 
       // 目标置 0，其余按原顺序顺延。
@@ -570,8 +630,9 @@ class TrackLibraryRepository {
       _db.favorites,
     )..where((f) => f.trackId.equals(id))).getSingleOrNull();
     if (existing != null) {
-      await (_db.delete(_db.favorites)..where((f) => f.trackId.equals(id)))
-          .go();
+      await (_db.delete(
+        _db.favorites,
+      )..where((f) => f.trackId.equals(id))).go();
       return false;
     }
     await addFavorite(track);
@@ -579,8 +640,9 @@ class TrackLibraryRepository {
   }
 
   Future<void> removeFavorite(int trackId) async {
-    await (_db.delete(_db.favorites)..where((f) => f.trackId.equals(trackId)))
-        .go();
+    await (_db.delete(
+      _db.favorites,
+    )..where((f) => f.trackId.equals(trackId))).go();
   }
 
   Future<void> clearFavorites() async {
@@ -661,14 +723,18 @@ class TrackLibraryRepository {
       now.month,
       now.day,
     ).subtract(Duration(days: days - 1));
-    final rows = await _db.customSelect(
-      'SELECT played_at, track_id, listened_ms, valid_play FROM play_history '
-      'WHERE played_at >= ? ORDER BY played_at ASC',
-      variables: [Variable.withInt(cutoff.millisecondsSinceEpoch)],
-    ).get();
+    final rows = await _db
+        .customSelect(
+          'SELECT played_at, track_id, listened_ms, valid_play FROM play_history '
+          'WHERE played_at >= ? ORDER BY played_at ASC',
+          variables: [Variable.withInt(cutoff.millisecondsSinceEpoch)],
+        )
+        .get();
     final merged = <String, ListeningDayBucket>{};
     for (final row in rows) {
-      final at = DateTime.fromMillisecondsSinceEpoch(row.read<int>('played_at'));
+      final at = DateTime.fromMillisecondsSinceEpoch(
+        row.read<int>('played_at'),
+      );
       final day = dayKeyOf(at);
       final trackId = row.read<int>('track_id');
       final playedMs = row.read<int>('listened_ms');
@@ -683,8 +749,7 @@ class TrackLibraryRepository {
         lastPlayedAt: at.millisecondsSinceEpoch,
       );
     }
-    final list = merged.values.toList()
-      ..sort((a, b) => a.day.compareTo(b.day));
+    final list = merged.values.toList()..sort((a, b) => a.day.compareTo(b.day));
     return list;
   }
 

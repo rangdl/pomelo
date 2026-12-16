@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/media/media_contract.dart';
+import '../../../shared/models/local_source.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/models/track_source.dart';
 import '../../../shared/ui/duration_fmt.dart';
@@ -372,11 +373,19 @@ bool canShowComments(WidgetRef ref, Track item) {
 /// 没有 key 时退回插件 id。
 String _sourceLabel(TrackSource? source) {
   if (source == null) return '未知来源';
+  if (source.pluginId == kLocalPluginId) return '本地音乐库';
   final key = source.sourceKey;
   if (key != null && key.isNotEmpty) return key;
   final plugin = source.pluginId;
   return (plugin == null || plugin.isEmpty) ? '未知来源' : plugin;
 }
+
+/// 可切换的远端播放来源：本地音乐库来源不是「另一个音源」，不能拿来切换
+/// 首选来源（会把本地路径置顶并改变 `Track.identity`），这里排除。
+List<TrackSource> _switchableSources(Track track) => [
+  for (final source in track.trackSources)
+    if (source.pluginId != kLocalPluginId) source,
+];
 
 /// 右上角「更多」：从底部弹出的操作面板。
 ///
@@ -423,8 +432,8 @@ void showMoreSheet(
             showVolumeSheet(context, player);
           },
         ),
-        // 同一首歌有多个来源时才出现。来源由本地媒体库记录，切换会重播。
-        if (current != null && current.trackSources.length > 1)
+        // 同一首歌有多个远端来源时才出现。来源由本地媒体库记录，切换会重播。
+        if (current != null && _switchableSources(current).length > 1)
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.swap_horiz_rounded),
@@ -438,7 +447,7 @@ void showMoreSheet(
                 title: '播放来源',
                 current: track.identity,
                 options: [
-                  for (final source in track.trackSources)
+                  for (final source in _switchableSources(track))
                     SelectionOption(
                       value: source.identity,
                       label: _sourceLabel(source),

@@ -24,6 +24,7 @@ import 'features/plugins/domain/fallback_chain.dart';
 import 'features/plugins/presentation/plugin_providers.dart';
 import 'features/plugins/runtime/pomelo_plugin_runtime.dart';
 import 'features/library/data/database.dart';
+import 'features/library/data/local_archive_service.dart';
 import 'features/library/data/track_library_repository.dart';
 import 'features/plugins/presentation/library_providers.dart';
 import 'shared/logging/app_logger.dart';
@@ -35,6 +36,7 @@ import 'shared/settings/cache_limit.dart';
 import 'shared/settings/equalizer.dart';
 import 'shared/settings/nav_animation.dart';
 import 'shared/settings/nav_bar_style.dart';
+import 'shared/settings/offline_library.dart';
 import 'shared/settings/playback_resilience.dart';
 import 'shared/settings/settings_store.dart';
 import 'shared/settings/theme_color.dart';
@@ -148,6 +150,19 @@ Future<void> main() async {
       // 用户选择放宽证书校验时，启动即按该策略新建连接。
       MediaProxyServer.instance?.allowInvalidCertificate =
           initialTlsPolicy.allowInvalidCertificate;
+      // 「边听边存」：完整缓存归档进本地音乐库（写标签 → 复制到用户目录 →
+      // 入库本地来源 → 延迟删除缓存）。开关关闭时不认领，缓存保持原行为。
+      final archiveService = LocalArchiveService(
+        repo: libraryRepo,
+        proxy: MediaProxyServer.instance!,
+        isEnabled: () =>
+            settingsStore.read<bool>(kOfflineLibraryEnabledKey) ?? false,
+        // 每次归档时按当前设置解析目录，设置页改了存储位置立即生效。
+        resolveDirectory: () => resolveLocalLibraryDirectory(
+          customPath: settingsStore.read<String>(kLocalLibraryPathKey),
+        ),
+      );
+      MediaProxyServer.instance?.onAudioCached = archiveService.claim;
       // 把具体实现注入 shared 层的约定钩子：shared 不认识代理类，
       // 但设置项变更要能立刻作用到代理上。
       artworkUrlRewriter = rewriteArtworkUrl;

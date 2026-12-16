@@ -11,6 +11,8 @@ dependencies:
   # 之前只是 image 包带进来的传递依赖，这里提升为直接依赖。
   archive: ^4.7.1
   audio_service: ^0.18.19
+  # 音频标签写入（归档进本地库时写 title/artist/album/封面）。
+  audiotags: ^1.4.5
   # Windows 的系统媒体控制（SMTC）实现。audio_service 自身不含 Windows 平台
   # 实现，没有它时 BaseAudioHandler 在 Windows 上只是空转：媒体键、系统播放
   # 控制中心、任务栏媒体卡片全部无效。包内 vendored，改动点见其 README。

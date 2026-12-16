@@ -58,6 +58,11 @@
 	<array>
 		<string>audio</string>
 	</array>
+	<!-- 本地音乐库：让 Documents 目录在「文件」App 中可见、可导入导出。 -->
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>

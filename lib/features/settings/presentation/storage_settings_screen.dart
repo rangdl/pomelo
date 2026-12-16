@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import '../../../shared/layout/window_class.dart';
 import '../../../shared/media/media_contract.dart';
 import '../../../shared/settings/cache_limit.dart';
+import '../../../shared/settings/offline_library.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
@@ -18,6 +22,15 @@ final cacheUsageProvider = FutureProvider.autoDispose<MediaCacheUsage>((
   final hooks = mediaRuntimeHooks;
   if (hooks == null) return MediaCacheUsage.empty;
   return hooks.readUsage();
+});
+
+/// 本地音乐库实际目录（自定义优先，否则平台默认目录）。
+final localLibraryDirectoryProvider = FutureProvider.autoDispose<String>((
+  ref,
+) async {
+  final custom = ref.watch(localLibraryPathProvider);
+  final dir = await resolveLocalLibraryDirectory(customPath: custom);
+  return dir.path;
 });
 
 /// 存储设置：缓存占用 / 上限 / 数据目录，以及各项缓存清理。
@@ -37,6 +50,8 @@ class _StorageSettingsScreenState extends ConsumerState<StorageSettingsScreen> {
   Widget build(BuildContext context) {
     final cacheLimit = ref.watch(cacheLimitProvider);
     final cacheUsage = ref.watch(cacheUsageProvider);
+    final offlineEnabled = ref.watch(offlineLibraryEnabledProvider);
+    final localLibraryDir = ref.watch(localLibraryDirectoryProvider);
     final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
@@ -82,6 +97,33 @@ class _StorageSettingsScreenState extends ConsumerState<StorageSettingsScreen> {
                   title: '数据目录',
                   subtitle: '查看配置与缓存所在位置',
                   onTap: _showDataDir,
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.xl),
+            const SectionHeader('边听边存'),
+            GroupCard(
+              children: [
+                SettingsItem(
+                  icon: Icons.save_alt_rounded,
+                  title: '边听边存',
+                  subtitle: offlineEnabled ? '开启：缓存完整后自动存入本地音乐库' : '关闭',
+                  showChevron: false,
+                  trailing: Switch(
+                    value: offlineEnabled,
+                    onChanged: (v) => _setOfflineEnabled(v),
+                  ),
+                  onTap: () => _setOfflineEnabled(!offlineEnabled),
+                ),
+                SettingsItem(
+                  icon: Icons.folder_rounded,
+                  title: '存储位置',
+                  subtitle: localLibraryDir.when(
+                    data: (path) => path,
+                    loading: () => '读取中…',
+                    error: (_, _) => '读取失败',
+                  ),
+                  onTap: _showLocalLibraryDir,
                 ),
               ],
             ),
@@ -164,6 +206,86 @@ class _StorageSettingsScreenState extends ConsumerState<StorageSettingsScreen> {
           : Icon(Icons.delete_outline_rounded, color: scheme.error),
       onTap: busy ? null : () => _clearCache(key, label, action),
     );
+  }
+
+  Future<void> _setOfflineEnabled(bool value) async {
+    await ref.read(offlineLibraryEnabledProvider.notifier).set(value);
+    if (!mounted) return;
+    if (value) {
+      TopToast.success('已开启边听边存，完整缓存会自动存入本地音乐库');
+    }
+  }
+
+  Future<void> _showLocalLibraryDir() async {
+    final custom = ref.read(localLibraryPathProvider);
+    final dir = await resolveLocalLibraryDirectory(customPath: custom);
+    if (!mounted) return;
+    // iOS 没有系统目录选择器（file_selector 未实现 getDirectoryPath），
+    // 且默认 Documents 已可在「文件」App 中访问，不提供自定义入口。
+    final canPick = !Platform.isIOS;
+    await showAppModal<void>(
+      context: context,
+      title: '本地音乐库位置',
+      body: (ctx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SelectableText(dir.path),
+          const SizedBox(height: AppSpacing.md),
+          Text(
+            custom == null ? '当前使用默认位置' : '当前使用自定义位置',
+            style: TextStyle(
+              fontSize: AppText.rowSubtitle,
+              color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+      actions: (ctx) => [
+        if (canPick)
+          TextButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await _pickLocalLibraryDir();
+            },
+            child: const Text('更改位置'),
+          ),
+        if (custom != null)
+          TextButton(
+            onPressed: () async {
+              await ref.read(localLibraryPathProvider.notifier).set(null);
+              ref.invalidate(localLibraryDirectoryProvider);
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
+            child: const Text('恢复默认'),
+          ),
+        TextButton(
+          onPressed: () async {
+            await Clipboard.setData(ClipboardData(text: dir.path));
+            if (ctx.mounted) Navigator.pop(ctx);
+          },
+          child: const Text('复制路径'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('关闭'),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _pickLocalLibraryDir() async {
+    final current = await resolveLocalLibraryDirectory(
+      customPath: ref.read(localLibraryPathProvider),
+    );
+    final picked = await getDirectoryPath(
+      initialDirectory: current.path,
+      confirmButtonText: '选择此目录',
+    );
+    if (picked == null || picked.trim().isEmpty) return;
+    await ref.read(localLibraryPathProvider.notifier).set(picked);
+    ref.invalidate(localLibraryDirectoryProvider);
+    if (mounted) TopToast.success('已更新本地音乐库位置');
   }
 
   Future<void> _showDataDir() async {

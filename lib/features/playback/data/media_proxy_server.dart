@@ -34,6 +34,7 @@ class _RemoteEntry {
     this.contentType,
     this.localOnly = false,
     this.cacheKey,
+    this.localPath,
   }) : lastUsed = DateTime.now();
 
   final String url;
@@ -51,6 +52,13 @@ class _RemoteEntry {
 
   /// 曲目缓存键（新式虚拟路径才有，用于淘汰链接缓存 / 上报进度）。
   final String? cacheKey;
+
+  /// 本地音乐库归档文件的绝对路径。
+  ///
+  /// 「边听边存」把缓存归档进用户目录后，播放器仍然只认 127.0.0.1 的代理
+  /// 地址（以后 DLNA 也需要 HTTP 源），由代理直接读这个文件提供 Range 服务。
+  /// 与 [cacheId] 二选一：非空时优先读它。
+  final String? localPath;
 
   /// 最近一次被请求的时间（LRU 淘汰用）。
   DateTime lastUsed;
@@ -728,6 +736,171 @@ class MediaProxyServer {
   /// 缓存命中情况回调（用于 UI 上报「加载缓存」等文案）。
   void Function(String cacheKey, MediaCacheHit hit)? onCacheHit;
 
+  /// 音频完整落盘（或被命中）时的归档认领回调（「边听边存」用）。
+  ///
+  /// 返回 `true` 表示上层已认领：会把文件写标签、移入本地音乐库并删除
+  /// 缓存副本。返回 `false`（例如开关关闭、找不到曲目）时代理保持原行为。
+  ///
+  /// 同一缓存文件只认领一次；认领失败（返回 false）不记已认领，之后还有
+  /// 机会再触发（例如用户随后打开了开关）。
+  bool Function(
+    String cacheKey,
+    String cacheId,
+    File audioFile,
+    String? contentType,
+  )?
+  onAudioCached;
+
+  /// 已认领归档的 cacheId（避免每次 Range 请求都重复触发）。
+  final Set<String> _archiveClaimed = {};
+
+  /// 音频归档成功后的回调（「边听边存」用）。
+  ///
+  /// 归档服务把本地来源写进媒体库后，把最新的曲目实体传回来；播放层据此
+  /// 刷新内存中的队列与当前曲目，避免下次重播时还拿着没有本地来源的旧对象
+  /// 重新下载一遍。
+  void Function(String cacheKey, Track track)? onAudioArchived;
+
+  /// 释放归档认领标记（归档失败时由归档服务调用，允许下次请求重试）。
+  void releaseArchiveClaim(String cacheId) {
+    _archiveClaimed.remove(cacheId);
+  }
+
+  /// 尝试触发归档认领。
+  void _maybeClaimArchive(
+    String? cacheKey,
+    String cacheId,
+    File file,
+    String? contentType,
+  ) {
+    final handler = onAudioCached;
+    if (handler == null || cacheKey == null || cacheKey.isEmpty) return;
+    if (!_archiveClaimed.add(cacheId)) return;
+    var claimed = false;
+    try {
+      claimed = handler(cacheKey, cacheId, file, contentType);
+    } catch (e) {
+      AppLogger.instance.warn(
+        LogModule.storage,
+        '音频归档认领回调失败，保留缓存',
+        fields: {'cacheKey': cacheKey, 'kind': describeError(e)},
+        exception: e,
+      );
+    }
+    if (!claimed) _archiveClaimed.remove(cacheId);
+  }
+
+  /// 按缓存键取代理登记时的曲目（归档入库用）。
+  Track? trackForCacheKey(String cacheKey) => _tracks[cacheKey]?.item;
+
+  /// 等该缓存文件的活跃读取全部结束（写标签 / 移动文件前调用）。
+  Future<void> waitAudioIdle(String cacheId) async {
+    final task = _cacheTasks[cacheId];
+    if (task != null) await task.archiveDone;
+    await _audioReaders(cacheId);
+  }
+
+  /// 把 `/stream/<token>` 对应的缓存条目改指向归档后的本地文件。
+  ///
+  /// 归档会把缓存文件移进本地音乐库；正在播放的播放器后续 seek 仍会请求
+  /// 原来那条 `/stream/<token>` 地址，若不改指向就会 404。改指向后同一
+  /// token 继续由本地归档文件提供 Range 服务。
+  void switchToLocalFile(String cacheKey, String localPath) {
+    final token = _hash(cacheKey);
+    final existing = _entries[token];
+    if (existing == null) return;
+    _entries[token] = _RemoteEntry(
+      url: '',
+      cacheId: existing.cacheId,
+      contentType: existing.contentType,
+      localOnly: true,
+      cacheKey: cacheKey,
+      localPath: localPath,
+    );
+  }
+
+  /// 延迟删除已归档的音频缓存副本（「边听边存」用）。
+  ///
+  /// 归档回调把缓存文件移进本地库后，如果此刻播放器还在读这个文件（正在
+  /// 播放的那一首），立刻删会打断当前播放。这里等该 cacheId 的活跃读取
+  /// 全部结束后再删；没有活跃读取时立即删。
+  ///
+  /// 删除后同步更新缓存索引，保证「缓存占用」立刻反映实际磁盘占用。
+  Future<void> deleteCachedAudioWhenIdle(String cacheId) async {
+    final file = _audioFile(cacheId);
+    final task = _cacheTasks[cacheId];
+    if (task != null) {
+      // 任务还在收尾时等它彻底结束，避免和 rename / 清理抢同一个文件。
+      await task.archiveDone;
+    }
+    await _audioReaders(cacheId);
+    try {
+      if (await file.exists()) await file.delete();
+      final part = File('${file.path}.part');
+      final meta = File('${part.path}.meta');
+      if (await part.exists()) await part.delete();
+      if (await meta.exists()) await meta.delete();
+    } catch (e) {
+      AppLogger.instance.warn(
+        LogModule.storage,
+        '删除已归档的音频缓存副本失败',
+        fields: {'cacheId': cacheId, 'kind': describeError(e)},
+      );
+    }
+    _cacheIndex?.remove(cacheId);
+    await _cacheIndex?.flushNow();
+  }
+
+  /// 活跃读取计数：同一缓存文件被多个 Range / 整段请求同时读时累计。
+  final Map<String, int> _activeAudioReaders = {};
+  final Map<String, List<Completer<void>>> _audioReaderWaiters = {};
+
+  void _enterAudioRead(String cacheId) {
+    _activeAudioReaders[cacheId] = (_activeAudioReaders[cacheId] ?? 0) + 1;
+  }
+
+  void _leaveAudioRead(String cacheId) {
+    final left = (_activeAudioReaders[cacheId] ?? 1) - 1;
+    if (left > 0) {
+      _activeAudioReaders[cacheId] = left;
+      return;
+    }
+    _activeAudioReaders.remove(cacheId);
+    final waiters = _audioReaderWaiters.remove(cacheId);
+    if (waiters == null) return;
+    for (final waiter in waiters) {
+      if (!waiter.isCompleted) waiter.complete();
+    }
+  }
+
+  Future<void> _audioReaders(String cacheId) async {
+    while ((_activeAudioReaders[cacheId] ?? 0) > 0) {
+      final completer = Completer<void>();
+      (_audioReaderWaiters[cacheId] ??= []).add(completer);
+      await completer.future;
+    }
+  }
+
+  /// 为本地音乐库里的音频文件登记一个代理地址。
+  ///
+  /// 返回 null 表示文件不存在或代理不可用。同一路径复用同一个 token，
+  /// 播放器重播时地址稳定。
+  String? localFileUrl(String path) {
+    if (path.isEmpty) return null;
+    final file = File(path);
+    if (!_hasContentSync(file)) return null;
+    final token = _hash('localfile:$path');
+    _entries[token] = _RemoteEntry(
+      url: '',
+      cacheId: token,
+      contentType: null,
+      localOnly: true,
+      localPath: path,
+    );
+    _pruneEntries();
+    return '$baseUrl/$_secret/local/$token';
+  }
+
   /// 为「已完整落盘的音频」登记一个不依赖远端地址的本地地址。
   ///
   /// 远端链接通常几分钟就失效；音频文件却按「曲目+音质」稳定存在磁盘上。
@@ -764,7 +937,7 @@ class MediaProxyServer {
   Future<String> _localContentType(_RemoteEntry entry) async {
     final sniffed = await _sniffCachedAudioType(entry.cacheId);
     if (sniffed != null) return sniffed;
-    return entry.contentType ?? guessAudioType(entry.url);
+    return entry.contentType ?? guessAudioType(entry.localPath ?? entry.url);
   }
 
   /// 读缓存文件的头部判定真实格式；认不出返回 null。
@@ -775,6 +948,16 @@ class MediaProxyServer {
   Future<String?> _sniffCachedAudioType(String cacheId) async {
     try {
       final file = _audioFile(cacheId);
+      if (!await file.exists()) return null;
+      return await _sniffAudioFile(file);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 嗅探任意音频文件（缓存文件或本地音乐库归档文件）的真实格式。
+  Future<String?> _sniffAudioFile(File file) async {
+    try {
       if (!await file.exists()) return null;
       final raf = await file.open();
       try {
@@ -1052,6 +1235,22 @@ class MediaProxyServer {
     bool localOnly = false,
     String? cacheKey,
   }) async {
+    // 0) 本地音乐库归档文件：直接读用户目录里的文件，不碰缓存与网络。
+    final localPath = entry.localPath;
+    if (localPath != null && localPath.isNotEmpty) {
+      final localFile = File(localPath);
+      if (await hasContent(localFile, minBytes: _minAudioBytes)) {
+        await _serveLocalFile(request, localFile, cacheKey);
+        return;
+      }
+      AppLogger.instance.warn(
+        LogModule.proxy,
+        '本地音乐库文件不存在，返回 404',
+        fields: {'cacheKey': cacheKey ?? '', 'path': localPath},
+      );
+      respondNotFound(request);
+      return;
+    }
     final file = _audioFile(entry.cacheId);
     // 1) 已完整落盘的音频：直接读盘，不碰网络也不取链。
     if (await hasContent(file, minBytes: _minAudioBytes)) {
@@ -1173,6 +1372,28 @@ class MediaProxyServer {
     }
   }
 
+  /// 读本地音乐库归档文件并响应（支持 Range）。
+  Future<void> _serveLocalFile(
+    HttpRequest request,
+    File file,
+    String? cacheKey,
+  ) async {
+    onCacheHit?.call(cacheKey ?? '', MediaCacheHit.file);
+    _reportProgress(cacheKey, const CacheFileProgress());
+    final contentType =
+        await _sniffAudioFile(file) ?? guessAudioType(file.path);
+    // 本地归档文件不走缓存副本删除，但统一登记活跃读取，便于后续扩展
+    // （例如用户手动删除归档文件时等待读取结束）。用文件路径作键，避免
+    // 无 cacheKey 时全部落到同一个 `local:` 键上。
+    final readerKey = 'local:${file.path}';
+    _enterAudioRead(readerKey);
+    try {
+      await _serveFile(request, file, contentType: contentType);
+    } finally {
+      _leaveAudioRead(readerKey);
+    }
+  }
+
   /// 读正式缓存文件并响应（含命中日志与进度上报）。
   Future<void> _serveCachedFile(
     HttpRequest request,
@@ -1191,17 +1412,27 @@ class MediaProxyServer {
     }
     onCacheHit?.call(cacheKey ?? '', MediaCacheHit.file);
     _reportProgress(cacheKey, const CacheFileProgress());
-    final contentType = await _localContentType(entry);
-    AppLogger.instance.info(
-      LogModule.proxy,
-      '音频命中本地文件',
-      fields: {
-        'bytes': '${await file.length()}',
-        'cacheKey': cacheKey ?? '',
-        'contentType': contentType,
-      },
-    );
-    await _serveFile(request, file, contentType: contentType);
+    // 先登记活跃读取再触发归档认领：归档成功后要删缓存副本，必须等这次
+    // 响应读完，否则刚触发就删会让当前请求读不到文件（尤其 Windows）。
+    _enterAudioRead(entry.cacheId);
+    try {
+      // 命中已存在的完整缓存也触发归档认领：上次归档可能因开关关闭/失败
+      // 没完成，用户这次打开了开关就能直接入库，不必重新下载。
+      _maybeClaimArchive(cacheKey, entry.cacheId, file, entry.contentType);
+      final contentType = await _localContentType(entry);
+      AppLogger.instance.info(
+        LogModule.proxy,
+        '音频命中本地文件',
+        fields: {
+          'bytes': '${await file.length()}',
+          'cacheKey': cacheKey ?? '',
+          'contentType': contentType,
+        },
+      );
+      await _serveFile(request, file, contentType: contentType);
+    } finally {
+      _leaveAudioRead(entry.cacheId);
+    }
   }
 
   /// 确保某个 cacheId 有独立缓存任务在跑（单飞）。
@@ -1511,6 +1742,15 @@ class MediaProxyServer {
             // 索引更新失败不影响播放。
           }
           unawaited(enforceLimit());
+          // 「边听边存」：完整缓存刚归档，通知上层认领（写标签 → 移入本地
+          // 音乐库 → 入库 → 延迟删除缓存）。认领是同步登记、异步执行的，
+          // 不会拖慢任务收尾，也不会影响现有播放。
+          _maybeClaimArchive(
+            task.cacheKey,
+            task.cacheId,
+            task.audioFile,
+            upstream.headers.contentType?.toString(),
+          );
         } catch (e) {
           AppLogger.instance.warn(
             LogModule.storage,

@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../shared/logging/app_logger.dart';
 import '../../../shared/models/lyric_candidate.dart';
 import '../../../shared/models/track.dart';
+import '../../../shared/models/track_source.dart';
 import '../../../shared/platform/window_host.dart';
 import '../../../shared/settings/equalizer.dart';
 import '../../../shared/settings/lock_screen_lyric.dart';
@@ -648,10 +649,24 @@ final playbackPersistenceProvider = Provider<void>((ref) {
 /// 队列内容是否一致（按 identity 逐个比较，不比较 Track 对象本身）。
 ///
 /// `jumpTo` 会复制一份列表来触发监听，内容其实没变——那种情况不该重写队列。
+///
+/// 同一 identity 的曲目也可能来源列表变了（例如「边听边存」归档后追加了
+/// 本地来源）：快照里要带上来源，否则重启后队列里缺本地来源，会重新下载。
+/// 因此 identity 相同还要比较来源列表。
 bool _sameTracks(List<Track> a, List<Track> b) {
   if (a.length != b.length) return false;
   for (var i = 0; i < a.length; i++) {
-    if (!identical(a[i], b[i]) && a[i].identity != b[i].identity) return false;
+    if (identical(a[i], b[i])) continue;
+    if (a[i].identity != b[i].identity) return false;
+    if (!_sameSources(a[i].trackSources, b[i].trackSources)) return false;
+  }
+  return true;
+}
+
+bool _sameSources(List<TrackSource> a, List<TrackSource> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i].identity != b[i].identity || a[i].id != b[i].id) return false;
   }
   return true;
 }

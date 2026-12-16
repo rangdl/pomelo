@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/logging/app_logger.dart';
+import '../../../shared/models/local_source.dart';
 import '../../../shared/models/media_source.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/models/track_source.dart';
@@ -46,6 +48,27 @@ class SourceResolver {
     void Function(PlaybackStage stage)? onStage,
     void Function(String pluginName, int index, int total)? onPlugin,
   }) async {
+    // 本地音乐库来源：`pluginId == 'local'`，`source.id` 是归档文件的绝对路径。
+    // 不走插件、不查链接缓存，直接返回本地路径（随后由播放器交给本地代理）。
+    // 文件已被用户删除/移动时跳过它，按其余来源重新取链。
+    final local = item.sourceOfPlugin(kLocalPluginId);
+    if (local != null && local.id.isNotEmpty) {
+      final exists = await File(local.id).exists();
+      if (exists) {
+        AppLogger.instance.info(
+          LogModule.resolve,
+          '命中本地音乐库来源',
+          fields: {...trackFields(item), 'path': local.id},
+        );
+        return ResolvedSource(local.id, null, null, null, local.identity);
+      }
+      AppLogger.instance.warn(
+        LogModule.resolve,
+        '本地音乐库文件不存在，回退其它来源',
+        fields: {...trackFields(item), 'path': local.id},
+      );
+    }
+
     final ownerId = item.pluginId;
     final quality = _ref.read(audioQualityProvider);
     final owner = repo.plugins.where((p) => p.id == ownerId).firstOrNull;
@@ -91,6 +114,9 @@ class SourceResolver {
     for (final candidateSource in sources) {
       final pluginId = candidateSource.pluginId;
       if (pluginId == null || pluginId.isEmpty) continue;
+      // 本地来源在上面已经单独处理；这里跳过，避免去插件仓库里找一个
+      // 不存在的 `local` 插件（也避免后续来源列表变化时把它当普通插件）。
+      if (pluginId == kLocalPluginId) continue;
       final sourcePlugin = repo.plugins
           .where((p) => p.id == pluginId)
           .firstOrNull;
