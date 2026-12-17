@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../../shared/ui/tokens.dart';
 import '../data/lrc_parser.dart';
 import '../domain/lyric_sweep.dart';
 
@@ -25,8 +26,8 @@ class LyricSweepLine extends StatelessWidget {
     required this.position,
     required this.style,
     this.textAlign = TextAlign.center,
-    this.sungColor = Colors.white,
-    this.unsungColor = Colors.white38,
+    this.sungColor = AppOverlay.onMediaHigh,
+    this.unsungColor = AppOverlay.onMediaDisabled,
   });
 
   /// 逐字时间轴已经解析好的行。
@@ -333,7 +334,7 @@ class _LineLayout {
     final painter = TextPainter(
       text: TextSpan(
         text: text,
-        style: style.copyWith(color: Colors.white),
+        style: style.copyWith(color: AppOverlay.onMediaHigh),
       ),
       textDirection: TextDirection.ltr,
       textAlign: textAlign,
@@ -374,7 +375,7 @@ class _LineLayout {
       whitePainter: painter,
       inkSpans: spans,
       sweepPath: LyricSweepPath(spans),
-      fallbackColor: Colors.white,
+      fallbackColor: AppOverlay.onMediaHigh,
     );
   }
 }

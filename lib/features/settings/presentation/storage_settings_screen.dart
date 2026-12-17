@@ -1,12 +1,11 @@
-import 'dart:io';
-
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
-import '../../../shared/layout/window_class.dart';
+import '../../../shared/responsive/app_responsive.dart';
+import '../../../shared/platform/platform_capabilities.dart';
 import '../../../shared/media/media_contract.dart';
 import '../../../shared/settings/cache_limit.dart';
 import '../../../shared/settings/offline_library.dart';
@@ -56,7 +55,7 @@ class _StorageSettingsScreenState extends ConsumerState<StorageSettingsScreen> {
 
     return Scaffold(
       appBar: AppBar(title: const Text('存储设置')),
-      body: CenteredMaxWidth(
+      body: ContentFrame(
         child: ListView(
           padding: EdgeInsets.fromLTRB(
             AppSpacing.page,
@@ -222,7 +221,7 @@ class _StorageSettingsScreenState extends ConsumerState<StorageSettingsScreen> {
     if (!mounted) return;
     // iOS 没有系统目录选择器（file_selector 未实现 getDirectoryPath），
     // 且默认 Documents 已可在「文件」App 中访问，不提供自定义入口。
-    final canPick = !Platform.isIOS;
+    final canPick = ref.read(platformCapabilitiesProvider).hasDirectoryPicker;
     await showAppModal<void>(
       context: context,
       title: '本地音乐库位置',

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,6 +7,7 @@ import '../../../shared/logging/app_logger.dart';
 import '../../../shared/models/lyric_candidate.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/models/track_source.dart';
+import '../../../shared/platform/platform_capabilities.dart';
 import '../../../shared/platform/window_host.dart';
 import '../../../shared/settings/equalizer.dart';
 import '../../../shared/settings/lock_screen_lyric.dart';
@@ -691,7 +691,7 @@ class _PlaybackLifecycleObserver with WidgetsBindingObserver {
 ///
 /// 仅 iOS 有实际效果；其它平台即使开启也不调用底层，避免无谓开销。
 final lockScreenLyricSyncProvider = Provider<void>((ref) {
-  if (!Platform.isIOS) return;
+  if (!ref.read(platformCapabilitiesProvider).isIOS) return;
 
   final player = ref.read(audioPlayerProvider);
   List<LyricLine> lines = const [];

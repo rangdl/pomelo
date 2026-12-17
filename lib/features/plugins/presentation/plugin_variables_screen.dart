@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
@@ -126,37 +127,39 @@ class _PluginVariablesScreenState extends ConsumerState<PluginVariablesScreen> {
               title: '该插件没有自定义变量',
               message: '插件未声明 userVariables，无需配置。',
             )
-          : ListView(
-              // 二级页面：底部要避开迷你播放胶囊。
-              padding: EdgeInsets.fromLTRB(
-                AppSpacing.page,
-                AppSpacing.md,
-                AppSpacing.page,
-                pageBottomPadding(context, ref),
-              ),
-              children: [
-                Text(
-                  '由插件声明的自定义变量，留空表示使用插件默认值。',
-                  style: TextStyle(
-                    fontSize: AppText.rowSubtitle,
-                    color: scheme.onSurfaceVariant,
-                  ),
+          : ContentFrame(
+              child: ListView(
+                // 二级页面：底部要避开迷你播放胶囊。
+                padding: EdgeInsets.fromLTRB(
+                  AppSpacing.page,
+                  AppSpacing.md,
+                  AppSpacing.page,
+                  pageBottomPadding(context, ref),
                 ),
-                for (final d in _defs) ...[
-                  const SizedBox(height: AppSpacing.lg),
-                  TextField(
-                    controller: _controllers['${d['key']}'],
-                    decoration: InputDecoration(
-                      labelText:
-                          '${(d['name'] as String?)?.isNotEmpty == true ? d['name'] : d['key']}',
-                      helperText: (d['hint'] as String?)?.isNotEmpty == true
-                          ? '${d['hint']}'
-                          : null,
-                      hintText: '${d['key']}',
+                children: [
+                  Text(
+                    '由插件声明的自定义变量，留空表示使用插件默认值。',
+                    style: TextStyle(
+                      fontSize: AppText.rowSubtitle,
+                      color: scheme.onSurfaceVariant,
                     ),
                   ),
+                  for (final d in _defs) ...[
+                    const SizedBox(height: AppSpacing.lg),
+                    TextField(
+                      controller: _controllers['${d['key']}'],
+                      decoration: InputDecoration(
+                        labelText:
+                            '${(d['name'] as String?)?.isNotEmpty == true ? d['name'] : d['key']}',
+                        helperText: (d['hint'] as String?)?.isNotEmpty == true
+                            ? '${d['hint']}'
+                            : null,
+                        hintText: '${d['key']}',
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
     );
   }

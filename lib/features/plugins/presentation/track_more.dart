@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../shared/layout/window_class.dart';
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/models/comment.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/models/track_source.dart';
@@ -9,9 +10,12 @@ import '../../../shared/paging/paged_controller.dart';
 import '../../../shared/ui/duration_fmt.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/adaptive_dialog.dart';
+import '../../../shared/widgets/context_menu.dart';
 import '../../../shared/widgets/cover_image.dart';
 import '../../../shared/widgets/paged_view.dart';
+import '../../playback/application/player_actions.dart';
 import '../application/plugin_content_service.dart';
+import '../compat/media_adapter.dart';
 import '../domain/comment_fields.dart';
 import 'plugin_providers.dart';
 
@@ -53,6 +57,49 @@ class TrackMoreButton extends ConsumerWidget {
       ],
     );
   }
+}
+
+/// 曲目右键 / 长按菜单（规范 §5.1）：移动端底部弹层、桌面端跟随指针。
+///
+/// 菜单项固定为「播放 / 下一首播放 / 查看专辑 / 查看歌手」，专辑与歌手项只在
+/// 曲目带有对应 id 时出现。
+void showTrackContextMenu(
+  BuildContext context,
+  WidgetRef ref,
+  Track item, {
+  Offset? position,
+}) {
+  final album = albumFromTrack(item);
+  final artist = artistFromTrack(item);
+  showAppContextMenu<void>(
+    context: context,
+    position: position,
+    title: item.title,
+    items: [
+      AppMenuItem(
+        label: '播放',
+        icon: Icons.play_arrow_rounded,
+        onTap: () => ref.read(playerActionsProvider).playItem(item),
+      ),
+      AppMenuItem(
+        label: '下一首播放',
+        icon: Icons.queue_play_next_rounded,
+        onTap: () => ref.read(playerActionsProvider).playNext([item]),
+      ),
+      if (album != null)
+        AppMenuItem(
+          label: '查看专辑',
+          icon: Icons.album_rounded,
+          onTap: () => context.push('/album', extra: album),
+        ),
+      if (artist != null)
+        AppMenuItem(
+          label: '查看歌手',
+          icon: Icons.person_rounded,
+          onTap: () => context.push('/artist', extra: artist),
+        ),
+    ],
+  );
 }
 
 /// 歌曲详情弹层。
@@ -184,7 +231,7 @@ class _TrackInfoSheetState extends ConsumerState<_TrackInfoSheet> {
             if (_loading)
               const Center(
                 child: Padding(
-                  padding: EdgeInsets.all(16),
+                  padding: EdgeInsets.all(AppSpacing.lg),
                   child: CircularProgressIndicator(),
                 ),
               )
@@ -248,7 +295,7 @@ Future<void> showTrackCommentsSheet(
   Track item,
 ) {
   // 桌面端从右侧滑出面板，移动端仍用底部弹层。
-  if (context.windowClass == WindowClass.expanded) {
+  if (context.tier != DeviceTier.mobile) {
     return showRightPanel<void>(
       context: context,
       title: '评论',
@@ -259,8 +306,14 @@ Future<void> showTrackCommentsSheet(
     context: context,
     title: '评论',
     isScrollControlled: true,
-    // 移动端底部弹层不做宽度限制，宽度由屏幕决定。
-    body: (ctx) => SizedBox(height: 520, child: _CommentsSheet(item: item)),
+    // 移动端底部弹层不做宽度限制；高度由可用约束驱动（72%），
+    // 不写死像素，避免小屏溢出、大屏留白过多（规范 §6）。
+    body: (ctx) => LayoutBuilder(
+      builder: (ctx, constraints) => SizedBox(
+        height: constraints.maxHeight * 0.72,
+        child: _CommentsSheet(item: item),
+      ),
+    ),
   );
 }
 
@@ -598,34 +651,36 @@ class _ReplySection extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     if (!expanded) {
-      return GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onToggle,
-        child: Container(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.sm,
-            vertical: 5,
-          ),
-          decoration: BoxDecoration(
-            color: scheme.surfaceContainerHighest.withValues(alpha: 0.6),
-            borderRadius: BorderRadius.circular(6),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                '${replies.length} 条回复',
-                style: TextStyle(
-                  fontSize: AppText.compact,
+      return Material(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(AppRadius.badge),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          mouseCursor: AppInteraction.clickCursor,
+          onTap: onToggle,
+          borderRadius: BorderRadius.circular(AppRadius.badge),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.sm,
+              vertical: AppSpacing.xs,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '${replies.length} 条回复',
+                  style: TextStyle(
+                    fontSize: AppText.compact,
+                    color: scheme.primary,
+                  ),
+                ),
+                Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  size: 16,
                   color: scheme.primary,
                 ),
-              ),
-              Icon(
-                Icons.keyboard_arrow_down_rounded,
-                size: 16,
-                color: scheme.primary,
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       );
@@ -635,11 +690,11 @@ class _ReplySection extends StatelessWidget {
       children: [
         for (final reply in replies)
           Container(
-            margin: const EdgeInsets.only(top: 6),
+            margin: const EdgeInsets.only(top: AppSpacing.xs),
             padding: const EdgeInsets.all(AppSpacing.sm),
             decoration: BoxDecoration(
               color: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: BorderRadius.circular(AppRadius.badge),
             ),
             child: RichText(
               text: TextSpan(
@@ -665,15 +720,22 @@ class _ReplySection extends StatelessWidget {
             ),
           ),
         Padding(
-          padding: const EdgeInsets.only(top: 4),
-          child: GestureDetector(
+          padding: const EdgeInsets.only(top: AppSpacing.xs),
+          child: InkWell(
+            mouseCursor: AppInteraction.clickCursor,
             onTap: onToggle,
-            behavior: HitTestBehavior.opaque,
-            child: Text(
-              '收起',
-              style: TextStyle(
-                fontSize: AppText.compact,
-                color: scheme.primary,
+            borderRadius: BorderRadius.circular(AppRadius.badge),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.xs,
+                vertical: AppSpacing.xs,
+              ),
+              child: Text(
+                '收起',
+                style: TextStyle(
+                  fontSize: AppText.compact,
+                  color: scheme.primary,
+                ),
               ),
             ),
           ),

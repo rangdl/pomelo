@@ -3,10 +3,10 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../shared/layout/window_class.dart';
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
-import '../../../shared/widgets/section_header.dart';
+import '../../../shared/widgets/widgets.dart';
 import '../application/equalizer_controller.dart';
 import '../../../shared/models/equalizer.dart';
 
@@ -47,7 +47,7 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
           ),
         ],
       ),
-      body: CenteredMaxWidth(
+      body: ContentFrame(
         child: ListView(
           padding: EdgeInsets.fromLTRB(
             AppSpacing.page,
@@ -145,20 +145,20 @@ class _EnableSwitch extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final disabled = state.probed && !state.supported;
-    return Material(
-      color: Theme.of(context).cardTheme.color,
-      borderRadius: AppRadius.cardBorder,
-      clipBehavior: Clip.antiAlias,
-      child: SwitchListTile(
-        value: state.enabled,
-        onChanged: disabled ? null : ctrl.setEnabled,
-        secondary: const Icon(Icons.graphic_eq_rounded),
-        title: const Text('启用均衡器'),
-        subtitle: Text(
-          disabled ? '当前内核不支持' : '按下方频段调整音色',
-          style: const TextStyle(fontSize: AppText.rowSubtitle),
+    return GroupCard(
+      children: [
+        SettingsItem(
+          icon: Icons.graphic_eq_rounded,
+          title: '启用均衡器',
+          subtitle: disabled ? '当前内核不支持' : '按下方频段调整音色',
+          showChevron: false,
+          trailing: Switch(
+            value: state.enabled,
+            onChanged: disabled ? null : ctrl.setEnabled,
+          ),
+          onTap: disabled ? null : () => ctrl.setEnabled(!state.enabled),
         ),
-      ),
+      ],
     );
   }
 }
@@ -240,6 +240,7 @@ class _PresetGrid extends StatelessWidget {
                 borderRadius: AppRadius.cardBorder,
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
+                  mouseCursor: AppInteraction.clickCursor,
                   onTap: disabled ? null : () => ctrl.applyPreset(preset),
                   child: Center(
                     child: Padding(
@@ -406,7 +407,7 @@ class _ClipWarning extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(Icons.warning_amber_rounded, size: 16, color: scheme.tertiary),
+          Icon(Icons.warning_amber_rounded, size: 16, color: scheme.error),
           const SizedBox(width: AppSpacing.xs),
           Expanded(
             child: Text(

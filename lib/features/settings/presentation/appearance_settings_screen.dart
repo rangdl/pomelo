@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../shared/layout/window_class.dart';
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/settings/app_font.dart';
 import '../../../shared/settings/home_section_order.dart';
 import '../../../shared/settings/theme_color.dart';
@@ -29,7 +29,7 @@ class AppearanceSettingsScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(title: const Text('外观设置')),
-      body: CenteredMaxWidth(
+      body: ContentFrame(
         child: ListView(
           padding: EdgeInsets.fromLTRB(
             AppSpacing.page,
@@ -281,7 +281,9 @@ class _ColorSwatch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return InkWell(
+      mouseCursor: AppInteraction.clickCursor,
       onTap: onTap,
       customBorder: const CircleBorder(),
       child: Column(
@@ -295,7 +297,7 @@ class _ColorSwatch extends StatelessWidget {
               shape: BoxShape.circle,
             ),
             child: selected
-                ? const Icon(Icons.check_rounded, color: Colors.white)
+                ? Icon(Icons.check_rounded, color: scheme.onPrimary)
                 : null,
           ),
           const SizedBox(height: AppSpacing.xs),

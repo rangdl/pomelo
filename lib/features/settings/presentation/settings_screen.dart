@@ -4,7 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../application/settings_reset_service.dart';
-import '../../../shared/layout/window_class.dart';
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
@@ -22,7 +22,7 @@ class SettingsScreen extends ConsumerWidget {
     // 底部留白统一由 pageBottomPadding 计算：跟随导航胶囊高度、计入安全区，
     // 并且只在实际显示浮层时才留空间。
     final bottomInset = pageBottomPadding(context, ref, hasNavigation: true);
-    return CenteredMaxWidth(
+    return ContentFrame(
       child: ListView(
         // 固定 PageStorageKey：底部留白随导航胶囊高度变化时会重建列表，
         // 没有 key 的话滚动位置会被丢掉（表现为「滑到底又跳回去」）。

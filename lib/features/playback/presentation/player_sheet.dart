@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../shared/ui/tokens.dart';
 import 'player_screen.dart';
 
 /// 以「从底部滑入、可下滑关闭」的全屏层打开播放页。
@@ -25,7 +26,7 @@ class _PlayerPageRoute extends PageRoute<void> {
   bool get opaque => false;
 
   @override
-  Color? get barrierColor => Colors.black.withValues(alpha: 0.28);
+  Color? get barrierColor => AppOverlay.scrim;
 
   @override
   String? get barrierLabel => null;

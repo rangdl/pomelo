@@ -1,10 +1,9 @@
-import 'dart:io' show Platform;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../shared/layout/window_class.dart';
+import '../../../shared/responsive/app_responsive.dart';
+import '../../../shared/platform/platform_capabilities.dart';
 import '../../../shared/settings/audio_quality.dart';
 import '../../../shared/settings/lock_screen_lyric.dart';
 import '../../../shared/settings/loudness_normalization.dart';
@@ -59,7 +58,7 @@ class _PlaybackSettingsScreenState
 
     return Scaffold(
       appBar: AppBar(title: const Text('播放设置')),
-      body: CenteredMaxWidth(
+      body: ContentFrame(
         child: ListView(
           padding: EdgeInsets.fromLTRB(
             AppSpacing.page,
@@ -179,7 +178,7 @@ class _PlaybackSettingsScreenState
                 ),
                 // 仅 iOS：控制中心 / 锁屏媒体卡是否显示歌词及所在位置。
                 // 3 个选项 → 点击轮询，不再弹层。
-                if (Platform.isIOS)
+                if (ref.watch(platformCapabilitiesProvider).isIOS)
                   CycleSettingItem<LockScreenLyricMode>(
                     icon: Icons.lyrics_rounded,
                     title: '控制中心显示歌词',

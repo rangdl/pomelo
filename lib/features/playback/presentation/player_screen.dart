@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../shared/layout/window_class.dart';
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/settings/theme_mode.dart';
 import '../../../shared/ui/tokens.dart';
@@ -68,7 +68,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     final quality = ref.watch(audioQualityProvider).label;
 
     // 桌面端（宽屏）用「左封面 + 右歌词 + 底部控制条」的横向布局。
-    if (context.windowClass == WindowClass.expanded) {
+    if (context.band == WidthBand.md || context.band == WidthBand.lg) {
       return Scaffold(
         backgroundColor: Colors.black,
         body: Stack(
@@ -118,7 +118,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                           onPressed: () => Navigator.of(context).maybePop(),
                           icon: const Icon(
                             Icons.keyboard_arrow_down_rounded,
-                            color: Colors.white,
+                            color: AppOverlay.onMediaHigh,
                             size: 30,
                           ),
                         ),
@@ -133,7 +133,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                           ),
                           icon: const Icon(
                             Icons.more_horiz_rounded,
-                            color: Colors.white,
+                            color: AppOverlay.onMediaHigh,
                             size: 28,
                           ),
                         ),
@@ -259,7 +259,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                     style: const TextStyle(
                       fontSize: AppText.displayTitle,
                       fontWeight: FontWeight.w700,
-                      color: Colors.white,
+                      color: AppOverlay.onMediaHigh,
                     ),
                   ),
                 ),
@@ -273,7 +273,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                 onPressed: () => showTrackCommentsSheet(context, ref, item),
                 icon: const Icon(
                   Icons.chat_bubble_outline_rounded,
-                  color: Colors.white,
+                  color: AppOverlay.onMediaHigh,
                   size: 24,
                 ),
               ),
@@ -299,7 +299,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontSize: AppText.rowSubtitle,
-                      color: Colors.white70,
+                      color: AppOverlay.onMediaMedium,
                     ),
                   ),
                 ),
@@ -322,7 +322,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
             PlayModeButton(mode: mode),
             IconButton(
               iconSize: 38,
-              color: Colors.white,
+              color: AppOverlay.onMediaHigh,
+              tooltip: '上一首',
               onPressed: () =>
                   ref.read(playerActionsProvider).skip(next: false),
               icon: const Icon(Icons.skip_previous_rounded),
@@ -330,14 +331,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
             PlayPauseButton(player: player),
             IconButton(
               iconSize: 38,
-              color: Colors.white,
+              color: AppOverlay.onMediaHigh,
+              tooltip: '下一首',
               onPressed: () => ref.read(playerActionsProvider).skip(next: true),
               icon: const Icon(Icons.skip_next_rounded),
             ),
             // 播放队列：与左侧的播放模式按钮对称，音量已收进右上角菜单。
             IconButton(
               iconSize: 24,
-              color: Colors.white70,
+              color: AppOverlay.onMediaMedium,
               tooltip: '播放队列',
               onPressed: () => showPlayQueue(context),
               icon: const Icon(Icons.queue_music_rounded),

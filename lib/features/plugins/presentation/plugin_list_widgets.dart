@@ -7,6 +7,7 @@ library;
 import 'package:flutter/material.dart';
 
 import '../../../shared/ui/tokens.dart';
+import '../../../shared/widgets/text_filter_button.dart';
 import '../domain/plugin_record.dart';
 
 /// 顶部说明条：强调拖动排序会改变插件优先级。
@@ -107,6 +108,7 @@ class PluginCard extends StatelessWidget {
               // 点插件主体进入设置子页；开关与更多菜单各自拦截手势，互不影响。
               Expanded(
                 child: InkWell(
+                  mouseCursor: AppInteraction.clickCursor,
                   borderRadius: AppRadius.badgeBorder,
                   onTap: onOpenDetail,
                   child: Row(
@@ -327,12 +329,7 @@ class OriginFilterBar extends StatelessWidget {
     final total = counts.values.fold<int>(0, (a, b) => a + b);
     Widget chip(String label, bool on, VoidCallback onTap) => Padding(
       padding: const EdgeInsets.only(right: AppSpacing.sm),
-      child: ChoiceChip(
-        label: Text(label),
-        selected: on,
-        onSelected: (_) => onTap(),
-        visualDensity: VisualDensity.compact,
-      ),
+      child: TextFilterButton(label: label, selected: on, onTap: onTap),
     );
 
     return SizedBox(
@@ -365,24 +362,21 @@ class OriginChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 全应用只有一个强调色：出身标签不再用 tertiary/secondary 区分，
+    // 统一用 primary 底色 + 文字区分（规范 §7.5）。
     final scheme = Theme.of(context).colorScheme;
-    final color = switch (origin) {
-      PluginOrigin.pm => scheme.primary,
-      PluginOrigin.musicfree => scheme.tertiary,
-      PluginOrigin.lx => scheme.secondary,
-    };
     return Container(
       padding: const EdgeInsets.symmetric(
         horizontal: AppSpacing.sm,
         vertical: 1,
       ),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
+        color: scheme.primary.withValues(alpha: 0.14),
         borderRadius: AppRadius.badgeBorder,
       ),
       child: Text(
         origin.label,
-        style: TextStyle(fontSize: AppText.compact, color: color),
+        style: TextStyle(fontSize: AppText.compact, color: scheme.primary),
       ),
     );
   }

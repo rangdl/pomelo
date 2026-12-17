@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../shared/layout/window_class.dart';
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/models/media_item.dart';
 import '../../../shared/paging/paged_controller.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
@@ -139,10 +139,10 @@ class _SheetsBrowseScreenState extends ConsumerState<SheetsBrowseScreen> {
         separatorBuilder: (_, _) => const SizedBox(width: AppSpacing.sm),
         itemBuilder: (context, i) {
           final tag = items.elementAt(i);
-          return ChoiceChip(
-            label: Text(tag.title.isEmpty ? '标签' : tag.title),
+          return TextFilterButton(
+            label: tag.title.isEmpty ? '标签' : tag.title,
             selected: _tag?.id == tag.id,
-            onSelected: (_) => _selectTag(tag),
+            onTap: () => _selectTag(tag),
           );
         },
       ),
@@ -159,11 +159,11 @@ class _SheetsBrowseScreenState extends ConsumerState<SheetsBrowseScreen> {
             itemBuilder: (context, i) {
               final g = groups[i];
               final selected = g == _group;
-              return ChoiceChip(
-                label: Text(g.isEmpty ? '全部' : g),
+              return TextFilterButton(
+                label: g.isEmpty ? '全部' : g,
                 selected: selected,
                 // 切分组时默认选中该组第一个标签，避免停在空列表。
-                onSelected: (_) {
+                onTap: () {
                   if (selected) return;
                   final first = _tags.firstWhere((t) => t.description == g);
                   _selectTag(first);
@@ -269,7 +269,11 @@ class _SheetsBrowseScreenState extends ConsumerState<SheetsBrowseScreen> {
               GridView.builder(
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
-                gridDelegate: mediaGridDelegate(context.windowClass),
+                gridDelegate: AdaptiveGrid.delegate(
+                  context,
+                  childAspectRatio: 0.72,
+                  spacing: AppSpacing.gridGap,
+                ),
                 itemCount: state.items.length,
                 itemBuilder: (context, i) {
                   final sheet = state.items[i];

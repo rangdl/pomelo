@@ -1,9 +1,8 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../shared/platform/platform_capabilities.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 
@@ -107,15 +106,16 @@ class _LicenseScreenState extends ConsumerState<LicenseScreen> {
 }
 
 /// 单个包的许可条目：包名 + 展开后的全文。
-class _LicenseTile extends StatelessWidget {
+class _LicenseTile extends ConsumerWidget {
   const _LicenseTile({required this.packageName, required this.text});
 
   final String packageName;
   final String text;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
+    final isIOS = ref.watch(platformCapabilitiesProvider).isIOS;
     return ExpansionTile(
       tilePadding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
       childrenPadding: EdgeInsets.only(
@@ -139,7 +139,7 @@ class _LicenseTile extends StatelessWidget {
               fontSize: AppText.compact,
               height: 1.5,
               color: scheme.onSurfaceVariant,
-              fontFamily: Platform.isIOS ? 'Menlo' : 'monospace',
+              fontFamily: isIOS ? 'Menlo' : 'monospace',
             ),
           ),
         ),

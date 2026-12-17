@@ -38,7 +38,7 @@ class PlayModeButton extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return IconButton(
       iconSize: 24,
-      color: Colors.white70,
+      color: AppOverlay.onMediaMedium,
       tooltip: mode.label,
       onPressed: () => ref.read(playModeProvider.notifier).cycle(),
       icon: Icon(switch (mode) {
@@ -79,7 +79,8 @@ class PlayPauseButton extends ConsumerWidget {
             final playing = intent ?? (snap.data ?? false);
             return IconButton(
               iconSize: 60,
-              color: Colors.white,
+              color: AppOverlay.onMediaHigh,
+              tooltip: playing ? '暂停' : '播放',
               onPressed: () => ref.read(playerActionsProvider).togglePlay(),
               // 加载中：显示与图标同尺寸的环形进度，既不跳动也说明「正在忙」。
               icon: loading
@@ -92,7 +93,9 @@ class PlayPauseButton extends ConsumerWidget {
                           height: 28,
                           child: CircularProgressIndicator(
                             strokeWidth: 2.4,
-                            valueColor: AlwaysStoppedAnimation(Colors.white),
+                            valueColor: AlwaysStoppedAnimation(
+                              AppOverlay.onMediaHigh,
+                            ),
                           ),
                         ),
                       ),
@@ -129,11 +132,12 @@ class FavoriteButton extends ConsumerWidget {
     final isFav =
         favorites.value != null &&
         ref.read(favoritesProvider.notifier).contains(item);
+    final scheme = Theme.of(context).colorScheme;
     return IconButton(
       tooltip: isFav ? '取消收藏' : '收藏',
       icon: Icon(
         isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-        color: isFav ? Colors.redAccent : Colors.white,
+        color: isFav ? scheme.primary : AppOverlay.onMediaHigh,
         size: 26,
       ),
       onPressed: () async {
@@ -201,13 +205,20 @@ class _CoverPlaceholder extends StatelessWidget {
         ),
       ),
       child: const Center(
-        child: Icon(Icons.music_note_rounded, color: Colors.white24, size: 64),
+        child: Icon(
+          Icons.music_note_rounded,
+          color: AppOverlay.onMediaDisabled,
+          size: 64,
+        ),
       ),
     );
   }
 }
 
 /// 背景:封面放大 + 强模糊 + 暗化。
+///
+/// 播放页背景模糊是规范 §7.7 登记的固定例外，必须且只能通过这个共享组件
+/// 使用（页面不得自行 `ImageFiltered` / `BackdropFilter`）。
 class BlurredBackdrop extends StatelessWidget {
   const BlurredBackdrop({super.key, required this.artwork});
 
@@ -303,10 +314,10 @@ class PlayerProgressBar extends StatelessWidget {
                     overlayShape: const RoundSliderOverlayShape(
                       overlayRadius: 14,
                     ),
-                    thumbColor: Colors.white,
-                    activeTrackColor: Colors.white,
-                    inactiveTrackColor: Colors.white24,
-                    overlayColor: Colors.white24,
+                    thumbColor: AppOverlay.onMediaHigh,
+                    activeTrackColor: AppOverlay.onMediaHigh,
+                    inactiveTrackColor: AppOverlay.onMediaDisabled,
+                    overlayColor: AppOverlay.onMediaDisabled,
                   ),
                   child: Slider(
                     value: value,
@@ -328,7 +339,7 @@ class PlayerProgressBar extends StatelessWidget {
                         formatDuration(current),
                         style: const TextStyle(
                           fontSize: AppText.compact,
-                          color: Colors.white70,
+                          color: AppOverlay.onMediaMedium,
                         ),
                       ),
                       Expanded(
@@ -337,7 +348,7 @@ class PlayerProgressBar extends StatelessWidget {
                           textAlign: TextAlign.center,
                           style: const TextStyle(
                             fontSize: AppText.compact,
-                            color: Colors.white54,
+                            color: AppOverlay.onMediaLow,
                           ),
                         ),
                       ),
@@ -345,7 +356,7 @@ class PlayerProgressBar extends StatelessWidget {
                         formatDuration(duration),
                         style: const TextStyle(
                           fontSize: AppText.compact,
-                          color: Colors.white70,
+                          color: AppOverlay.onMediaMedium,
                         ),
                       ),
                     ],

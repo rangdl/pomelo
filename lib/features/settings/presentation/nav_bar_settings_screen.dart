@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/layout/adaptive_app_shell.dart';
 import '../../../shared/layout/nav_bar_capsule.dart';
-import '../../../shared/layout/window_class.dart';
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/settings/nav_animation.dart';
 import '../../../shared/settings/nav_bar_style.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
@@ -44,7 +44,7 @@ class _NavBarSettingsScreenState extends ConsumerState<NavBarSettingsScreen> {
           const SizedBox(width: AppSpacing.sm),
         ],
       ),
-      body: CenteredMaxWidth(
+      body: ContentFrame(
         child: ListView(
           padding: EdgeInsets.fromLTRB(
             AppSpacing.page,

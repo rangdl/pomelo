@@ -157,13 +157,7 @@ class _VolumePopoverState extends ConsumerState<VolumePopover> {
           decoration: BoxDecoration(
             color: scheme.surface,
             borderRadius: AppRadius.floatingBorder,
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x33000000),
-                blurRadius: 24,
-                offset: Offset(0, 8),
-              ),
-            ],
+            boxShadow: AppElevation.floating,
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -187,7 +181,7 @@ class _VolumePopoverState extends ConsumerState<VolumePopover> {
                       inactiveTrackColor: scheme.primary.withValues(
                         alpha: 0.18,
                       ),
-                      thumbColor: Colors.white,
+                      thumbColor: AppOverlay.onMediaHigh,
                       overlayColor: scheme.primary.withValues(alpha: 0.12),
                     ),
                     child: Slider(
@@ -301,13 +295,7 @@ class _SpeedPopoverState extends ConsumerState<SpeedPopover> {
           decoration: BoxDecoration(
             color: scheme.surface,
             borderRadius: AppRadius.floatingBorder,
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x33000000),
-                blurRadius: 24,
-                offset: Offset(0, 8),
-              ),
-            ],
+            boxShadow: AppElevation.floating,
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -359,7 +347,7 @@ class _SpeedPopoverState extends ConsumerState<SpeedPopover> {
                         inactiveTrackColor: scheme.primary.withValues(
                           alpha: 0.18,
                         ),
-                        thumbColor: Colors.white,
+                        thumbColor: AppOverlay.onMediaHigh,
                         overlayColor: scheme.primary.withValues(alpha: 0.12),
                       ),
                       child: Slider(
@@ -440,6 +428,7 @@ class _SpeedPresetChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return InkWell(
+      mouseCursor: AppInteraction.clickCursor,
       borderRadius: AppRadius.badgeBorder,
       onTap: onTap,
       child: Container(

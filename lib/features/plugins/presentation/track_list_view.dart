@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../shared/layout/window_class.dart';
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/paging/paged_controller.dart';
 import '../../../shared/settings/open_player_on_play.dart';
@@ -78,7 +78,7 @@ class _TrackListViewState extends ConsumerState<TrackListView> {
       ),
       builder: (context, state) {
         final items = state.items;
-        return CenteredMaxWidth(
+        return ContentFrame(
           child: ListView(
             padding: EdgeInsets.fromLTRB(
               AppSpacing.page,
@@ -114,6 +114,14 @@ class _TrackListViewState extends ConsumerState<TrackListView> {
                       item: item,
                       isPlaying: _isCurrent(item, playing),
                       trailing: TrackMoreButton(item: item),
+                      onSecondaryTap: (details) => showTrackContextMenu(
+                        context,
+                        ref,
+                        item,
+                        position: details.globalPosition,
+                      ),
+                      onLongPress: () =>
+                          showTrackContextMenu(context, ref, item),
                       onTap: () async {
                         try {
                           await ref

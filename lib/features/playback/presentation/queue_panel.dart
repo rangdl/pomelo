@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../shared/layout/window_class.dart';
-import '../../../shared/widgets/adaptive_dialog.dart';
+import '../../../shared/responsive/app_responsive.dart';
+import '../../../shared/ui/tokens.dart';
+import '../../../shared/widgets/widgets.dart';
 import '../application/player_actions.dart';
 import 'playback_providers.dart';
 
@@ -17,7 +18,13 @@ class QueuePanel extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final items = ref.watch(playQueueProvider);
     final index = ref.read(playQueueProvider.notifier).index;
-    if (items.isEmpty) return const Center(child: Text('队列为空'));
+    if (items.isEmpty) {
+      return const EmptyState(
+        icon: Icons.queue_music_rounded,
+        title: '队列为空',
+        message: '从列表点歌后会自动加入播放队列。',
+      );
+    }
     return Column(
       children: [
         Row(
@@ -50,22 +57,10 @@ class QueuePanel extends ConsumerWidget {
             itemBuilder: (context, i) {
               final it = items[i];
               final current = i == index;
-              return ListTile(
+              return TrackTile(
                 key: ValueKey('${it.identity}:$i'),
-                selected: current,
-                leading: current
-                    ? const Icon(Icons.volume_up_rounded)
-                    : Text('${i + 1}'),
-                title: Text(
-                  it.title.isEmpty ? '未知' : it.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: Text(
-                  it.artist,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+                item: it,
+                isPlaying: current,
                 onTap: () {
                   Navigator.pop(context);
                   ref.read(playQueueProvider.notifier).jumpTo(i);
@@ -82,8 +77,8 @@ class QueuePanel extends ConsumerWidget {
                     // 桌面端用鼠标也能直接拖动排序。
                     ReorderableDragStartListener(
                       index: i,
-                      child: const Padding(
-                        padding: EdgeInsets.only(left: 8),
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: AppSpacing.sm),
                         child: Icon(Icons.drag_handle_rounded, size: 20),
                       ),
                     ),
@@ -115,7 +110,7 @@ class QueuePanel extends ConsumerWidget {
 
 /// 打开播放队列：宽屏右侧面板，其余底部弹层。
 void showPlayQueue(BuildContext context) {
-  if (context.windowClass == WindowClass.expanded) {
+  if (context.tier != DeviceTier.mobile) {
     showRightPanel<void>(
       context: context,
       title: '播放队列',
@@ -127,6 +122,7 @@ void showPlayQueue(BuildContext context) {
     context: context,
     title: '播放队列',
     isScrollControlled: true,
-    body: (_) => const SizedBox(height: 460, child: QueuePanel()),
+    // 高度由弹层约束驱动（不再写死 460）：移动端弹层可撑到屏幕上限并滚动。
+    body: (_) => const QueuePanel(),
   );
 }

@@ -360,7 +360,7 @@ class PluginInstallFlow {
               loaded.warning!,
               style: TextStyle(
                 fontSize: AppText.rowSubtitle,
-                color: Theme.of(ctx).colorScheme.tertiary,
+                color: Theme.of(ctx).colorScheme.error,
               ),
             ),
           ],

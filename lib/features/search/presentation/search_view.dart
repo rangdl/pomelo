@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../shared/layout/window_class.dart';
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/models/media_item.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
@@ -198,7 +198,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
     _ensureTypeSupported(current);
     final types = _typesFor(current);
 
-    return CenteredMaxWidth(
+    return ContentFrame(
       child: Column(
         children: [
           Padding(
@@ -338,7 +338,10 @@ class _SearchViewState extends ConsumerState<SearchView> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: const EdgeInsets.only(top: 6, right: AppSpacing.xs),
+            padding: const EdgeInsets.only(
+              top: AppSpacing.xs,
+              right: AppSpacing.xs,
+            ),
             child: Icon(
               Icons.history_rounded,
               size: 16,
@@ -347,12 +350,15 @@ class _SearchViewState extends ConsumerState<SearchView> {
           ),
           Expanded(
             child: Wrap(
-              spacing: 6,
+              spacing: AppSpacing.xs,
               runSpacing: 2,
               children: [
                 for (final q in history)
                   InputChip(
-                    label: Text(q, style: const TextStyle(fontSize: 12)),
+                    label: Text(
+                      q,
+                      style: const TextStyle(fontSize: AppText.compact),
+                    ),
                     visualDensity: VisualDensity.compact,
                     onPressed: () {
                       _controller.text = q;
@@ -521,6 +527,7 @@ class _TypeTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return InkWell(
+      mouseCursor: AppInteraction.clickCursor,
       borderRadius: AppRadius.badgeBorder,
       onTap: onTap,
       child: Padding(

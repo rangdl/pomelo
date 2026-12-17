@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../shared/layout/window_class.dart';
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/logging/app_logger.dart';
 import '../../../shared/models/media_item.dart';
 import '../../../shared/models/track.dart';
@@ -473,7 +473,7 @@ class HomeRecommendSection extends ConsumerWidget {
   /// 只有超出这个数量才需要「更多」：全都能看见时点进去只是把同一批
   /// 封面再列一遍。
   static int _homePreviewCapacity(BuildContext context) =>
-      mediaGridColumns(context.windowClass) * 2;
+      AdaptiveGrid.columns(context) * 2;
 }
 
 // ---------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../../../shared/layout/window_class.dart';
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/models/media_item.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/ui/tokens.dart';
@@ -37,7 +37,7 @@ class CoverGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final columns = mediaGridColumns(context.windowClass);
+    final columns = AdaptiveGrid.columns(context);
     final limited = maxRows != null;
     final visible = limited
         ? items.take(columns * (maxRows ?? _defaultMaxRows)).toList()
@@ -51,11 +51,10 @@ class CoverGrid extends StatelessWidget {
       // 外层的 padding 吃掉——表现就是「滚到底最后一行仍被胶囊压住」。
       physics: const NeverScrollableScrollPhysics(),
       padding: EdgeInsets.zero,
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: columns,
-        mainAxisSpacing: AppSpacing.gridGap,
-        crossAxisSpacing: AppSpacing.gridGap,
+      gridDelegate: AdaptiveGrid.delegate(
+        context,
         childAspectRatio: _cellAspectRatio,
+        spacing: AppSpacing.gridGap,
       ),
       itemCount: visible.length,
       itemBuilder: (context, i) =>
@@ -150,6 +149,7 @@ class _CellState extends State<_Cell> {
           borderRadius: AppRadius.cardBorder,
           clipBehavior: Clip.antiAlias,
           child: InkWell(
+            mouseCursor: AppInteraction.clickCursor,
             onTap: () => widget.onOpen(item),
             borderRadius: AppRadius.cardBorder,
             child: Column(
