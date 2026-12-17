@@ -243,6 +243,67 @@ void main() {
       );
       expect(SourceResolver.skipFallback(StateError('任意错误')), isFalse);
     });
+
+    test('UnsupportedError 也不跨插件兜底', () {
+      expect(SourceResolver.skipFallback(UnsupportedError('未实现')), isTrue);
+    });
+  });
+
+  group('错误保留', () {
+    final auth = PluginCallException('未登录', code: 'AUTH_REQUIRED');
+    final transient = PluginCallException('超时', code: 'TIMEOUT');
+
+    test('不可兜底错误优先于瞬时错误（顺序不限）', () {
+      expect(SourceResolver.prioritizeError(transient, auth), same(auth));
+      expect(SourceResolver.prioritizeError(auth, transient), same(auth));
+      expect(SourceResolver.prioritizeError(null, auth), same(auth));
+    });
+
+    test('同为可兜底错误保留最近一次', () {
+      final later = StateError('later');
+      expect(SourceResolver.prioritizeError(transient, later), same(later));
+    });
+  });
+
+  group('取链重试', () {
+    test('鉴权错误不重试，直接抛出原始错误', () async {
+      var calls = 0;
+      final error = PluginCallException('未登录', code: 'AUTH_REQUIRED');
+      await expectLater(
+        resolver.getMediaSourceWithRetry(() async {
+          calls++;
+          throw error;
+        }),
+        throwsA(
+          isA<PluginCallException>().having(
+            (e) => e.code,
+            'code',
+            'AUTH_REQUIRED',
+          ),
+        ),
+      );
+      expect(calls, 1, reason: '鉴权错误重试多少次都不会成功');
+    });
+
+    test('瞬时错误仍重试一次', () async {
+      var calls = 0;
+      final result = await resolver.getMediaSourceWithRetry(() async {
+        calls++;
+        if (calls == 1) throw StateError('network');
+        return null;
+      });
+      expect(result, isNull);
+      expect(calls, 2);
+    });
+
+    test('首次成功不重试', () async {
+      var calls = 0;
+      await resolver.getMediaSourceWithRetry(() async {
+        calls++;
+        return null;
+      });
+      expect(calls, 1);
+    });
   });
 }
 

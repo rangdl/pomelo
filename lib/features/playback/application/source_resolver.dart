@@ -200,8 +200,9 @@ class SourceResolver {
           candidateSource.identity,
         );
       } catch (e) {
-        primaryError = e;
+        // 鉴权/设置/不支持等不可兜底错误优先于瞬时错误保留下来。
         if (skipFallback(e)) allowFallback = false;
+        primaryError = prioritizeError(primaryError, e);
         if (breakerKey.sourceKey.isNotEmpty) {
           _ref.read(circuitBreakerProvider).recordFailure(breakerKey);
         }
@@ -329,7 +330,7 @@ class SourceResolver {
             return source;
           } catch (e) {
             breaker.recordFailure(BreakerKey(candidate.id, key));
-            primaryError ??= e;
+            primaryError = prioritizeError(primaryError, e);
             AppLogger.instance.warn(
               LogModule.resolve,
               '兜底插件取链失败',
@@ -364,7 +365,15 @@ class SourceResolver {
     if (primaryError is ResolveBudgetExhausted) {
       throw StateError('取链等待超过 ${budget.total.inSeconds} 秒，已放弃剩余来源');
     }
-    throw StateError(ownerDisabled ? '来源插件已禁用取链，且没有可用的兜底插件' : '无法获取有效的播放链接');
+    if (ownerDisabled) {
+      throw StateError('来源插件已禁用取链，且没有可用的兜底插件');
+    }
+    // 保留上游的 typed 错误（如 AUTH_REQUIRED / 网络异常），让调用方能按
+    // 类型分类、提示与决定是否重试；只有兜底性的 StateError 才用统一文案。
+    if (primaryError != null && primaryError is! StateError) {
+      throw primaryError;
+    }
+    throw StateError('无法获取有效的播放链接');
   }
 
   /// 整条兜底链的总预算。
@@ -498,10 +507,19 @@ class SourceResolver {
 
   /// 这些错误码换插件也无解，跳过跨插件兜底。
   static bool skipFallback(Object error) {
+    if (error is UnsupportedError) return true;
     if (error is! PluginCallException) return false;
     return error.code == 'AUTH_REQUIRED' ||
         error.code == 'INVALID_SETTINGS' ||
         error.code == 'UNSUPPORTED';
+  }
+
+  /// 合并两次失败：不可兜底的错误优先，同为可兜底时保留最近一次。
+  static Object prioritizeError(Object? current, Object next) {
+    if (current == null) return next;
+    if (skipFallback(current)) return current;
+    if (skipFallback(next)) return next;
+    return next;
   }
 
   /// 用指定插件取链，**按档位逐级降级**。
@@ -545,6 +563,21 @@ class SourceResolver {
           ),
         );
       } catch (e) {
+        // 鉴权/设置/不支持等错误换档位也无解：有已接受的兜底档位就直接用它，
+        // 否则立即把原始错误向上抛，不再降级。
+        if (skipFallback(e)) {
+          AppLogger.instance.debug(
+            LogModule.resolve,
+            '该档位取链失败且错误不可兜底，停止降级',
+            fields: {
+              'plugin': plugin.id,
+              'tier': tier,
+              'kind': describeError(e),
+            },
+          );
+          if (lastAcceptable != null) break;
+          rethrow;
+        }
         // 某一档报错（常见：该档位不可用）→ 继续降档；全部失败才抛。
         lastError = e;
         final next = plan.next(i);
@@ -563,7 +596,10 @@ class SourceResolver {
         continue;
       }
       if (source == null || source.url.trim().isEmpty) {
-        lastError = StateError('插件未返回可播放地址');
+        // 插件正常返回空：只在还没有更有意义的错误时补一个通用错误，
+        // 不能覆盖前面档位抛出的 typed 错误（否则鉴权失败会被误判为
+        // 「调度失败」，进而错误地参与跨插件兜底）。
+        lastError ??= StateError('插件未返回可播放地址');
         continue;
       }
 
@@ -596,7 +632,8 @@ class SourceResolver {
 
   /// 取链失败后重试一次（官方 `getMediaSource` 的 `retryCount = 1`）。
   ///
-  /// 只重试"插件返回空/抛错"的情况；宿主调用超时会终止整个运行时，
+  /// 只重试可重试的异常；返回空由调用方的降级循环处理。鉴权/设置/不支持
+  /// 等不可兜底错误重试无意义，直接原样抛出；宿主调用超时会终止整个运行时，
   /// 那种情况下 [retry] 会直接抛出，不会重复等待一个已死掉的引擎。
   Future<MediaSource?> getMediaSourceWithRetry(
     Future<MediaSource?> Function() retry,
@@ -604,6 +641,7 @@ class SourceResolver {
     try {
       return await retry();
     } catch (e) {
+      if (skipFallback(e)) rethrow;
       AppLogger.instance.debug(
         LogModule.resolve,
         '取链失败，150ms 后重试一次',
