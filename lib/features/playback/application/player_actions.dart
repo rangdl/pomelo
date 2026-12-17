@@ -184,6 +184,8 @@ class PlayerActions {
   }) async {
     // 当前链路 trace（已由 runWithTrace 置于 zone-local）。
     final trace = AppLogger.instance.currentTrace;
+    // 新的一次播放尝试：允许重新处理本曲的取链失败。
+    _handledResolveFailureKey = null;
     // 点击即切换图标：取链还没开始就把 UI 先置为「播放中」，避免不跟手。
     _ref.read(playbackIntentProvider.notifier).setOptimistic(true);
     // 打开进度通道：代理第一条进度（命中缓存 / 开始取链）要能进来，
@@ -372,6 +374,7 @@ class PlayerActions {
     _skipAfterFailureTimer = null;
     _cancelRecovery();
     _networkWaitTrackId = null;
+    _handledResolveFailureKey = null;
   }
 
   /// 日志用的曲目字段：音源、歌名、歌手、曲目 id。
@@ -922,11 +925,15 @@ class PlayerActions {
     String message, {
     bool auto = false,
     Object? error,
+    bool noteProxyFailure = true,
   }) {
     _markPlaybackFailed();
     // 代理负责连续失败计数（取链与兜底都在它那一层），这里只上报「这首
     // 确定没播出来」这个事实。计数到上限时由代理回调 [_onResolveFailuresExhausted]。
-    if (auto) {
+    //
+    // 代理自己已经计过取链失败的场景（[_reportResolveProgress]）传 false，
+    // 避免同一次失败在计数达到上限重置后再被补计一次。
+    if (auto && noteProxyFailure) {
       MediaProxyServer.instance?.notePlaybackFailed(
         _resolver.mediaKey(item),
         auto: true,
@@ -1288,6 +1295,9 @@ class PlayerActions {
   // ---------------------------------------------------------------------------
 
   /// 代理需要取链时调用：复用 [_resolveUrl]，把阶段/插件名回报给代理。
+  ///
+  /// 失败时不吞掉原始错误：交给代理记录，待「播放器实际发起流请求」那条
+  /// 路径失败时随进度回传；预取失败不会走到上报路径，避免误提示/误停播。
   Future<ProxiedSource?> resolveForProxy(
     Track item,
     String quality, {
@@ -1317,20 +1327,42 @@ class PlayerActions {
         fields: {..._resolver.trackFields(item), 'kind': describeError(e)},
         exception: e,
       );
-      onProgress(const ResolvingProgress());
-      return null;
+      rethrow;
     }
   }
 
+  /// 当前播放尝试中已处理过的取链失败键，避免重复失败进度触发两次失败处理。
+  String? _handledResolveFailureKey;
+
   /// 代理上报取链进度 → 转成播放阶段文案。
   ///
-  /// 只采纳「当前曲目、且本次取链尚未结束」的进度：切歌后上一首的代理请求
-  /// 仍可能继续跑，播放成功后代理也可能因并发的 Range 请求迟到上报。若照单
-  /// 全收，已经出声的歌会再弹一遍换源文案，刷新按钮也会一直转圈。
+  /// 普通进度只采纳「当前曲目、且本次取链尚未结束」的上报：切歌后上一首
+  /// 的代理请求仍可能继续跑，播放成功后代理也可能因并发的 Range 请求迟到
+  /// 上报。若照单全收，已经出声的歌会再弹一遍换源文案，刷新按钮也会一直转圈。
+  ///
+  /// 失败进度例外：open 返回后阶段会复位空闲，但播放器实际请求的流取链
+  /// 失败仍是本次播放的确定失败，必须进入统一的失败分类路径；预取失败
+  /// 不会上报失败进度，因此不会误触发失败提示或停播。
   void _reportResolveProgress(String cacheKey, MediaResolveProgress progress) {
     final item = _ref.read(nowPlayingProvider);
     if (item == null) return;
     if (_resolver.mediaKey(item) != cacheKey) return;
+
+    if (progress is ResolveFailedProgress) {
+      if (_handledResolveFailureKey == cacheKey) return;
+      _handledResolveFailureKey = cacheKey;
+      final error = progress.error;
+      // 代理已经计过连续失败数，这里不重复计数。
+      _reportPlayFailure(
+        item,
+        error == null ? '无法获取有效的播放链接' : '$error',
+        auto: progress.auto,
+        error: error,
+        noteProxyFailure: false,
+      );
+      return;
+    }
+
     final stages = _ref.read(playbackStageProvider.notifier);
     if (!stages.acceptProgress()) return;
     switch (progress) {
@@ -1340,10 +1372,6 @@ class PlayerActions {
         stages.set(PlaybackStage.cacheLink);
       case LinkExpiredProgress():
         stages.set(PlaybackStage.linkExpired);
-      case ResolveFailedProgress():
-        // 失败由播放器的确定失败路径统一收尾（它还要停引擎、回滚图标），
-        // 这里只把文案切过去，不重复做收尾动作。
-        stages.set(PlaybackStage.failed);
       case ResolvingProgress(:final pluginName, :final index, :final total):
         if (pluginName == null) {
           stages.set(PlaybackStage.resolving);
@@ -1356,6 +1384,8 @@ class PlayerActions {
             ),
           );
         }
+      case ResolveFailedProgress():
+        break;
     }
   }
 

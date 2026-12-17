@@ -131,6 +131,9 @@ class _AudioCacheTask {
   /// 是否因取链失败而失败。
   bool resolveFailed = false;
 
+  /// 本次取链失败的原始原因；随 [ResolveFailedProgress] 上报给播放层。
+  Object? resolveError;
+
   /// 上游不可缓存时，透传回退要用的地址与请求头。
   String? fallbackUrl;
   Map<String, String>? fallbackHeaders;
@@ -327,7 +330,13 @@ class ResolvingProgress extends MediaResolveProgress {
 
 /// 取链彻底失败（兜底全走完仍拿不到地址）。
 class ResolveFailedProgress extends MediaResolveProgress {
-  const ResolveFailedProgress();
+  const ResolveFailedProgress({this.error, this.auto = false});
+
+  /// 原始失败原因（typed 错误，供播放层分类提示与决定是否自愈）。
+  final Object? error;
+
+  /// 是否来自「顺序播放自动切歌」。
+  final bool auto;
 }
 
 /// 本地媒体代理服务。
@@ -708,6 +717,11 @@ class MediaProxyServer {
 
   /// 待解析的曲目信息（由 [registerTrack] 登记，取链时反查）。
   final Map<String, _TrackRef> _tracks = {};
+
+  /// 最近一次取链失败的原因（按 cacheKey）；成功取链后清除。
+  ///
+  /// 只在任务真正失败时随进度上报给播放层，不参与播放流程决策。
+  final Map<String, Object> _lastResolveErrors = {};
 
   /// token → cacheKey，供 `/stream/<token>` 反查曲目。
   final Map<String, String> _tokenToKey = {};
@@ -1282,7 +1296,13 @@ class MediaProxyServer {
       return;
     }
     if (task.resolveFailed) {
-      _reportProgress(cacheKey, const ResolveFailedProgress());
+      _reportProgress(
+        cacheKey,
+        ResolveFailedProgress(
+          error: task.resolveError,
+          auto: cacheKey == null ? false : (_tracks[cacheKey]?.auto ?? false),
+        ),
+      );
       respondNotFound(request);
       return;
     }
@@ -1487,7 +1507,12 @@ class MediaProxyServer {
           },
         );
         if (resolved == null) {
-          _reportProgress(cacheKey, const ResolveFailedProgress());
+          task.resolveError = _lastResolveErrors.remove(cacheKey);
+          final auto = _tracks[cacheKey]?.auto ?? false;
+          _reportProgress(
+            cacheKey,
+            ResolveFailedProgress(error: task.resolveError, auto: auto),
+          );
           return null;
         }
         url = resolved.url;
@@ -2172,6 +2197,7 @@ class MediaProxyServer {
         _noteResolveFailure(cacheKey, track);
         return null;
       }
+      _lastResolveErrors.remove(cacheKey);
       if (source.cacheable) {
         MediaLinkCache.instance?.put(cacheKey, source.url, source.headers);
       }
@@ -2180,6 +2206,7 @@ class MediaProxyServer {
       // 上报后才清零——否则每首取链成功都会把计数抹掉，永远攒不到上限。
       return source;
     } catch (e) {
+      _lastResolveErrors[cacheKey] = e;
       AppLogger.instance.error(
         LogModule.proxy,
         '代理取链失败',
