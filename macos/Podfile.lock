@@ -1,0 +1,28 @@
+PODS:
+  - audiotags (1.4.5):
+    - FlutterMacOS
+  - FlutterMacOS (1.0.0)
+  - media_kit_libs_macos_audio (1.0.4):
+    - FlutterMacOS
+
+DEPENDENCIES:
+  - audiotags (from `Flutter/ephemeral/.symlinks/plugins/audiotags/macos`)
+  - FlutterMacOS (from `Flutter/ephemeral`)
+  - media_kit_libs_macos_audio (from `Flutter/ephemeral/.symlinks/plugins/media_kit_libs_macos_audio/macos`)
+
+EXTERNAL SOURCES:
+  audiotags:
+    :path: Flutter/ephemeral/.symlinks/plugins/audiotags/macos
+  FlutterMacOS:
+    :path: Flutter/ephemeral
+  media_kit_libs_macos_audio:
+    :path: Flutter/ephemeral/.symlinks/plugins/media_kit_libs_macos_audio/macos
+
+SPEC CHECKSUMS:
+  audiotags: 51123144fe0c94c7e0cc5e092b761d50d1f7ab7d
+  FlutterMacOS: c232990155153907050900a2e175c7773903ba4e
+  media_kit_libs_macos_audio: 06f3cf88d6d89c7c3c87eae57689d1c6adb335b2
+
+PODFILE CHECKSUM: 5d7e4ba21c4d23f07452665d2158bb4f7fbd0e2f
+
+COCOAPODS: 1.17.0

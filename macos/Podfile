@@ -1,0 +1,120 @@
+# Pomelo 自定义 macOS Podfile（基于 Flutter 3.47.9 的 Podfile-macos 模板）。
+#
+# 与模板的差异：在 pod install 前预先准备 audiotags 的 macOS 预编译静态库，
+# 并修补其 1.4.5 遗留的旧版 FRB 头文件（macos/Classes/bridge_generated.h）。
+# 上游预编译 libaudiotags.a 是 flutter_rust_bridge 2.7，符号为
+# frb_pde_ffi_dispatcher_primary / frb_pde_ffi_dispatcher_sync /
+# store_dart_post_cobject；而包内头文件里的 dummy_method_to_enforce_bundling()
+# 仍引用已不存在的 wire_read 等旧符号，直接链接会报 Undefined symbol。
+# 这里改写 dummy 函数引用新版符号：既消除链接错误，也让静态库被链接进
+# audiotags.framework（Dart 侧按 audiotags.framework/audiotags 查找 FFI 符号）。
+# 升级 audiotags 后若上游已修复，可删掉这段钩子并恢复模板 Podfile。
+
+audiotags_macos_dir = nil
+plugins_deps = File.expand_path('../.flutter-plugins-dependencies', __dir__)
+if File.exist?(plugins_deps)
+  begin
+    require 'json'
+    deps = JSON.parse(File.read(plugins_deps))
+    (deps.dig('plugins', 'macos') || []).each do |p|
+      if p['name'] == 'audiotags' && p['path']
+        audiotags_macos_dir = File.expand_path('macos', p['path'])
+        break
+      end
+    end
+  rescue StandardError
+    # 解析失败时忽略，下面用默认缓存路径兜底
+  end
+end
+audiotags_macos_dir ||=
+  File.expand_path('~/.pub-cache/hosted/pub.dev/audiotags-1.4.5/macos')
+
+if File.directory?(audiotags_macos_dir)
+  require 'fileutils'
+  libs_dir = File.join(audiotags_macos_dir, 'Libs')
+  static_lib = File.join(libs_dir, 'libaudiotags.a')
+  unless File.exist?(static_lib)
+    FileUtils.mkdir_p(libs_dir)
+    archive = File.join(libs_dir, 'macos.zip')
+    unless File.exist?(archive)
+      system('curl', '-fsSL',
+             'https://github.com/erikas-taroza/audiotags/releases/download/v1.4.5/macos.zip',
+             '-o', archive) || raise('下载 audiotags macos.zip 失败')
+    end
+    system('unzip', '-q', '-o', archive, '-d', libs_dir) ||
+      raise('解压 audiotags macos.zip 失败')
+    FileUtils.rm_f(archive)
+  end
+
+  # 上游 podspec 顶层的反引号脚本会在每次 pod install 时重新下载并删除
+  # macos.zip；上面已经解压好静态库，这里把脚本去掉避免重复网络请求。
+  podspec_file = File.join(audiotags_macos_dir, 'audiotags.podspec')
+  if File.exist?(podspec_file)
+    content = File.read(podspec_file)
+    patched = content.sub(/^`\n.*?\n`\n/m, '')
+    File.write(podspec_file, patched) if patched != content
+  end
+
+  header_file = File.join(audiotags_macos_dir, 'Classes', 'bridge_generated.h')
+  if File.exist?(header_file)
+    content = File.read(header_file)
+    replacement = <<~C
+      void frb_pde_ffi_dispatcher_primary(void);
+      void frb_pde_ffi_dispatcher_sync(void);
+
+      static int64_t dummy_method_to_enforce_bundling(void) {
+          int64_t dummy_var = 0;
+          dummy_var ^= ((int64_t) (void*) frb_pde_ffi_dispatcher_primary);
+          dummy_var ^= ((int64_t) (void*) frb_pde_ffi_dispatcher_sync);
+          dummy_var ^= ((int64_t) (void*) store_dart_post_cobject);
+          return dummy_var;
+      }
+    C
+    patched = content.sub(
+      /static int64_t dummy_method_to_enforce_bundling\(void\) \{.*?\n\}/m,
+      replacement
+    )
+    File.write(header_file, patched) if patched != content
+  end
+end
+
+# CocoaPods analytics sends network stats synchronously affecting flutter build latency.
+ENV['COCOAPODS_DISABLE_STATS'] = 'true'
+
+project 'Runner', {
+  'Debug' => :debug,
+  'Profile' => :release,
+  'Release' => :release,
+}
+
+def flutter_root
+  generated_xcode_build_settings_path = File.expand_path(File.join('..', 'Flutter', 'ephemeral', 'Flutter-Generated.xcconfig'), __FILE__)
+  unless File.exist?(generated_xcode_build_settings_path)
+    raise "#{generated_xcode_build_settings_path} must exist. If you're running pod install manually, make sure \"flutter pub get\" is executed first"
+  end
+
+  File.foreach(generated_xcode_build_settings_path) do |line|
+    matches = line.match(/FLUTTER_ROOT\=(.*)/)
+    return matches[1].strip if matches
+  end
+  raise "FLUTTER_ROOT not found in #{generated_xcode_build_settings_path}. Try deleting Flutter-Generated.xcconfig, then run \"flutter pub get\""
+end
+
+require File.expand_path(File.join('packages', 'flutter_tools', 'bin', 'podhelper'), flutter_root)
+
+flutter_macos_podfile_setup
+
+target 'Runner' do
+  use_frameworks!
+
+  flutter_install_all_macos_pods File.dirname(File.realpath(__FILE__))
+  target 'RunnerTests' do
+    inherit! :search_paths
+  end
+end
+
+post_install do |installer|
+  installer.pods_project.targets.each do |target|
+    flutter_additional_macos_build_settings(target)
+  end
+end
