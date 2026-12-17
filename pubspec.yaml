@@ -44,6 +44,9 @@ dependencies:
   pointycastle: ^4.0.0
   quickjs_engine:
     path: packages/quickjs_engine
+  # 响应式框架包（DeviceTier + WidthBand），零业务依赖，可跨项目复用。
+  responsive_kit:
+    path: packages/responsive_kit
   share_plus: ^13.3.1
   toastification: ^3.2.2
   sqlite3_flutter_libs: ^0.6.0+eol

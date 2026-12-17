@@ -16,6 +16,7 @@ class CoverImage extends StatelessWidget {
     required this.decodeWidth,
     this.icon = Icons.music_note_rounded,
     this.iconSize = 20,
+    this.semanticLabel,
   });
 
   /// 原始封面地址（可能为空：为空时只显示占位）。
@@ -26,8 +27,22 @@ class CoverImage extends StatelessWidget {
   final IconData icon;
   final double iconSize;
 
+  /// 无障碍文案；为空时视为装饰封面，从语义树中排除。
+  final String? semanticLabel;
+
   @override
   Widget build(BuildContext context) {
+    final content = _buildContent(context);
+    final label = semanticLabel;
+    if (label == null) return ExcludeSemantics(child: content);
+    return Semantics(
+      image: true,
+      label: label,
+      child: ExcludeSemantics(child: content),
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final placeholder = Center(
       child: Icon(icon, size: iconSize, color: scheme.onSurfaceVariant),
@@ -105,10 +120,16 @@ class CoverImage extends StatelessWidget {
 
 /// 圆形头像（歌手封面）复用同一套解码/淡入逻辑。
 class CoverAvatar extends StatelessWidget {
-  const CoverAvatar({super.key, required this.url, required this.size});
+  const CoverAvatar({
+    super.key,
+    required this.url,
+    required this.size,
+    this.semanticLabel,
+  });
 
   final String url;
   final double size;
+  final String? semanticLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -121,6 +142,7 @@ class CoverAvatar extends StatelessWidget {
           decodeWidth: size,
           icon: Icons.person_rounded,
           iconSize: size * 0.5,
+          semanticLabel: semanticLabel,
         ),
       ),
     );

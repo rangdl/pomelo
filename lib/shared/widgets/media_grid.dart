@@ -1,24 +1,29 @@
 import 'package:flutter/material.dart';
 
-import '../layout/window_class.dart';
+import '../responsive/app_responsive.dart';
 import '../ui/tokens.dart';
 import 'cover_image.dart';
+import 'focus_highlight.dart';
 
-/// 媒体网格列数:随窗口分级变化,禁止写死列数。
-int mediaGridColumns(WindowClass windowClass) => switch (windowClass) {
-  WindowClass.compact => 3,
-  WindowClass.medium => 4,
-  WindowClass.expanded => 6,
+/// 媒体网格列数：按宽度档（`WidthBand`）取，禁止写死列数。
+///
+/// 迁移期保留旧签名，供尚未迁移的调用点使用；新代码直接用
+/// `AdaptiveGrid.columns(context)` / `AdaptiveGrid.delegate(context)`。
+int mediaGridColumns(WidthBand band) => switch (band) {
+  WidthBand.xs => 3,
+  WidthBand.sm => 4,
+  WidthBand.md => 5,
+  WidthBand.lg => 6,
 };
 
-/// 配合 [WindowClassBuilder] 使用:
-/// `GridView(gridDelegate: mediaGridDelegate(windowClass))`。
+/// 配合 `BandBuilder` 使用：
+/// `GridView(gridDelegate: mediaGridDelegate(context.band))`。
 SliverGridDelegate mediaGridDelegate(
-  WindowClass windowClass, {
+  WidthBand band, {
   double childAspectRatio = 0.72,
 }) {
   return SliverGridDelegateWithFixedCrossAxisCount(
-    crossAxisCount: mediaGridColumns(windowClass),
+    crossAxisCount: mediaGridColumns(band),
     mainAxisSpacing: AppSpacing.gridGap,
     crossAxisSpacing: AppSpacing.gridGap,
     childAspectRatio: childAspectRatio,
@@ -36,6 +41,8 @@ class PosterCard extends StatelessWidget {
     this.aspectRatio = 1,
     this.badge,
     this.onTap,
+    this.onLongPress,
+    this.onSecondaryTap,
   });
 
   final String title;
@@ -46,12 +53,21 @@ class PosterCard extends StatelessWidget {
   final double aspectRatio;
   final String? badge;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+  final GestureTapDownCallback? onSecondaryTap;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return InkWell(
+    final subtitleText = subtitle;
+    final semanticLabel = subtitleText == null || subtitleText.isEmpty
+        ? title
+        : '$title，$subtitleText';
+    final card = InkWell(
+      mouseCursor: AppInteraction.clickCursor,
       onTap: onTap,
+      onLongPress: onLongPress,
+      onSecondaryTapDown: onSecondaryTap,
       borderRadius: AppRadius.cardBorder,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -101,6 +117,11 @@ class PosterCard extends StatelessWidget {
         ],
       ),
     );
+    return Semantics(
+      button: onTap != null,
+      label: semanticLabel,
+      child: AppFocusHighlight(borderRadius: AppRadius.card, child: card),
+    );
   }
 
   Widget _placeholder(ColorScheme scheme) {
@@ -134,7 +155,10 @@ class _Badge extends StatelessWidget {
       ),
       child: Text(
         text,
-        style: const TextStyle(fontSize: AppText.compact, color: Colors.white),
+        style: const TextStyle(
+          fontSize: AppText.compact,
+          color: AppOverlay.onMediaHigh,
+        ),
       ),
     );
   }

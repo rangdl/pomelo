@@ -153,6 +153,7 @@ class _TopToastCard extends StatelessWidget {
             borderRadius: AppRadius.cardBorder,
             clipBehavior: Clip.antiAlias,
             child: InkWell(
+              mouseCursor: AppInteraction.clickCursor,
               // 点一下立即收起，不用等计时结束。
               onTap: () => toastification.dismiss(item),
               child: Padding(

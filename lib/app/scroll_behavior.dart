@@ -1,6 +1,8 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
+import '../shared/responsive/app_responsive.dart';
+
 /// 全局滚动手感：桌面端对齐移动端。
 ///
 /// Flutter 桌面端默认有两条限制，让「滚到底再继续拉」这个动作根本做不出来：
@@ -24,6 +26,26 @@ class PomeloScrollBehavior extends MaterialScrollBehavior {
     ...super.dragDevices,
     PointerDeviceKind.mouse,
   };
+
+  /// 桌面端（`DeviceTier.desktop`）给所有竖向滚动容器挂可拖动滚动条；
+  /// 移动端/平板不显示滚动条（规范 §5.1：滚动条只在桌面端出现）。
+  ///
+  /// 不能沿用基类按平台判断（只看 TargetPlatform），否则平板外接键盘、
+  /// 桌面端非 Windows 平台等场景会不一致；这里以响应式分级为唯一依据。
+  @override
+  Widget buildScrollbar(
+    BuildContext context,
+    Widget child,
+    ScrollableDetails details,
+  ) {
+    if (axisDirectionToAxis(details.direction) != Axis.vertical) {
+      return child;
+    }
+    if (context.tier != DeviceTier.desktop) return child;
+    final controller = details.controller;
+    if (controller == null) return child;
+    return Scrollbar(controller: controller, child: child);
+  }
 
   @override
   ScrollPhysics getScrollPhysics(BuildContext context) {

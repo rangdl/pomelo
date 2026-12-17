@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../layout/window_class.dart';
+import '../responsive/app_responsive.dart';
 import '../ui/tokens.dart';
 import 'adaptive_dialog.dart';
 
@@ -34,7 +34,7 @@ Future<T?> showSelectionSheet<T>({
   T? current,
   String? description,
 }) {
-  final compact = context.windowClass == WindowClass.compact;
+  final compact = context.tier == DeviceTier.mobile;
 
   Widget list(BuildContext ctx) {
     return RadioGroup<T>(
@@ -91,20 +91,26 @@ Future<T?> showSelectionSheet<T>({
     // 一级页面位于分支 Navigator 内,必须走根 Navigator,
     // 否则会被外壳浮层(迷你播放胶囊)盖住。
     useRootNavigator: true,
+    // 选项多时允许弹层撑高并滚动，不再被默认最大高度截断。
+    isScrollControlled: true,
     showDragHandle: true,
     builder: (ctx) => SafeArea(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Padding(
-            padding: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.only(bottom: AppSpacing.sm),
             child: Text(
               title,
-              style: const TextStyle(fontWeight: FontWeight.w600),
+              style: const TextStyle(
+                fontSize: AppText.heading,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
           ?hint,
-          list(ctx),
+          // 选项数量不固定：必须可滚动，避免超出屏幕底部溢出。
+          Flexible(child: SingleChildScrollView(child: list(ctx))),
         ],
       ),
     ),

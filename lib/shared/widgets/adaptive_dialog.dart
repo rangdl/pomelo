@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 
-import '../layout/window_class.dart';
+import '../responsive/app_responsive.dart';
 import '../ui/tokens.dart';
 
 /// 桌面端弹窗内容宽度：紧约束，让 [AlertDialog] 的 intrinsic 查询不再向下穿透。
-const _desktopContentWidth = 400.0;
+const double _desktopContentWidth = AppLayout.modalWidthDesktop;
 
 /// 全应用统一的弹层入口：移动端从底部弹出（带拖拽条，单手可达），
 /// 平板/桌面以居中对话框呈现。
@@ -34,7 +34,7 @@ Future<T?> showAppModal<T>({
   bool? isScrollControlled,
   bool forceCenter = false,
 }) {
-  final compact = context.windowClass == WindowClass.compact;
+  final compact = context.tier == DeviceTier.mobile;
 
   if (!compact || forceCenter) {
     return showDialog<T>(
@@ -114,6 +114,38 @@ Future<T?> showAppModal<T>({
   );
 }
 
+/// 内容自带完整布局的复杂弹层：行为与 [showAppModal] 一致按窗口分级分流
+/// （移动端底部可滚动弹层、桌面端居中对话框），但不套 AlertDialog 的标题栏
+/// 与固定宽度，适合歌词选择这类需要自定义顶栏/分栏的弹层。
+Future<T?> showAppCustomDialog<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  bool barrierDismissible = true,
+  bool forceCenter = false,
+}) {
+  final compact = context.tier == DeviceTier.mobile;
+  if (!compact || forceCenter) {
+    return showDialog<T>(
+      context: context,
+      useRootNavigator: true,
+      barrierDismissible: barrierDismissible,
+      builder: builder,
+    );
+  }
+  return showModalBottomSheet<T>(
+    context: context,
+    useRootNavigator: true,
+    isScrollControlled: true,
+    showDragHandle: true,
+    useSafeArea: true,
+    isDismissible: barrierDismissible,
+    builder: (ctx) => Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
+      child: builder(ctx),
+    ),
+  );
+}
+
 /// 桌面端右侧滑出面板（播放队列、评论等）。
 ///
 /// 面板贴右侧、占满窗口高度，适合承载长列表；移动端仍使用
@@ -122,7 +154,7 @@ Future<T?> showRightPanel<T>({
   required BuildContext context,
   required String title,
   required WidgetBuilder body,
-  double width = 400,
+  double width = AppLayout.panelWidthDesktop,
 }) {
   final scheme = Theme.of(context).colorScheme;
   return showGeneralDialog<T>(
