@@ -2,7 +2,7 @@
 
 > 面向所有在本项目新增页面 / UI 组件的智能体与开发者。
 > 目标风格:以 uzn 1.7.0 截图(豆瓣首页、设置页)为参照的「Material 3 + iOS 分组列表 + 克制玻璃拟态」。
-> 布局与断点规则见 [ARCHITECTURE.md](ARCHITECTURE.md),本文只管视觉。两份文档冲突时以本文为准。
+> 布局与断点规则见 [ARCHITECTURE.md](ARCHITECTURE.md) 与 [docs/responsive-ui-spec.md](docs/responsive-ui-spec.md)（响应式 v3.1：`DeviceTier` 管交互、`WidthBand` 管布局），本文只管视觉。两份文档冲突时以本文为准。
 >
 > **本文所有数值都有代码对应物,见 §0。改风格 = 改令牌/主题,不改页面。**
 
@@ -38,6 +38,10 @@
 | 图标块前景 | `AppIconBadge.foreground(scheme)`(主题色) | 图标块内的 glyph |
 | 危险操作 | `colorScheme.error` / `errorContainer` | `SettingsItem(danger: true)` |
 | 沉浸页覆盖层 | `AppOverlay.scrim` / `AppOverlay.coverShadow` | 播放页背景压暗、封面投影(仅此一处) |
+| 瞬态浮层阴影 | `AppElevation.floating` | 弹出菜单、音量/倍速浮层、拖拽代理等(静态卡片 `elevation: 0`) |
+| 桌面悬停/按压 | `AppInteraction.hoverOverlay` / `pressedOverlay` | `ThemeData.hoverColor` / `highlightColor` / `splashColor`，桌面端悬停反馈统一来源 |
+| 桌面鼠标指针 | `AppInteraction.clickCursor` | 可点击行/卡片/按钮统一 `SystemMouseCursors.click`（桌面端） |
+| 桌面滚动条 | `AppScrollbar.thickness` 6 / `thicknessHover` 8 / `thumb` / `thumbHover` | `scrollbarTheme`；仅 `DeviceTier.desktop` 由 `PomeloScrollBehavior` 挂载 |
 
 规则:
 1. 除上表外**禁止手写任何 `Color(0x…)`**;一切表面/文字色走 `Theme.of(context).colorScheme`。
@@ -57,7 +61,7 @@
 | 弹层/空态标题 | `AppText.heading` 16,`w600` | 底部弹层标题、`EmptyState.title` |
 | 详情页头 | `AppText.detailTitle` 18,`w700` | `CollectionHeader`、侧栏品牌字 |
 | 播放页大标题 | `AppText.displayTitle` 22,`w700` | 播放页歌名(沉浸页) |
-| 歌词 | 20 / 15(激活/未激活) | 播放页专用,登记为例外 |
+| 歌词 | 20 / 15(激活/未激活) / 13(译文、音译,`AppText.cardTitle`) | 播放页专用,登记为例外 |
 | 长文本 | 单行 `maxLines: 1` + `ellipsis` | 所有列表行 |
 
 ## 4. 间距与圆角令牌
@@ -72,6 +76,11 @@ floating16(浮动卡)/ glass26(迷你播放胶囊)/ sheet28(弹层顶角)。
 
 底部浮层宽度:导航胶囊与迷你播放胶囊共用 `AppSpacing.floatingMaxWidth`(760),
 两侧留白共用 `AppSpacing.floatingSideInset`,两者必须同宽。
+
+结构尺寸(`AppLayout`):侧栏展开 `sideNavExpanded` 208 / 折叠 `sideNavCollapsed` 76、
+桌面弹层 `modalWidthDesktop` 480 / 右侧面板 `panelWidthDesktop` 420、播放页封面 `playerCoverMax` 320、
+状态行 `statusLineHeight` 16、内容限宽 `contentMaxWidth` 960 / `contentMaxWidthTablet` 720。
+页面不得再写 76/208/400/460/320 等结构数字。
 
 分隔线缩进:`GroupCard.dividerIndent` 必须用令牌——
 `AppSpacing.dividerIndentSettings` 46(`SettingsItem`:8 + 28 + 10);
@@ -182,7 +191,7 @@ TopToast.error('保存失败：$e');    // 操作失败
 ## 6. 布局与自适应(视觉侧)
 
 1. 一级页面**不带** `Scaffold`/`AppBar`;二级全屏页自带 `Scaffold + AppBar + 返回`(路由规则见 ARCHITECTURE.md §2.3)。
-2. 局部重排只用 `WindowClassBuilder` / `context.windowClass`,禁止 `MediaQuery` 裸尺寸比较(弹层高度等用 `LayoutBuilder` 约束驱动)。
+2. 局部重排布局用 `BandBuilder` / `context.band`，交互形态用 `TierBuilder` / `context.tier`（迁移期旧 `WindowClassBuilder` / `context.windowClass` 仍可用）；禁止 `MediaQuery` 裸尺寸比较(弹层高度等用 `LayoutBuilder` 约束驱动)。
 3. 超宽窗口的列表/表单页:内容套 `CenteredMaxWidth`(默认 960);网格页需要铺满,不要套(或显式传 `double.infinity`)。
 4. 网格列数必须经 `mediaGridDelegate(windowClass)`,禁止写死列数。
 5. 页面底部预留浮动条/底栏空间:列表 `padding.bottom ≥ AppSpacing.xl`(`pagePadding` 已含)。
@@ -204,6 +213,6 @@ TopToast.error('保存失败：$e');    // 操作失败
 1. 页面骨架:一级页 = 纯内容 Widget;二级页 = `Scaffold + AppBar`。
 2. 列表/表单页先套 §5.1;歌曲列表先套 §5.2;媒体页先套 §5.4;空态用 §5.7;单选用 §5.6。
 3. 颜色、字号、圆角、间距逐项对照 §2–§4,全部来自 `tokens.dart` / colorScheme,无表外新值。
-4. 自适应:`WindowClassBuilder` 决定列数/单双栏;超宽套 `CenteredMaxWidth`。
+4. 自适应：布局列数/单双栏按 `WidthBand`（`BandBuilder`），交互按 `DeviceTier`（`TierBuilder`）；超宽套 `ContentFrame`（迁移期 `CenteredMaxWidth`）。
 5. 深浅色双主题自查:图标块、分隔线、遮罩在深色下对比度正常。
 6. `flutter analyze` 零 issue 后交付。

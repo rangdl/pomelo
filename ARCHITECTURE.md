@@ -88,31 +88,27 @@ lib/
 
 ## 2. 自适应布局方案
 
-### 2.1 断点(固定,不改)
+### 2.1 响应式两套体系（见 docs/responsive-ui-spec.md v3.1）
 
-采用 **Material 3 / Jetpack Compose `WindowSizeClass`** 标准,数字是行业共识,不是本项目自定:
+响应式拆成两套**正交**体系，禁止混用：
 
-| 分级 | 宽度 | 典型设备 |
-|---|---|---|
-| `compact` | < 600 | 手机竖屏 |
-| `medium` | 600–839 | 手机横屏 / 小平板 |
-| `expanded` | ≥ 840 | 平板横屏 / 桌面窗口 |
+| 体系 | 取值 | 决定什么 | 典型场景 |
+|---|---|---|---|
+| `DeviceTier`（设备分级） | `mobile / tablet / desktop / tv` | **交互模型** | 导航形态、弹层形态、热区、tooltip/悬停、焦点、快捷键 |
+| `WidthBand`（宽度断点） | `xs / sm / md / lg` | **布局粒度** | 网格列数、内容限宽、单/双栏、侧栏折叠、间距 |
 
-对外 API(`window_class.dart`,共 4 个):
-
-- `WindowClass` 枚举
-- `context.windowClass` — 页面局部判断
-- `WindowClassBuilder` — 整块换布局,跨断点才重建
-- `CenteredMaxWidth` — 超宽屏限制内容行宽居中
-
-**规则:判断窗口大小时只允许依赖这几个 API,禁止再出现 `MediaQuery.sizeOf` 裸比较或魔法数字。**
+- 宽度阈值默认 `sm=600 / md=840 / lg=1200`，集中在 `ResponsiveConfig`（框架包 `packages/responsive_kit`），页面不得写死。
+- `DeviceTier` 判定：`isTv` → 桌面平台 → 移动平台且最短边 ≥ 600 → `tablet` → 其余 `mobile`；未知平台按宽度回退。
+- `tv` 为预留档位：所有 `switch` 必须覆盖，具体实现列为后期补充（见规范 §13 阶段 3）。
+- 迁移期：现有 `lib/shared/layout/window_class.dart`（`WindowClass` / `WindowClassBuilder` / `CenteredMaxWidth`）逐步迁移到 `packages/responsive_kit`；迁移完成前旧 API 仍可用，新代码按规范使用 `DeviceTier` + `WidthBand`。
+- **规则**：布局判断走 `WidthBand`，交互判断走 `DeviceTier`；禁止 `MediaQuery.sizeOf` 裸断点比较或魔法数字。
 
 ### 2.2 壳层(唯一做布局决策的地方)
 
 `AdaptiveAppShell`:
 
-- **medium / expanded**:左侧 `AppSideNavigation` 自定义侧栏(折叠 76 / 展开 208 逻辑像素)+ 内容
-- **compact**:底部玻璃导航栏(**全应用唯一保留玻璃效果的地方**)
+- **tablet / desktop**:左侧 `AppSideNavigation` 自定义侧栏(宽度档 sm 折叠 76 / md+lg 展开 208 逻辑像素)+ 内容；导航形态按 `DeviceTier` 决定
+- **mobile**:底部玻璃导航栏（玻璃仅限导航胶囊、迷你播放胶囊与播放页背景模糊，见规范 §7.7）
 - 标题栏、背景、导航形态全部收敛在这一层
 
 导航形态在断点跨越时切换,`StatefulShellRoute.indexedStack` 保证各分支内容不重建——拖动窗口、旋转屏幕都不丢滚动位置与表单状态。
@@ -138,7 +134,7 @@ StatefulShellRoute.indexedStack        # 一级导航壳(3 个入口)
 ### 2.4 页面层规则
 
 1. 页面**不带** Scaffold/AppBar(壳提供);二级全屏页(插件/榜单/歌单/专辑/歌手)自带 `Scaffold + AppBar + 返回`;播放页是全屏自定义路由。
-2. 页面内部重排用 `WindowClassBuilder` / `context.windowClass`,不读裸尺寸。
+2. 页面内部重排用 `BandBuilder` / `context.band`（布局）与 `TierBuilder` / `context.tier`（交互），不读裸尺寸；迁移期允许 `WindowClassBuilder` / `context.windowClass`。
 3. 超宽列表页用 `CenteredMaxWidth` 限行宽。
 4. **滚动内容必须避开底部浮层**。迷你播放胶囊与导航胶囊叠在内容之上、不占布局
    高度，页面自己不留白就会把最后一行压住。统一用

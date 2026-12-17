@@ -28,7 +28,7 @@ Isolate 里的 QuickJS 引擎中，支持自有的 PM 格式以及 MusicFree、�
 
 | 要碰的东西 | 先读 |
 |---|---|
-| 任何 UI / 布局 / 新页面 | [ARCHITECTURE.md](ARCHITECTURE.md) §2（断点与分层规则） |
+| 任何 UI / 布局 / 新页面 | [ARCHITECTURE.md](ARCHITECTURE.md) §2、[docs/responsive-ui-spec.md](docs/responsive-ui-spec.md)（响应式 v3.1：`DeviceTier` 管交互、`WidthBand` 管布局） |
 | 分层、依赖方向、拆文件 | [ARCHITECTURE.md](ARCHITECTURE.md) §1.1、§6.4、§6.6 |
 | **播放 / 取链 / open 相关（任何改动）** | [ARCHITECTURE.md](ARCHITECTURE.md) §6.5（播放流程的固定形态，**必读**） |
 | 间距离散值、圆角、字号 | [UI_DESIGN.md](UI_DESIGN.md)、`lib/shared/ui/tokens.dart` |
@@ -42,8 +42,10 @@ Isolate 里的 QuickJS 引擎中，支持自有的 PM 格式以及 MusicFree、�
 
 这些是分层约束，破坏了会导致代码审查退回，不是风格偏好：
 
-1. **断点只从 `window_class.dart` 来。** 页面层禁止自己写 `MediaQuery.size.width > 600`
-   之类的判断，用 `WindowClassBuilder` 或 `context.windowClass`。
+1. **响应式只有两套体系（见 `docs/responsive-ui-spec.md`）：`DeviceTier` 管交互、`WidthBand` 管布局。**
+   页面层禁止自己写 `MediaQuery.size.width > 600` 之类的判断；新代码用
+   `BandBuilder` / `context.band`（布局）与 `TierBuilder` / `context.tier`（交互）。
+   迁移期旧 `WindowClassBuilder` / `context.windowClass` 仍可用，迁移完成后移除。
 2. **布局决策只在壳层做。** 页面只管内容，不要判断"我是桌面所以左边留 rail"。
 3. **插件 ↔ 宿主模型的转换只允许在 `lib/features/plugins/compat/` 完成。**
    UI、播放、存储不得读写 `Track.raw`，也不得感知 `platform` / `codec` 这类插件契约字段。
@@ -68,7 +70,7 @@ Isolate 里的 QuickJS 引擎中，支持自有的 PM 格式以及 MusicFree、�
     （`lib/shared/ui/page_bottom_inset.dart`）：一级页面传 `hasNavigation: true`，
     二级页面不传。**禁止再写死 `AppSpacing.floatingPlayerInset` / `AppSpacing.pagePadding`**
     ——写死值不随导航胶囊高度与安全区变化。弹层与内嵌组件不在此列。
-    宽屏（medium / expanded）的导航在左侧侧栏，屏幕底部没有导航胶囊，
+    宽屏（tablet / desktop 且宽度档 md/lg）的导航在左侧侧栏，屏幕底部没有导航胶囊，
     `pageBottomPadding` 内部按窗口分级自动只算播放胶囊——页面**不要**自己
     判断断点去决定要不要传 `hasNavigation`。
 
