@@ -375,7 +375,7 @@ void main() {
       );
     });
 
-    test('页面层不得裸比较 MediaQuery 尺寸（断点只能来自 window_class.dart）', () {
+    test('页面层不得裸比较 MediaQuery 尺寸（断点只能来自 responsive_kit）', () {
       final pattern = RegExp(
         r'MediaQuery\.(sizeOf|size)\b|MediaQuery\.of\([\w.]*\)\.size\b',
       );
@@ -383,6 +383,7 @@ void main() {
       for (final file in dartFiles) {
         final path = relPath(file);
         if (path == 'shared/layout/window_class.dart') continue;
+        if (path.startsWith('shared/responsive/')) continue;
         final lines = file.readAsLinesSync();
         for (var i = 0; i < lines.length; i++) {
           if (pattern.hasMatch(lines[i])) {
@@ -394,8 +395,8 @@ void main() {
         violations,
         isEmpty,
         reason:
-            '断点只从 window_class.dart 来：用 WindowClassBuilder 或 '
-            'context.windowClass，不要自己量窗口宽度。',
+            '断点只从 responsive_kit 来：用 ResponsiveBuilder / BandBuilder / '
+            'context.tier / context.band，不要自己量窗口宽度。',
       );
     });
   });
