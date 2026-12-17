@@ -117,6 +117,41 @@ void main() {
     });
   });
 
+  group('正向缓存', () {
+    const doc1 = LyricDoc(content: '[00:00.00]一');
+    const doc2 = LyricDoc(content: '[00:00.00]二');
+
+    test('命中时返回缓存并刷新最近使用顺序', () {
+      final c = LyricDocCache(capacity: 2)
+        ..put('a', doc1)
+        ..put('b', doc2);
+      expect(c.get('a'), doc1);
+      c.put('c', const LyricDoc(content: '[00:00.00]三'));
+      expect(c.length, 2);
+      expect(c.get('b'), isNull, reason: '最久未使用的 b 应被淘汰');
+      expect(c.get('a'), doc1);
+    });
+
+    test('同一 key 重复写入不重复占位', () {
+      final c = LyricDocCache(capacity: 2)
+        ..put('a', doc1)
+        ..put('a', doc2);
+      expect(c.length, 1);
+      expect(c.get('a'), doc2);
+    });
+
+    test('超过容量时淘汰最旧条目', () {
+      final c = LyricDocCache(capacity: 2)
+        ..put('a', doc1)
+        ..put('b', doc2)
+        ..put('c', doc1);
+      expect(c.length, 2);
+      expect(c.get('a'), isNull);
+      expect(c.get('b'), doc2);
+      expect(c.get('c'), doc1);
+    });
+  });
+
   group('重试策略', () {
     const policy = LyricRetryPolicy(
       maxAttempts: 3,

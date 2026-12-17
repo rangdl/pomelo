@@ -53,9 +53,13 @@ class ResolvedSource {
 }
 
 class PlayerActions {
-  PlayerActions(this._ref);
+  PlayerActions(this._ref, this._content);
 
   final Ref _ref;
+
+  /// 与页面共享的插件内容服务：歌词正向/负向缓存、并发去重都挂在它的实例上，
+  /// 必须长期复用同一个实例，不能在每次取词时新建。
+  final PluginContentService _content;
 
   /// 搜索代次：只接受最后一次搜索的结果，避免旧请求晚到覆盖新结果。
   int _searchGeneration = 0;
@@ -541,7 +545,6 @@ class PlayerActions {
   // 这些方法本身与播放无关（只是「向插件要内容」），实现已移到
   // `features/plugins/application/plugin_content_service.dart`。
   // 这里保留同名转发，是为了让既有调用方不必同时改 import 与调用点。
-  PluginContentService get _content => PluginContentService(_ref);
 
   /// 获取歌词（原文 + 翻译）。
   Future<LyricDoc?> fetchLyric(
@@ -1401,7 +1404,7 @@ class PlayerActions {
 }
 
 final playerActionsProvider = Provider<PlayerActions>((ref) {
-  final actions = PlayerActions(ref);
+  final actions = PlayerActions(ref, ref.read(pluginContentServiceProvider));
   final player = ref.read(audioPlayerProvider);
   // 播放完成后按播放模式自动切歌。先判断是否「流被截断」——
   // CDN 提前关闭连接时 mpv 也会认为 EOF 到达（eof-reached），把它当正常

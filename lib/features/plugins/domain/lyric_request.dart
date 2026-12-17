@@ -50,6 +50,37 @@ class LyricRequestDeduplicator {
   }
 }
 
+/// 歌词正向缓存：有歌词时长期保留，带容量上限并按最近使用淘汰。
+///
+/// 上限防止长时间使用后无限增长（每首歌一条 LyricDoc，含原文/翻译/逐字）。
+class LyricDocCache {
+  LyricDocCache({this.capacity = 64});
+
+  final int capacity;
+
+  /// 键 → 歌词；用 LinkedHashMap 的插入顺序近似 LRU（命中的条目移到末尾）。
+  final Map<String, LyricDoc> _entries = {};
+
+  LyricDoc? get(String key) {
+    final doc = _entries.remove(key);
+    if (doc == null) return null;
+    _entries[key] = doc;
+    return doc;
+  }
+
+  void put(String key, LyricDoc doc) {
+    _entries.remove(key);
+    _entries[key] = doc;
+    while (_entries.length > capacity) {
+      _entries.remove(_entries.keys.first);
+    }
+  }
+
+  int get length => _entries.length;
+
+  void clear() => _entries.clear();
+}
+
 /// 「已确认无歌词」的短时缓存。
 ///
 /// 只缓存**确定没有**的结果（插件正常返回但内容为空），不缓存失败——

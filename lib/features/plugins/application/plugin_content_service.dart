@@ -84,8 +84,8 @@ class PluginContentService {
 
   final Ref _ref;
 
-  /// 歌词正向缓存（有歌词时长期保留，歌词不会变）。
-  final Map<String, LyricDoc> _lyricCache = {};
+  /// 歌词正向缓存（有歌词时长期保留，歌词不会变；按容量上限淘汰最旧的）。
+  final LyricDocCache _lyricCache = LyricDocCache();
 
   /// 「确认无歌词」的短时负缓存。
   ///
@@ -125,7 +125,7 @@ class PluginContentService {
   }) {
     // 缓存键必须带上「选了哪一版」：否则切回自动匹配会命中手动那版的缓存。
     final cacheKey = _lyricKeyOf(item, preferredSourceId, pickedCandidate?.id);
-    final cached = _lyricCache[cacheKey];
+    final cached = _lyricCache.get(cacheKey);
     if (cached != null) return Future.value(cached);
     if (_lyricMissing.isMissing(cacheKey)) return Future.value(null);
     return _lyricRequests.run(
@@ -399,7 +399,7 @@ class PluginContentService {
   /// 记入正向缓存并清掉负缓存。
   LyricDoc? _rememberLyric(String cacheKey, LyricDoc? doc) {
     if (doc == null) return null;
-    _lyricCache[cacheKey] = doc;
+    _lyricCache.put(cacheKey, doc);
     _lyricMissing.markFound(cacheKey);
     return doc;
   }
@@ -608,6 +608,13 @@ class PluginContentService {
   /// 歌词下载复用的 HttpClient（懒初始化，减少频繁建连开销）。
   HttpClient? _lrcClient;
 
+  /// 释放常驻资源（由 provider 销毁时调用）。
+  void dispose() {
+    _lrcClient?.close(force: true);
+    _lrcClient = null;
+    _lyricCache.clear();
+  }
+
   /// 把「可能是歌词 URL」的值解析成歌词文本。
   ///
   /// 只有 http(s) 才下载；普通文本原样返回，因此对绝大多数插件零额外开销。
@@ -646,5 +653,7 @@ class PluginContentService {
 /// 与播放无关的页面（歌单、专辑、歌手、推荐、评论）直接用它，
 /// 不需要经由 `playerActionsProvider`。
 final pluginContentServiceProvider = Provider<PluginContentService>((ref) {
-  return PluginContentService(ref);
+  final service = PluginContentService(ref);
+  ref.onDispose(service.dispose);
+  return service;
 });
