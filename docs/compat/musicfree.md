@@ -56,16 +56,19 @@
 | 歌词 translation | ✅ | 返回 `{rawLrc/lrc, translation}`，宿主按时间戳对齐后同步显示 |
 | 歌词 `lrc` URL | ✅ | 官方已废弃的 `lrc` 字段若为 http(s) 地址，宿主先下载再解析 |
 | 条目自带歌词 | ✅ | 与官方一致：`rawLrc` / `lrc` / `lyric` 优先于插件 `getLyric`；歌词搜索的条目自带歌词时直接物化，否则用它调 `getLyric` |
-| `supportedSearchType` | ✅ | 反射后裁剪搜索类型，UI 只展示插件支持的类型；未声明 = 不限制 |
+| `supportedSearchType` | ⚠️ | 反射后裁剪搜索类型，UI 只展示插件支持的类型；未声明 = 不限制。**仍按旧协议识别 `sheet`**：上游 2026-12 已把搜索类型改为 `playlist`，且出站时对旧插件换发 `sheet`；当前实现未做归一，插件声明 `playlist` 会被过滤，`search` 出站仍传 `sheet` |
 | `defaultSearchType` | ✅ | 切换插件时按插件声明选中搜索类型，未声明回退 `music` |
 | `lyric` 搜索类型 | ✅ | 官方协议里 `data` 是 `IMusicItem[]`（歌曲条目）：宿主映射成歌词候选，选中后带原始条目调 `getLyric` 取词 |
 | `getRecommendSheetTags` 结构 | ✅ | 兼容 `{pinned, data:[{title,data:[tag]}]}` / 平铺 / 裸数组，标签带 `_group`，UI 按分组展示 |
-| `cacheControl` | ✅ | 反射并持久化；`no-store` 时跳过宿主链接缓存 |
+| 歌单/推荐方法新名 | ❌ | 仍只调用旧名 `getMusicSheetInfo` / `importMusicSheet` / `getRecommendSheetTags` / `getRecommendSheetsByTag`；上游新名 `getPlaylistInfo` / `importPlaylist` / `getRecommendPlaylistTags` / `getRecommendPlaylistsByTag` **未做别名**，只导出新名的插件会报方法不存在 |
+| `cacheControl` / `maxAge` | ⚠️ | `cacheControl` 反射并持久化，`no-store` 时跳过宿主链接缓存；上游新增的 `maxAge` 未读取，缓存时长仍由宿主决定 |
 | `hints` | ✅ | 反射并持久化，导入歌单/单曲面板展示各插件的提示 |
 | `primaryKey` | — | 官方运行时代码同样未消费，仅作声明；宿主传完整条目，无影响 |
-| 取链返回 `userAgent` / `quality` | ✅ | UA 写回 headers 并带进缓存；quality 回填用于展示 |
+| 取链返回 `userAgent` / `quality` / `maxAge` / `loudness` / `peak` | ⚠️ | `userAgent` 写回 headers 并带进缓存，`quality` 回填用于展示；上游新增的 `maxAge`（替代已弃用的 `cacheControl`）与 `loudness` / `peak` 未读取或使用 |
 | `getMusicComments` 的 `isEnd` | ✅ | 透传分页信号，不再用「空页」猜结束 |
-| 评论字段 | ✅ | 按官方 `ICommentItem` 渲染：`nickName` / `avatar` / `comment` / `like` / `createAt`（毫秒）/ `location` / `replies` |
+| 评论字段 | ⚠️ | 按官方 `ICommentItem` 渲染：`nickName` / `avatar` / `comment` / `like` / `location` / `replies`，时间只兜底 `createAt` / `createTime` / `time`（毫秒）；上游新增的 `createdAt` 未作兜底，新插件评论会缺时间 |
+| 歌词结构 | ⚠️ | 仍只读 `lyric` / `rawLrc` / `lrc` 字符串与 `translation`（别名 `trans` / `tlyric`）、`romanization`（别名 `roma` / `romalrc`）、`wordByWord`（别名 `wordByWordLrc`）；上游 2026-12 返回结构化 `lines` 与歌词搜索条目的 `rawLrcTxt` 时未解码，可能得到空歌词或丢逐行/逐字信息 |
+| 插件错误码传递 | ✅ | 非 PM 插件异常序列化 `{message, code, retryable}`，宿主还原为 `PluginCallException`；MusicFree 插件抛 `AUTH_EXPIRED` 同样能触发续期 |
 | 单次调用超时 | ✅ | 宿主超时保护 |
 | 取链失败重试 | ✅ | 与官方一致：失败后隔 150ms 重试一次，再进入兜底链 |
 | 插件 `appVersion` 版本门槛 | ❌ | 官方用 `satisfies()` 拒绝加载不兼容插件；宿主不校验，装了也照常加载 |
@@ -117,8 +120,16 @@
 
 ## 测试与排查
 
-```powershell
-$env:LIBQUICKJSC_TEST_PATH="<项目>/packages/quickjs_engine/native/build/Release/quickjs_c_bridge_plugin.dll"
+本机已按 [docs/testing.md](../testing.md) 构建过 QuickJS 原生库时，直接运行：
+
+```bash
+flutter test test/scripts
+```
+
+需要显式指定原生库时（`.dylib` / `.so` / `.dll` 按平台替换），设置环境变量后运行：
+
+```bash
+export LIBQUICKJSC_TEST_PATH="<项目>/packages/quickjs_engine/native/build/libquickjs_c_bridge_plugin.dylib"
 flutter test test/scripts
 ```
 

@@ -24,7 +24,7 @@
 | `lx.request` timeout / formData / 取消 | ✅ | 支持 `timeout`、multipart `formData`、返回值取消请求 |
 | 二进制响应 | ✅ | `resp.raw` 为真实字节；同时提供解码后的文本 |
 | `lx.utils.buffer` | ✅ | from / bufToString |
-| `lx.utils.crypto` | ✅ | md5 / aes-128-cbc/ecb / rsaEncrypt / randomBytes |
+| `lx.utils.crypto` | ✅ | md5 / aes-128/192/256-cbc/ecb / rsaEncrypt / randomBytes |
 | `lx.utils.zlib` | ✅ | inflate（自动识别 gzip）/ deflate |
 | currentScriptInfo / EVENT_NAMES / on / send / updateAlert | ✅ | — |
 | `lx.env` | ⚠️ | 固定 `'mobile'`，桌面端脚本会走移动分支 |
@@ -90,7 +90,7 @@
 - `zlib.inflate(input)`：自动识别 zlib 与 gzip（`0x1f 0x8b`）。
 - `zlib.deflate(input)`：zlib 压缩。
 - 失败时返回 rejected Promise，错误信息透传。
-- 官方移动版未实现 zlib，本运行时额外提供。
+- 兼容层基于 `dart:io` 提供 `inflate` / `deflate`；官方桌面版也提供 zlib，官方文档未在 zlib 条目单独标注移动版限制，是否与目标版本一致需按实际版本核对。
 
 ## 导出包装
 
@@ -105,14 +105,22 @@
 
 ## 已知差异
 
-- `lx.utils.crypto` 的 AES 按 key 长度支持 128/192/256 位（CBC/ECB，含 PKCS7 与 NoPadding）；SHA、DES 不在官方 API 内，本运行时也不额外提供。
+- `lx.utils.crypto` 的 AES 按 key 长度支持 128/192/256 位（CBC/ECB，含 PKCS7 与 NoPadding）；官方文档只列出 `aesEncrypt` / `md5` / `randomBytes` / `rsaEncrypt`，本运行时额外提供 `aesDecrypt`（扩展能力）。SHA、DES 不在官方 API 内，本运行时也不额外提供。
 - `lx.env` 固定为 `'mobile'`（官方移动版即 `mobile`，桌面版为 `desktop`）；依赖桌面端分支的脚本会走移动端逻辑。`env` 是字符串，`env?.platform` 在官方与本运行时都取不到值。
 - `lx.request` 未实现代理与证书控制，重定向固定跟随 5 次。
 
 ## 测试与排查
 
-```powershell
-$env:LIBQUICKJSC_TEST_PATH="<项目>/packages/quickjs_engine/native/build/Release/quickjs_c_bridge_plugin.dll"
+本机已按 [docs/testing.md](../testing.md) 构建过 QuickJS 原生库时，直接运行：
+
+```bash
+flutter test test/scripts
+```
+
+需要显式指定原生库时（`.dylib` / `.so` / `.dll` 按平台替换），设置环境变量后运行：
+
+```bash
+export LIBQUICKJSC_TEST_PATH="<项目>/packages/quickjs_engine/native/build/libquickjs_c_bridge_plugin.dylib"
 flutter test test/scripts
 ```
 
