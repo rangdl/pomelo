@@ -7,7 +7,7 @@ import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../../plugins/presentation/track_more.dart';
 import '../application/player_actions.dart';
-import '../data/audio_player_service.dart';
+import '../domain/playback_output.dart';
 import '../domain/play_mode.dart';
 import 'lyric_controls.dart';
 import 'lyric_scroll_view.dart';
@@ -38,7 +38,7 @@ class DesktopPlayerLayout extends ConsumerStatefulWidget {
   });
 
   final Track item;
-  final AudioPlayerService player;
+  final PlaybackOutput player;
   final PlayMode mode;
   final String artwork;
   final String title;

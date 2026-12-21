@@ -37,7 +37,7 @@ class QueuePanel extends ConsumerWidget {
             TextButton.icon(
               onPressed: () {
                 ref.read(playQueueProvider.notifier).clear();
-                ref.read(audioPlayerProvider).stop();
+                ref.read(playbackOutputProvider).stop();
                 Navigator.pop(context);
               },
               icon: const Icon(Icons.delete_sweep_rounded, size: 18),
@@ -52,7 +52,7 @@ class QueuePanel extends ConsumerWidget {
             onReorderItem: (from, to) {
               final queue = ref.read(playQueueProvider.notifier);
               queue.move(from, to);
-              ref.read(audioPlayerProvider).updateQueueIndex(queue.index);
+              ref.read(playbackOutputProvider).updateQueueIndex(queue.index);
             },
             itemBuilder: (context, i) {
               final it = items[i];
@@ -98,7 +98,7 @@ class QueuePanel extends ConsumerWidget {
     final updated = ref.read(playQueueProvider);
     if (updated.isEmpty) {
       Navigator.pop(context);
-      ref.read(audioPlayerProvider).stop();
+      ref.read(playbackOutputProvider).stop();
       return;
     }
     if (wasCurrent) {

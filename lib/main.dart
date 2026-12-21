@@ -13,6 +13,12 @@ import 'package:window_manager/window_manager.dart';
 
 import 'app/app.dart';
 import 'features/backup/data/backup_config.dart';
+import 'features/dlna/application/dlna_renderer_target.dart';
+import 'features/dlna/application/dlna_discovery_controller.dart';
+import 'features/dlna/presentation/dlna_device_sheet.dart';
+import 'features/dlna/application/dlna_cast_controller.dart';
+import 'features/playback/application/source_plan.dart';
+import 'features/playback/application/source_resolver.dart';
 import 'features/playback/data/audio_player_service.dart';
 import 'features/playback/data/media_kit_hot_restart_guard.dart';
 import 'features/playback/data/media_proxy_server.dart';
@@ -146,8 +152,10 @@ Future<void> main() async {
       unawaited(_bootstrapPlugins());
 
       // 本地媒体服务：播放器与封面统一走 127.0.0.1，由服务端取流/取图并落盘缓存。
-      MediaLinkCache.instance = await MediaLinkCache.open();
+      final linkCache = await MediaLinkCache.open();
+      MediaLinkCache.instance = linkCache;
       MediaProxyServer.instance = await MediaProxyServer.start();
+      MediaProxyServer.instance?.linkCache = linkCache;
       MediaProxyServer.instance?.maxCacheBytes = initialCacheLimit.bytes;
       // 用户选择放宽证书校验时，启动即按该策略新建连接。
       MediaProxyServer.instance?.allowInvalidCertificate =
@@ -185,7 +193,7 @@ Future<void> main() async {
           };
       // 把具体实现注入 shared 层的约定钩子：shared 不认识代理类，
       // 但设置项变更要能立刻作用到代理上。
-      artworkUrlRewriter = rewriteArtworkUrl;
+      artworkUrlRewriter = (url) => MediaProxyServer.instance?.coverUrl(url);
       mediaRuntimeHooks = MediaRuntimeHooks(
         applyCacheLimit: (bytes) {
           final server = MediaProxyServer.instance;
@@ -268,6 +276,49 @@ Future<void> main() async {
             trackLibraryRepositoryProvider.overrideWith((ref) => libraryRepo),
             libraryDatabaseProvider.overrideWithValue(libraryDb),
             audioPlayerProvider.overrideWithValue(audioHandler),
+            // 媒体服务与链接缓存端口：业务代码通过 provider 获取，不再直接读全局单例。
+            mediaProxyServerProvider.overrideWithValue(
+              MediaProxyServer.instance,
+            ),
+            mediaLinkStoreProvider.overrideWithValue(linkCache),
+            // 远端投送（DLNA）目标工厂与局域网媒体规划器：由装配层注入，
+            // 避免 features/playback 反向依赖 features/dlna。
+            remoteTargetFactoryProvider.overrideWith((ref) {
+              return (targetKey) async {
+                final devices = ref.read(dlnaDiscoveryProvider).devices;
+                for (final device in devices) {
+                  if (device.udn != targetKey) continue;
+                  if (!device.available) return null;
+                  return DlnaRendererTarget(device: device);
+                }
+                return null;
+              };
+            }),
+            remoteMediaPlannerProvider.overrideWith(
+              (ref) => (item, proxy) async {
+                if (proxy == null) return null;
+                final planner = SourcePlanner(
+                  SourceResolver(
+                    ref,
+                    linkCache: ref.read(mediaLinkStoreProvider),
+                  ),
+                );
+                return planner.buildLanMedia(
+                  item,
+                  proxy: proxy,
+                  quality: ref.read(audioQualityProvider).musicFreeValue,
+                );
+              },
+            ),
+            remoteCastPickerProvider.overrideWith(
+              (ref) => (context) async {
+                final device = await showDlnaDevicePicker(context);
+                if (device == null) return;
+                final item = ref.read(nowPlayingProvider);
+                if (item == null) return;
+                await ref.read(dlnaCastProvider.notifier).cast(item, device);
+              },
+            ),
             // 页面底部留白要知道迷你胶囊是否显示（没有在播的曲目时不留空）。
             // shared/ 不能 import features/playback/，所以在这里接。
             miniPlayerVisibleProvider.overrideWith(

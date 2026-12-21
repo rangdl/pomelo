@@ -22,7 +22,7 @@ import '../data/media_link_cache.dart';
 import '../domain/quality_downgrade.dart';
 import '../domain/resolve_budget.dart';
 import '../presentation/playback_providers.dart';
-import 'player_actions.dart' show ResolvedSource;
+import '../domain/resolved_source.dart';
 
 /// 取链与跨插件兜底。
 ///
@@ -32,11 +32,16 @@ import 'player_actions.dart' show ResolvedSource;
 ///
 /// 拆开后可以脱离播放器单独测：给定仓库与插件桩，断言兜底顺序与熔断结果。
 class SourceResolver {
-  SourceResolver(Ref ref) : _ref = ref;
+  SourceResolver(Ref ref, {this.linkCache}) : _ref = ref;
 
   /// 取链只读不监听，但需要 provider 的类型信息，
   /// 因此保留 [Ref]：单测用 `ProviderContainer.read` 驱动即可。
   final Ref _ref;
+
+  /// 可注入的链接缓存端口；为 null 时回退到全局实例（兼容现有单测）。
+  final MediaLinkStore? linkCache;
+
+  MediaLinkStore? get _links => linkCache ?? MediaLinkCache.instance;
 
   /// 解析播放地址。
   ///
@@ -95,9 +100,7 @@ class SourceResolver {
     // 插件声明 cacheControl: "no-store" 时链接可复用性差，整条缓存链路都跳过。
     final cacheKey = mediaKey(item, quality);
     final cacheable = owner?.disableLinkCache != true;
-    final cached = (forceRefresh || !cacheable)
-        ? null
-        : MediaLinkCache.instance?.get(cacheKey);
+    final cached = (forceRefresh || !cacheable) ? null : _links?.get(cacheKey);
     if (cached != null) {
       AppLogger.instance.info(
         LogModule.resolve,
@@ -551,7 +554,7 @@ class SourceResolver {
     bool cacheable = true,
   }) {
     if (!cacheable) return;
-    MediaLinkCache.instance?.put(
+    _links?.put(
       cacheKey,
       source.url,
       source.headers,

@@ -126,7 +126,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
     });
     unawaited(ref.read(searchHistoryProvider.notifier).add(q));
     await ref
-        .read(playerActionsProvider)
+        .read(searchResultsProvider.notifier)
         .search(plugin, q, page: 1, type: _type);
   }
 
@@ -138,9 +138,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
       _query = '';
       _page = 1;
     });
-    ref
-        .read(searchResultsProvider.notifier)
-        .set(const AsyncValue.data(<Object>[]));
+    ref.read(searchResultsProvider.notifier).reset();
     if (_controller.text.trim().isNotEmpty) _search();
   }
 
@@ -156,7 +154,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
     setState(() => _loadingMore = true);
     final next = _page + 1;
     await ref
-        .read(playerActionsProvider)
+        .read(searchResultsProvider.notifier)
         .search(plugin, _query, page: next, type: _type);
     if (mounted) {
       setState(() {
@@ -168,9 +166,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
 
   void _clearQuery() {
     _controller.clear();
-    ref
-        .read(searchResultsProvider.notifier)
-        .set(const AsyncValue.data(<Object>[]));
+    ref.read(searchResultsProvider.notifier).reset();
     setState(() {
       _query = '';
       _page = 1;
@@ -387,7 +383,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
       onNotification: (notification) {
         if (notification.metrics.extentAfter < 400 &&
             !_loadingMore &&
-            ref.read(playerActionsProvider).searchHasMore) {
+            ref.read(searchResultsProvider.notifier).hasMore) {
           _loadMore();
         }
         return false;
@@ -471,7 +467,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
   }
 
   Widget _loadMoreFooter() {
-    if (!ref.read(playerActionsProvider).searchHasMore) {
+    if (!ref.read(searchResultsProvider.notifier).hasMore) {
       return const SizedBox.shrink();
     }
     return Center(

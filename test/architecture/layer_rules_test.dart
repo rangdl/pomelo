@@ -73,6 +73,7 @@ void main() {
 
   const features = [
     'backup',
+    'dlna',
     'filesource',
     'home',
     'library',
@@ -242,6 +243,7 @@ void main() {
         'features/plugins/presentation/plugin_login_dialog.dart',
         'features/playback/presentation/queue_panel.dart',
         'features/playback/presentation/lyric_picker_dialog.dart',
+        'features/dlna/presentation/dlna_device_sheet.dart',
         // 内嵌组件：由所在页面统一留白。
         'features/home/presentation/home_sections.dart',
         'features/home/presentation/cover_grid.dart',
@@ -321,33 +323,62 @@ void main() {
       );
     });
 
-    test('失败计数的清零只走「位置真的推进」这一条路', () {
-      // 代理的连续失败计数只由「真的出声了」清零。
+    test('取链失败计数完全在代理层，播放层不得引用计数 API', () {
+      // 取链失败计数（连续失败达到上限停播）完全由代理层判定：
+      // 代理拿到播放链接并拿到上游可读数据流即视为取链成功，失败由代理
+      // 自己累计。播放器只管播放，不参与取链成败，也不上报任何计数事实。
       //
-      // 历史教训：曾经用 `open()` 返回成功、或 `playing == true` 来判定成功，
-      // 两者在 mpv 根本没去拉流时同样成立——播放层无法从这两处可靠地知道
-      // 「有没有出声」。现在唯一依据是引擎位置从 0 推进（见
-      // `AudioPlayerService.onPlaybackAdvanced`），播放层任何地方都不许再
-      // 自己调 notePlaybackSucceeded，否则计数会在真正失败时被误清零。
+      // 历史上播放层曾在 _onPlaybackAdvanced 里调 notePlaybackSucceeded，
+      // 把「位置推进」当成取链成功的信号；按新语义已删除这两个 API。
       final source = File(
+        'lib/features/playback/application/playback_orchestrator.dart',
+      ).readAsStringSync();
+      for (final name in ['notePlaybackFailed', 'notePlaybackSucceeded']) {
+        expect(
+          RegExp('\\b$name\\b').hasMatch(source),
+          isFalse,
+          reason:
+              '播放层不得引用取链失败计数 API（$name）；'
+              '取链成败完全由代理层判定。',
+        );
+      }
+      // 门面文件同样不得引入计数 API。
+      final facadeSource = File(
         'lib/features/playback/application/player_actions.dart',
       ).readAsStringSync();
-      final noted = RegExp(r'notePlaybackSucceeded\(')
-          .allMatches(source)
-          .length;
+      for (final name in ['notePlaybackFailed', 'notePlaybackSucceeded']) {
+        expect(
+          RegExp('\\b$name\\b').hasMatch(facadeSource),
+          isFalse,
+          reason: '播放门面不得引用取链失败计数 API（$name）。',
+        );
+      }
+      final proxySources = [
+        File('lib/features/playback/data/media_proxy_server.dart'),
+        ...Directory('lib/features/playback/data/media_proxy')
+            .listSync()
+            .whereType<File>()
+            .where((f) => f.path.endsWith('.dart')),
+      ];
+      for (final file in proxySources) {
+        final proxySource = file.readAsStringSync();
+        for (final name in ['notePlaybackFailed', 'notePlaybackSucceeded']) {
+          expect(
+            RegExp('\\b$name\\b').hasMatch(proxySource),
+            isFalse,
+            reason: '代理层已改为自行判定取链成败，不应再保留播放器上报入口（$name）。',
+          );
+        }
+      }
+      // 取链成功清零必须在代理层出现，且位于「上游可读流已就绪」的位置。
       expect(
-        noted,
-        1,
-        reason:
-            '播放层只保留一处清零（位置推进回调里），当前有 $noted 处。'
-            '若新增了成功出口，请确认它是否真的知道「出声了」——'
-            'open 返回成功与 playing == true 都不算。',
+        proxySources.any(
+          (f) =>
+              RegExp(r'_markResolveSucceeded\(').hasMatch(f.readAsStringSync()),
+        ),
+        isTrue,
+        reason: '代理层需要保留取链成功清零入口。',
       );
-      // 那一处必须在「位置推进」的回调里，而不是某个播放分支的尾部。
-      final advanced = RegExp(
-        r'void _onPlaybackAdvanced\(\)[\s\S]*?notePlaybackSucceeded\(',
-      ).hasMatch(source);
-      expect(advanced, isTrue, reason: '唯一的清零点应位于位置推进回调内。');
     });
 
     test('播放流程不许等取链、不许在 open 之后确认加载', () {
@@ -360,7 +391,7 @@ void main() {
       //     `player.playing`，而它在 mpv 根本没拉流时同样是 true，
       //     于是失败被当成成功、界面永远转圈。
       final source = File(
-        'lib/features/playback/application/player_actions.dart',
+        'lib/features/playback/application/playback_orchestrator.dart',
       ).readAsStringSync();
 
       // 先剥掉注释再检查：文件里有多处文档在描述「不许 await prefetchAudio」，
@@ -399,11 +430,12 @@ void main() {
       // 取链被 await 的另一种写法：直接等 resolver.resolve 再 open。
       // 代理路径上不允许（直连回退路径是唯一例外，它没有代理那一层）。
       final proxyBranch = RegExp(
-        r"if \(proxy != null && _canProxyTrack\(item\)\) \{[\s\S]*?\n    \}",
+        r"if \(proxy != null && _planner\.canProxyTrack\(item\)\) \{[\s\S]*?\n    \}",
       ).firstMatch(source)?.group(0);
       expect(proxyBranch, isNotNull, reason: '找不到代理路径分支，测试需要同步更新。');
       expect(
-        RegExp(r'await\s+_resolver\.resolve\(').hasMatch(proxyBranch!),
+        RegExp(r'await\s+(resolver|_resolver)\.resolve\(')
+            .hasMatch(proxyBranch!),
         isFalse,
         reason: '代理路径不许自己取链——取链发生在代理的 HTTP 请求里。',
       );

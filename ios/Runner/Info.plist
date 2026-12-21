@@ -58,6 +58,9 @@
 	<array>
 		<string>audio</string>
 	</array>
+	<!-- DLNA 投送：发现局域网 MediaRenderer 并让设备回连本机代理拉流。 -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>用于发现局域网内的 DLNA 播放设备并投送音乐</string>
 	<!-- 本地音乐库：让 Documents 目录在「文件」App 中可见、可导入导出。 -->
 	<key>UIFileSharingEnabled</key>
 	<true/>

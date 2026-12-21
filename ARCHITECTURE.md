@@ -281,10 +281,10 @@ PM 为自有格式,规范见 [docs/plugin-format.md](docs/plugin-format.md),模�
 ```
 
 ```dart
-// features/playback/application/player_actions.dart
+// features/playback/application/playback_orchestrator.dart
 final url = proxy.registerTrack(cacheKey, item: item, quality: quality);
 unawaited(proxy.prefetchAudio(cacheKey));   // 预热，绝不 await
-await _openSource(item, ResolvedSource(url));  // 只把地址交给引擎
+await _openSource(item, ResolvedSource(url));  // 只把地址交给播放目标
 ```
 
 **取链、兜底、边播边存全部在代理的 HTTP 请求里完成**,播放层不参与。
@@ -300,16 +300,18 @@ await _openSource(item, ResolvedSource(url));  // 只把地址交给引擎
 2. **不许在 open 之后加「确认加载」的等待。** 没有
    `openAndVerify` / `waitForDuration` 这类东西。引擎准备好与否由引擎
    自己的状态表达,播放层不轮询、不重开。
-3. **判断「真的放出来了」只认位置推进。** 强度顺序:
-   `open()` 返回(命令发出去了) < `playing == true`(播放指令下发了)
-   < **位置从 0 推进到非零**(数据真的读到并解码了)。只有最后一条
-   能用来清失败计数,对应 `AudioPlayerService.onPlaybackAdvanced`。
+3. **取链成败只在代理层判定，播放器不参与。** 代理拿到播放链接并把数据流
+   返回给播放器（写入 `.part` 成功或透传首字节已返回）即算取链成功，不等
+   「真的出声」；取链失败计数也完全在代理层，播放层不引用
+   `notePlaybackFailed` / `notePlaybackSucceeded` 这类 API。
+   位置从 0 推进到非零仅用于 UI 阶段与播放统计（`onPlaybackAdvanced`），
+   不再用于取链计数。
 4. **代理不可用时的直连回退路径**是唯一允许「先取链再 open」的地方——
-   它本来就没有代理那一层,取链没法下沉。
+   它本来就没有代理那一层，取链没法下沉。
 
-前三条由 `test/architecture/layer_rules_test.dart` 守护:
-`notePlaybackSucceeded` 在播放层只允许出现一处,且必须位于位置推进回调内。
-新增「成功」出口时先问自己:这处代码真的知道出声了吗?
+前三条由 `test/architecture/layer_rules_test.dart` 守护：播放层与代理对外 API
+均不得出现取链成败计数方法，代理源码必须保留自身的取链成功标记。
+新增「成功」出口时先问自己：这处代码属于播放还是取链？取链成败不归播放器管。
 
 ### 6.6 大文件的拆分原则
 

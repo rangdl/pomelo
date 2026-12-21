@@ -113,7 +113,7 @@ class NowPlayingBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final item = ref.watch(nowPlayingProvider);
     if (item == null) return const SizedBox.shrink();
-    final player = ref.watch(audioPlayerProvider);
+    final player = ref.watch(playbackOutputProvider);
     final scheme = Theme.of(context).colorScheme;
     final artwork = item.artwork;
     final title = item.title.isEmpty ? '未知歌曲' : item.title;

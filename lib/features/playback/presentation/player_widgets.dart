@@ -21,7 +21,7 @@ import '../../../shared/widgets/top_toast.dart';
 import '../../plugins/presentation/library_providers.dart';
 import '../../plugins/presentation/plugin_providers.dart';
 import '../application/player_actions.dart';
-import '../data/audio_player_service.dart';
+import '../domain/playback_output.dart';
 import '../domain/play_mode.dart';
 import 'playback_providers.dart';
 
@@ -59,7 +59,7 @@ class PlayModeButton extends ConsumerWidget {
 class PlayPauseButton extends ConsumerWidget {
   const PlayPauseButton({super.key, required this.player});
 
-  final AudioPlayerService player;
+  final PlaybackOutput player;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -405,7 +405,7 @@ List<TrackSource> _switchableSources(Track track) => [
 void showMoreSheet(
   BuildContext context,
   WidgetRef ref, {
-  required AudioPlayerService player,
+  required PlaybackOutput player,
   required PlaybackStage stage,
   Track? nowPlaying,
 }) {
@@ -430,6 +430,27 @@ void showMoreSheet(
                   ref.read(playerActionsProvider).refreshCurrent();
                 },
         ),
+        if (ref.read(remoteCastPickerProvider) != null)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.cast_rounded),
+            title: Text(player.isRemote ? '停止投送' : '投送到设备'),
+            subtitle: Text(
+              player.isRemote
+                  ? '正在 ${player.remoteName ?? '远端设备'} 播放'
+                  : '投送到局域网内的 DLNA 音箱或电视',
+            ),
+            onTap: () async {
+              final picker = ref.read(remoteCastPickerProvider);
+              if (player.isRemote) {
+                Navigator.pop(ctx);
+                await ref.read(playerActionsProvider).stopRemoteCast();
+                return;
+              }
+              Navigator.pop(ctx);
+              if (picker != null) await picker(context);
+            },
+          ),
         ListTile(
           contentPadding: EdgeInsets.zero,
           leading: const Icon(Icons.volume_up_rounded),
@@ -479,7 +500,7 @@ void showMoreSheet(
 }
 
 /// 音量弹层。
-void showVolumeSheet(BuildContext context, AudioPlayerService player) {
+void showVolumeSheet(BuildContext context, PlaybackOutput player) {
   final volumeStream = player.volumeStream;
   // 弹层背景走主题(跟随亮/暗模式),不写死深色。
   showAppModal<void>(

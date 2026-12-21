@@ -8,7 +8,7 @@ import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../../plugins/presentation/track_more.dart';
 import '../application/player_actions.dart';
-import '../data/audio_player_service.dart';
+import '../domain/playback_output.dart';
 import '../domain/play_mode.dart';
 import 'desktop_player_layout.dart';
 import 'lyric_scroll_view.dart';
@@ -50,7 +50,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   @override
   Widget build(BuildContext context) {
     final item = ref.watch(nowPlayingProvider);
-    final player = ref.watch(audioPlayerProvider);
+    final player = ref.watch(playbackOutputProvider);
     final mode = ref.watch(playModeProvider);
     // 提到顶层：顶部栏的「更多」与歌名行的控制都要用它判断忙碌态。
     final stage = ref.watch(playbackStageProvider);
@@ -222,10 +222,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     );
   }
 
+  static String _statusLabel(PlaybackOutput player, PlaybackStage stage) {
+    if (player.isRemote) return '正在投送到 ${player.remoteName ?? '远端设备'}';
+    return stage.label;
+  }
+
   /// 底部信息与控制区。
   Widget _buildControls(
     Track item,
-    AudioPlayerService player,
+    PlaybackOutput player,
     PlayMode mode,
     String title,
     String artist,
@@ -287,14 +292,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         // 空闲时那 16 的高度就是间距，不会多出一截空白。
         SizedBox(
           height: _stageLineHeight,
+          // 投送时优先展示远端设备名；否则展示取链阶段文案。
           // preparing 的 label 为空：它只是进度通道占位，不该在界面上
           // 留一个空的 Text 节点。
-          child: stage.label.isEmpty
+          child: _statusLabel(player, stage).isEmpty
               ? null
               : Align(
                   alignment: Alignment.centerLeft,
                   child: Text(
-                    stage.label,
+                    _statusLabel(player, stage),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(

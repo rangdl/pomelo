@@ -7,6 +7,7 @@ import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../../playback/application/player_actions.dart';
+import '../application/plugin_content_service.dart';
 import '../data/plugin_repository.dart';
 import '../domain/plugin_definition.dart';
 import '../domain/plugin_record.dart';
@@ -208,7 +209,9 @@ class PluginInstallFlow {
     onBusy(true);
     List<Track> tracks;
     try {
-      tracks = await ref.read(playerActionsProvider).importShared(url.trim());
+      tracks = await ref
+          .read(pluginContentServiceProvider)
+          .importShared(url.trim());
     } catch (e) {
       onBusy(false);
       _toast('导入失败: $e', isError: true);

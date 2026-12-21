@@ -6,8 +6,8 @@ import '../../../shared/models/lyric_candidate.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/adaptive_dialog.dart';
+import '../../plugins/application/plugin_content_service.dart';
 import '../../plugins/domain/plugin_record.dart';
-import '../application/player_actions.dart';
 import 'playback_providers.dart';
 
 /// 「选择歌词」弹窗：手动搜索 + 多版本选择 + 实时预览。
@@ -119,7 +119,7 @@ class _LyricPickerDialogState extends ConsumerState<LyricPickerDialog> {
 
   Future<void> _loadPlugins() async {
     final plugins = await ref
-        .read(playerActionsProvider)
+        .read(pluginContentServiceProvider)
         .listLyricSearchPlugins(widget.track);
     if (!mounted) return;
     setState(() {
@@ -137,7 +137,7 @@ class _LyricPickerDialogState extends ConsumerState<LyricPickerDialog> {
 
     try {
       final found = await ref
-          .read(playerActionsProvider)
+          .read(pluginContentServiceProvider)
           .searchLyricCandidates(
             widget.track,
             keyword: _keyword,
@@ -184,7 +184,7 @@ class _LyricPickerDialogState extends ConsumerState<LyricPickerDialog> {
 
     try {
       final doc = await ref
-          .read(playerActionsProvider)
+          .read(pluginContentServiceProvider)
           .fetchLyric(widget.track, pickedCandidate: candidate);
       if (!mounted || serial != _previewSerial) return;
       setState(() {
