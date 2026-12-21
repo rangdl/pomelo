@@ -1,40 +1,241 @@
 import 'package:drift/drift.dart';
 
-/// 表定义。字段语义与 `docs/local-library-plan.md` §3.1 对应。
+/// 表定义。字段语义与 `docs/local-library-model-refactor.md` §2（schema v7）对应。
 ///
 /// 设计要点：
-/// - `tracks` 只存展示字段，本地 id 是唯一事实；
-/// - `track_sources` 一歌多源，`raw` 是插件原始条目（仅 compat 读写）；
+/// - 来源只有两类：插件（`origin_kind='plugin'`）与宿主内置文件源
+///   （`origin_kind='file'`），统一挂在 `track_sources`；
+/// - 曲目只存曲目自身字段，歌手 / 专辑 / 流派 / 封面拆成规范实体表，
+///   浏览与搜索全部基于规范实体；
+/// - `track_sources.payload_json` 是插件原始条目（仅 compat 读写），
+///   文件来源为空；
 /// - `track_search_keys` 是归一化派生键，模糊匹配靠它的索引裁剪候选；
-/// - `snapshots` / `plugins` 存整条 JSON，避免拆 30+ 嵌套字段。
+/// - `plugins` 存整条 JSON，避免拆 30+ 嵌套字段。
 
-/// 本地媒体库实体。
+/// 本地媒体库曲目实体。
 @DataClassName('TrackRow')
 class Tracks extends Table {
   IntColumn get id => integer().autoIncrement()();
 
+  /// 跨设备稳定标识（UUIDv4）。
+  TextColumn get uid => text().unique()();
+
   TextColumn get title => text()();
 
-  /// JSON 数组，如 `["周杰伦"]`。
-  TextColumn get artists => text()();
+  TextColumn get sortTitle => text().nullable()();
 
-  TextColumn get album => text().withDefault(const Constant(''))();
+  /// 排序键（当前为归一化后的标题，拼音排序后续再补）。
+  TextColumn get titleSortKey => text().withDefault(const Constant(''))();
 
-  TextColumn get artwork => text().withDefault(const Constant(''))();
+  IntColumn get albumId => integer().nullable().references(
+    Albums,
+    #id,
+    onDelete: KeyAction.setNull,
+  )();
 
-  TextColumn get genre => text().withDefault(const Constant(''))();
+  IntColumn get trackNo => integer().nullable()();
 
-  TextColumn get releaseDate => text().withDefault(const Constant(''))();
+  IntColumn get discNo => integer().nullable()();
 
-  /// 可空：部分插件不返回时长。
-  IntColumn get durationMs => integer().nullable()();
+  IntColumn get year => integer().nullable()();
+
+  /// 0 表示未知时长。
+  IntColumn get durationMs => integer().withDefault(const Constant(0))();
+
+  TextColumn get composer => text().nullable()();
+
+  TextColumn get lyricist => text().nullable()();
+
+  IntColumn get artworkId => integer().nullable().references(
+    Artworks,
+    #id,
+    onDelete: KeyAction.setNull,
+  )();
 
   IntColumn get createdAt => integer()();
 
   IntColumn get updatedAt => integer()();
 }
 
-/// 播放来源。一条 Track 可有多条。
+/// 歌手实体。按归一化名唯一。
+@DataClassName('ArtistRow')
+class Artists extends Table {
+  IntColumn get id => integer().autoIncrement()();
+
+  TextColumn get uid => text().unique()();
+
+  TextColumn get name => text()();
+
+  TextColumn get sortName => text().nullable()();
+
+  TextColumn get nameNorm => text().unique()();
+
+  IntColumn get artworkId => integer().nullable().references(
+    Artworks,
+    #id,
+    onDelete: KeyAction.setNull,
+  )();
+
+  IntColumn get createdAt => integer()();
+
+  IntColumn get updatedAt => integer()();
+}
+
+/// 专辑实体。按（归一化标题 + 归一化艺人）唯一。
+@DataClassName('AlbumRow')
+class Albums extends Table {
+  IntColumn get id => integer().autoIncrement()();
+
+  TextColumn get uid => text().unique()();
+
+  TextColumn get title => text()();
+
+  TextColumn get titleNorm => text()();
+
+  TextColumn get artistNorm => text().withDefault(const Constant(''))();
+
+  IntColumn get year => integer().nullable()();
+
+  IntColumn get artworkId => integer().nullable().references(
+    Artworks,
+    #id,
+    onDelete: KeyAction.setNull,
+  )();
+
+  IntColumn get createdAt => integer()();
+
+  IntColumn get updatedAt => integer()();
+
+  @override
+  List<Set<Column>> get uniqueKeys => [
+    {titleNorm, artistNorm},
+  ];
+}
+
+/// 曲目 ↔ 歌手。`role`：main / album_artist / composer / lyricist。
+@DataClassName('TrackArtistRow')
+class TrackArtists extends Table {
+  IntColumn get trackId =>
+      integer().references(Tracks, #id, onDelete: KeyAction.cascade)();
+
+  IntColumn get artistId =>
+      integer().references(Artists, #id, onDelete: KeyAction.cascade)();
+
+  TextColumn get role => text().withDefault(const Constant('main'))();
+
+  IntColumn get position => integer().withDefault(const Constant(0))();
+
+  @override
+  Set<Column> get primaryKey => {trackId, artistId, role};
+}
+
+/// 流派实体。
+@DataClassName('GenreRow')
+class Genres extends Table {
+  IntColumn get id => integer().autoIncrement()();
+
+  TextColumn get name => text().unique()();
+}
+
+/// 曲目 ↔ 流派。
+@DataClassName('TrackGenreRow')
+class TrackGenres extends Table {
+  IntColumn get trackId =>
+      integer().references(Tracks, #id, onDelete: KeyAction.cascade)();
+
+  IntColumn get genreId =>
+      integer().references(Genres, #id, onDelete: KeyAction.cascade)();
+
+  @override
+  Set<Column> get primaryKey => {trackId, genreId};
+}
+
+/// 封面元数据。图片本体不进库，只存缓存路径。
+@DataClassName('ArtworkRow')
+class Artworks extends Table {
+  IntColumn get id => integer().autoIncrement()();
+
+  /// 原图内容 sha256；URL 未知时用 sha256(url) 占位。
+  TextColumn get hash => text().unique()();
+
+  /// remote / embedded / file / server。
+  TextColumn get source => text()();
+
+  TextColumn get url => text().withDefault(const Constant(''))();
+
+  IntColumn get width => integer().nullable()();
+
+  IntColumn get height => integer().nullable()();
+
+  TextColumn get palette => text().nullable()();
+
+  TextColumn get cachePath => text().withDefault(const Constant(''))();
+
+  IntColumn get createdAt => integer()();
+}
+
+/// 文件源配置（local / smb / webdav / nfs / sftp）。
+@DataClassName('FileSourceRow')
+class FileSources extends Table {
+  IntColumn get id => integer().autoIncrement()();
+
+  TextColumn get uid => text().unique()();
+
+  TextColumn get kind => text()();
+
+  TextColumn get name => text()();
+
+  TextColumn get rootPath => text()();
+
+  TextColumn get configJson => text().withDefault(const Constant('{}'))();
+
+  TextColumn get credentialRef => text().nullable()();
+
+  BoolColumn get enabled => boolean().withDefault(const Constant(true))();
+
+  IntColumn get priority => integer().withDefault(const Constant(0))();
+
+  IntColumn get lastScanAt => integer().nullable()();
+
+  IntColumn get createdAt => integer()();
+
+  IntColumn get updatedAt => integer()();
+}
+
+/// 文件源扫描缓存（不进备份，恢复后重扫重建）。
+@DataClassName('FileRow')
+class Files extends Table {
+  IntColumn get id => integer().autoIncrement()();
+
+  IntColumn get sourceId =>
+      integer().references(FileSources, #id, onDelete: KeyAction.cascade)();
+
+  TextColumn get path => text()();
+
+  IntColumn get size => integer()();
+
+  IntColumn get mtimeMs => integer()();
+
+  TextColumn get tagHash => text().nullable()();
+
+  /// pending / tagged / error。
+  TextColumn get scanState => text().withDefault(const Constant('pending'))();
+
+  TextColumn get scanError => text().nullable()();
+
+  TextColumn get audioJson => text().nullable()();
+
+  TextColumn get fingerprint => text().nullable()();
+
+  IntColumn get lastSeenAt => integer()();
+
+  @override
+  List<Set<Column>> get uniqueKeys => [
+    {sourceId, path},
+  ];
+}
+
+/// 播放来源。一条 Track 可有多条：插件来源或文件来源。
 @DataClassName('TrackSourceRow')
 class TrackSources extends Table {
   IntColumn get id => integer().autoIncrement()();
@@ -42,30 +243,58 @@ class TrackSources extends Table {
   IntColumn get trackId =>
       integer().references(Tracks, #id, onDelete: KeyAction.cascade)();
 
-  TextColumn get pluginId => text()();
+  /// plugin / file。
+  TextColumn get originKind => text()();
 
-  /// MusicFree / LX 没有 sourceKey，留空。
+  /// 插件来源的插件 id。卸载插件时置空（来源行保留但不可用）。
+  TextColumn get pluginId =>
+      text().nullable().references(Plugins, #id, onDelete: KeyAction.setNull)();
+
+  /// 文件来源的文件源 id。
+  IntColumn get fileSourceId => integer().nullable().references(
+    FileSources,
+    #id,
+    onDelete: KeyAction.cascade,
+  )();
+
+  /// 文件来源的文件行 id。
+  IntColumn get fileId => integer().nullable().references(
+    Files,
+    #id,
+    onDelete: KeyAction.cascade,
+  )();
+
+  /// 插件条目 id（服务器 id / 在线 id）。
+  TextColumn get externalId => text().nullable()();
+
+  /// 音源 key（多源插件）；MusicFree / LX 为空。
   TextColumn get sourceKey => text().nullable()();
 
-  TextColumn get sourceId => text()();
+  /// 稳定标识：plugin → 现有 identity；file → `file:<path>`。
+  TextColumn get originKey => text()();
 
-  /// 插件原始条目 JSON。仅 compat 层读写，可丢弃。
-  ///
-  /// Dart getter 叫 `rawPayload`，SQL 列名仍是 `raw`：这样持久化层不会
-  /// 直接碰 `Track.raw` 的语义（架构硬规则 3），备份格式与迁移也不变。
-  TextColumn get rawPayload =>
-      text().named('raw').withDefault(const Constant('{}'))();
+  /// CUE 分轨起始毫秒。
+  IntColumn get startMs => integer().withDefault(const Constant(0))();
 
-  /// 命中方式：exact / rule / scored / new。
-  TextColumn get matchKind => text().withDefault(const Constant('new'))();
+  IntColumn get endMs => integer().nullable()();
 
-  /// 打分匹配时的分数，便于回溯误合并。
-  RealColumn get matchScore => real().nullable()();
+  TextColumn get cuePath => text().nullable()();
+
+  /// 选源评分（无损 / 码率 / 采样率 / 位深推导）。
+  IntColumn get qualityScore => integer().withDefault(const Constant(0))();
 
   /// 来源优先级，0 最高。播放时按此顺序选源。
   IntColumn get priority => integer().withDefault(const Constant(0))();
 
-  IntColumn get createdAt => integer()();
+  /// 插件原始条目 JSON。仅 compat 层读写；file 来源为空。
+  ///
+  /// Dart getter 叫 `payloadJson`，SQL 列名 `payload_json`。
+  TextColumn get payloadJson =>
+      text().named('payload_json').withDefault(const Constant('{}'))();
+
+  IntColumn get addedAt => integer()();
+
+  IntColumn get lastSeenAt => integer().nullable()();
 }
 
 /// 来源下的音质档位。
@@ -73,7 +302,7 @@ class TrackSources extends Table {
 class TrackVariants extends Table {
   IntColumn get id => integer().autoIncrement()();
 
-  IntColumn get sourcePk =>
+  IntColumn get sourceId =>
       integer().references(TrackSources, #id, onDelete: KeyAction.cascade)();
 
   /// 128k / 320k / flac / flac24bit。
@@ -92,7 +321,7 @@ class TrackVariants extends Table {
   /// 同一来源的同一档位只允许一行：重复插入会让选档结果不确定。
   @override
   List<Set<Column>> get uniqueKeys => [
-    {sourcePk, qualityKey},
+    {sourceId, qualityKey},
   ];
 }
 
@@ -117,34 +346,70 @@ class TrackSearchKeys extends Table {
   Set<Column> get primaryKey => {trackId};
 }
 
-/// 收藏：一首歌一条，顺序由 [position] 决定。
-///
-/// 与播放记录彻底分表，互不共享行；`track_id` 只指向本地媒体库 `tracks.id`。
-@DataClassName('FavoriteRow')
-class Favorites extends Table {
+/// 歌词版本。同一曲目可存多版，`is_active` 标记生效版本。
+@DataClassName('LyricRow')
+class Lyrics extends Table {
+  IntColumn get id => integer().autoIncrement()();
+
   IntColumn get trackId =>
       integer().references(Tracks, #id, onDelete: KeyAction.cascade)();
 
-  IntColumn get position => integer()();
+  TextColumn get format => text()();
+
+  TextColumn get content => text()();
+
+  TextColumn get contentHash => text()();
+
+  /// `plugin:<id>` / embedded / file / manual。
+  TextColumn get source => text()();
+
+  IntColumn get offsetMs => integer().withDefault(const Constant(0))();
+
+  RealColumn get confidence => real().withDefault(const Constant(1.0))();
+
+  BoolColumn get isActive => boolean().withDefault(const Constant(true))();
 
   IntColumn get createdAt => integer()();
+
+  @override
+  List<Set<Column>> get uniqueKeys => [
+    {trackId, format, source, contentHash},
+  ];
+}
+
+/// 曲目用户状态：收藏 / 评分 / 播放次数 / 最近播放。
+@DataClassName('TrackUserStateRow')
+class TrackUserState extends Table {
+  IntColumn get trackId =>
+      integer().references(Tracks, #id, onDelete: KeyAction.cascade)();
+
+  BoolColumn get loved => boolean().withDefault(const Constant(false))();
+
+  IntColumn get favoritePosition => integer().nullable()();
+
+  IntColumn get rating => integer().nullable()();
+
+  IntColumn get playCount => integer().withDefault(const Constant(0))();
+
+  IntColumn get lastPlayedAt => integer().nullable()();
+
+  IntColumn get createdAt => integer()();
+
+  IntColumn get updatedAt => integer()();
 
   @override
   Set<Column> get primaryKey => {trackId};
 }
 
 /// 播放记录：一次播放一行，历史列表与听歌统计的共同数据源。
-///
-/// - 历史列表：按曲目去重取最近一次，按 `played_at` 倒序分页；
-/// - 听歌统计：按天聚合 `listened_ms` 与 `valid_play`，按所选天数范围查询。
-///
-/// `track_id` 只指向本地媒体库 `tracks.id`，未入库曲目不写记录。
 @DataClassName('PlayHistoryRow')
 class PlayHistory extends Table {
   IntColumn get id => integer().autoIncrement()();
 
   IntColumn get trackId =>
       integer().references(Tracks, #id, onDelete: KeyAction.cascade)();
+
+  TextColumn get deviceId => text().nullable()();
 
   /// 本次播放开始时间（毫秒时间戳）。
   IntColumn get playedAt => integer()();
@@ -157,53 +422,77 @@ class PlayHistory extends Table {
 
   /// 是否正常播完（非截断）。
   BoolColumn get completed => boolean().withDefault(const Constant(false))();
+
+  /// 是否已上报到平台。
+  BoolColumn get scrobbled => boolean().withDefault(const Constant(false))();
 }
 
-/// 单行快照（**旧格式**，v2 及之前）。
-///
-/// 播放队列与位置已拆到 [PlaybackQueue] / [PlaybackCursors]：
-/// 位置每秒变化一次，整份 JSON 重写太浪费。这张表只为两件事保留——
-/// 1. v2 → v3 的迁移源；
-/// 2. 回退旧版本 App 时还能读到播放上下文。
-///
-/// **运行时不再写它**；只有 `JsonToSqliteMigrator` 会在首次升级时写一行，
-/// 由 `loadPlaybackSnapshot` 读到后回填到新表。
-@DataClassName('SnapshotRow')
-class Snapshots extends Table {
-  /// 目前只有 `playback`。
-  TextColumn get kind => text()();
+/// 歌单。
+@DataClassName('PlaylistRow')
+class Playlists extends Table {
+  IntColumn get id => integer().autoIncrement()();
 
-  /// `PlaybackSnapshot.toJson()` 的 JSON。
-  TextColumn get payload => text()();
+  TextColumn get uid => text().unique()();
+
+  TextColumn get name => text()();
+
+  /// static / smart（智能歌单后续再实现规则求值）。
+  TextColumn get kind => text().withDefault(const Constant('static'))();
+
+  TextColumn get rulesJson => text().nullable()();
+
+  BoolColumn get deleted => boolean().withDefault(const Constant(false))();
+
+  IntColumn get createdAt => integer()();
+
+  IntColumn get updatedAt => integer()();
+}
+
+/// 歌单曲目。
+@DataClassName('PlaylistItemRow')
+class PlaylistItems extends Table {
+  IntColumn get playlistId =>
+      integer().references(Playlists, #id, onDelete: KeyAction.cascade)();
+
+  IntColumn get position => integer()();
+
+  IntColumn get trackId =>
+      integer().references(Tracks, #id, onDelete: KeyAction.cascade)();
+
+  IntColumn get addedAt => integer()();
 
   @override
-  Set<Column> get primaryKey => {kind};
+  Set<Column> get primaryKey => {playlistId, position};
 }
 
-/// 播放队列：一条记录一首，按 [position] 升序。
-///
-/// 只在**队列结构变化**（加歌、删歌、排序、清空）时整体重写；
-/// 播放位置的高频变化落在 [PlaybackCursors]，不碰这张表。
-@DataClassName('PlaybackQueueRow')
-class PlaybackQueue extends Table {
+/// 播放队列：已入库曲目只存 `track_id`，未入库曲目暂存 `track_json`。
+@DataClassName('PlaybackQueueItemRow')
+class PlaybackQueueItems extends Table {
   /// 队列下标，0 开始连续。
   IntColumn get position => integer()();
 
-  /// 曲目 JSON（`trackToJson()`）。
-  TextColumn get trackJson => text()();
+  IntColumn get trackId => integer().nullable().references(
+    Tracks,
+    #id,
+    onDelete: KeyAction.setNull,
+  )();
+
+  TextColumn get trackJson => text().nullable()();
 
   @override
   Set<Column> get primaryKey => {position};
+
+  @override
+  List<String> get customConstraints => const [
+    'CHECK ((track_id IS NOT NULL) OR (track_json IS NOT NULL))',
+  ];
 }
 
 /// 播放游标：单行（[id] 恒为 1）。
-///
-/// 拆出来的唯一理由：它每秒变一次，而队列几乎不变。写它只动 4 个整数，
-/// 不序列化任何 JSON。
 @DataClassName('PlaybackCursorRow')
 class PlaybackCursors extends Table {
   /// 单行表哨兵值，恒为 1。
-  IntColumn get id => integer()();
+  IntColumn get id => integer().check(const CustomExpression('id = 1'))();
 
   /// 当前曲目在队列中的下标。
   IntColumn get queueIndex => integer()();

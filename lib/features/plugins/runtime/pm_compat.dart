@@ -11,7 +11,7 @@ import 'dart:convert';
 class PmCompat {
   const PmCompat._();
 
-  /// 14 个可用方法名，顺序与规范一致。
+  /// 19 个可用方法名，顺序与规范一致。
   static const List<String> methods = [
     'search',
     'getMediaSource',
@@ -27,6 +27,11 @@ class PmCompat {
     'getAlbumInfo',
     'importMusicSheet',
     'importMusicItem',
+    'getLibraryRoots',
+    'getLibraryTracks',
+    'getLibraryAlbumArtwork',
+    'getLibraryPlaylists',
+    'getLibraryPlaylist',
   ];
 
   /// 可选的登录方法名（反射时与标准方法一起探测）。

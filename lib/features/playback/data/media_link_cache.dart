@@ -18,11 +18,22 @@ class CachedMediaLink {
     required this.url,
     this.headers,
     required this.savedAt,
+    this.expiresAt,
   });
 
   final String url;
   final Map<String, String>? headers;
   final DateTime savedAt;
+
+  /// 链接过期时间（Unix 毫秒）；为 null 表示上游未声明过期。
+  final int? expiresAt;
+
+  /// 是否已过期（`expiresAt` 非空且已到或超过当前时间）。
+  bool isExpired([int? nowMs]) {
+    final exp = expiresAt;
+    if (exp == null) return false;
+    return (nowMs ?? DateTime.now().millisecondsSinceEpoch) >= exp;
+  }
 }
 
 /// 播放链接缓存（内存 + 磁盘）。
@@ -69,6 +80,9 @@ class MediaLinkCache {
               : null,
           savedAt:
               DateTime.tryParse('${value['savedAt'] ?? ''}') ?? DateTime.now(),
+          expiresAt: value['expiresAt'] is num
+              ? (value['expiresAt'] as num).round()
+              : int.tryParse('${value['expiresAt'] ?? ''}'),
         );
       });
     } catch (e) {
@@ -81,13 +95,28 @@ class MediaLinkCache {
     }
   }
 
-  CachedMediaLink? get(String key) => _items[key];
+  /// 读取链接；命中但已过期时顺手淘汰并返回 null。
+  CachedMediaLink? get(String key) {
+    final item = _items[key];
+    if (item == null) return null;
+    if (item.isExpired()) {
+      remove(key);
+      return null;
+    }
+    return item;
+  }
 
-  void put(String key, String url, Map<String, String>? headers) {
+  void put(
+    String key,
+    String url,
+    Map<String, String>? headers, {
+    int? expiresAt,
+  }) {
     _items[key] = CachedMediaLink(
       url: url,
       headers: headers,
       savedAt: DateTime.now(),
+      expiresAt: expiresAt,
     );
     _dirty = true;
     _writeTimer?.cancel();
@@ -137,6 +166,8 @@ class MediaLinkCache {
           entry.key: {
             'url': entry.value.url,
             if (entry.value.headers != null) 'headers': entry.value.headers,
+            if (entry.value.expiresAt != null)
+              'expiresAt': entry.value.expiresAt,
             'savedAt': entry.value.savedAt.toIso8601String(),
           },
       };

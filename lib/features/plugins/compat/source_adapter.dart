@@ -34,7 +34,23 @@ MediaSource? mediaSourceFromPlugin(dynamic raw) {
     url: url,
     headers: headers,
     quality: quality.isEmpty ? null : quality,
+    expiresAt: _expiresAtOf(raw['expiresAt']),
   );
+}
+
+/// 解析 `expiresAt`：Unix 毫秒（数字或数字字符串），非法值按未过期处理。
+int? _expiresAtOf(dynamic raw) {
+  if (raw == null) return null;
+  if (raw is int) return raw > 0 ? raw : null;
+  if (raw is num) return raw > 0 ? raw.round() : null;
+  if (raw is String) {
+    final text = raw.trim();
+    if (text.isEmpty) return null;
+    final value = int.tryParse(text) ?? double.tryParse(text)?.round();
+    if (value == null || value <= 0) return null;
+    return value;
+  }
+  return null;
 }
 
 /// 从曲目自带的直链字段里取可播地址（MusicFree 的兜底顺序）。

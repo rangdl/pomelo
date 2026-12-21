@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../../shared/logging/app_logger.dart';
+import '../../filesource/domain/file_source.dart';
 
 // 链接缓存已拆到独立文件，这里重新导出：调用方无需同时改 import。
 import 'media_link_cache.dart';
@@ -17,6 +18,25 @@ import 'media_proxy_http_utils.dart';
 import 'resolve_failure_counter.dart';
 import '../../../shared/media/media_contract.dart';
 import '../../../shared/models/track.dart';
+
+/// 代理取流回调：按文件源 id + 相对路径读取字节区间。
+///
+/// 由上层注入（文件源仓库不在代理层依赖）。返回 null 表示文件源不存在或
+/// 文件不可读；`range` 为空表示整文件。
+typedef FileSourceReadHandler = Future<FileRangeStream?> Function(
+  int fileSourceId,
+  String path, {
+  ByteRange? range,
+});
+
+/// 文件源元数据回调：按文件源 id + 相对路径取元数据（不存在返回 null）。
+///
+/// 注入后代理先 stat 拿总长度，再只发一次带 Range 的读取，避免为了探测
+/// 总长度把整文件流打开一遍（WebDAV 会因此多下一遍整文件）。
+typedef FileSourceStatHandler = Future<FileEntry?> Function(
+  int fileSourceId,
+  String path,
+);
 
 /// 本地代理实现的封面地址改写函数。
 ///
@@ -35,6 +55,10 @@ class _RemoteEntry {
     this.localOnly = false,
     this.cacheKey,
     this.localPath,
+    this.fileSourceId,
+    this.filePath,
+    this.startMs = 0,
+    this.endMs,
   }) : lastUsed = DateTime.now();
 
   final String url;
@@ -59,6 +83,18 @@ class _RemoteEntry {
   /// 地址（以后 DLNA 也需要 HTTP 源），由代理直接读这个文件提供 Range 服务。
   /// 与 [cacheId] 二选一：非空时优先读它。
   final String? localPath;
+
+  /// 文件源来源：文件源 id 与相对路径（`files.path`），由代理调用
+  /// `FileSource.openRead` 转发 Range 流。
+  final int? fileSourceId;
+  final String? filePath;
+
+  /// CUE 分轨区间（毫秒）；非 CUE 为 0 / null。
+  final int startMs;
+  final int? endMs;
+
+  /// 是否文件源来源。
+  bool get isFileSource => fileSourceId != null && (filePath ?? '').isNotEmpty;
 
   /// 最近一次被请求的时间（LRU 淘汰用）。
   DateTime lastUsed;
@@ -717,6 +753,13 @@ class MediaProxyServer {
   /// 取链解析器：由上层注入（复用插件的取链与兜底逻辑）。
   MediaTrackResolver? trackResolver;
 
+  /// 文件源读取器：由上层注入（按 `file_sources` 构建 `FileSource` 并读取
+  /// 字节区间）。代理不依赖 Riverpod，也不认识插件/文件源仓库。
+  FileSourceReadHandler? fileSourceReader;
+
+  /// 文件源元数据读取器：由上层注入。注入后代理不再用整文件流探测总长度。
+  FileSourceStatHandler? fileSourceStat;
+
   /// 连续「自动连播取链失败」计数。
   ///
   /// 放在代理里而不是播放器：取链整体在代理完成，播放器拿到的只是本地
@@ -899,6 +942,32 @@ class MediaProxyServer {
     );
     _pruneEntries();
     return '$baseUrl/$_secret/local/$token';
+  }
+
+  /// 为文件源来源登记一个本地 HTTP 地址（Range 由代理调用
+  /// `FileSource.openRead` 转发）。
+  ///
+  /// 返回 null 表示文件源不存在或不可用。同一 `cacheKey` 复用同一 token。
+  String? fileSourceUrl(
+    String cacheKey, {
+    required int fileSourceId,
+    required String path,
+    int startMs = 0,
+    int? endMs,
+  }) {
+    if (path.isEmpty) return null;
+    final token = _hash('filesrc:$cacheKey');
+    _entries[token] = _RemoteEntry(
+      url: '',
+      cacheId: token,
+      cacheKey: cacheKey,
+      fileSourceId: fileSourceId,
+      filePath: path,
+      startMs: startMs,
+      endMs: endMs,
+    );
+    _pruneEntries();
+    return '$baseUrl/$_secret/filesrc/$token';
   }
 
   /// 为「已完整落盘的音频」登记一个不依赖远端地址的本地地址。
@@ -1169,7 +1238,7 @@ class MediaProxyServer {
       // 这条与 _serveAudio 内的分支日志配合，能直接定位是「本地缓存 /
       // 链接缓存 / 现取链」中的哪条、Range 头是什么、总共耗时多久。
       final kind = segments[1];
-      final isAudio = kind == 'stream' || kind == 'local';
+      final isAudio = kind == 'stream' || kind == 'local' || kind == 'filesrc';
       final rangeHeader = request.headers.value(HttpHeaders.rangeHeader);
       final watch = Stopwatch()..start();
       if (isAudio) {
@@ -1190,6 +1259,8 @@ class MediaProxyServer {
         } else if (kind == 'local') {
           // 纯本地命中：远端地址已失效也不影响，直接读磁盘。
           await _serveAudio(request, entry, localOnly: true);
+        } else if (kind == 'filesrc') {
+          await _serveAudio(request, entry, cacheKey: _keyOf(token));
         } else if (kind == 'cover') {
           await _serveCover(request, entry);
         } else {
@@ -1235,7 +1306,12 @@ class MediaProxyServer {
     bool localOnly = false,
     String? cacheKey,
   }) async {
-    // 0) 本地音乐库归档文件：直接读用户目录里的文件，不碰缓存与网络。
+    // 0) 文件源来源：交给注入的 FileSourceReader 按 Range 读取并转发。
+    if (entry.isFileSource) {
+      await _serveFileSource(request, entry, cacheKey);
+      return;
+    }
+    // 0.1) 本地音乐库归档文件：直接读用户目录里的文件，不碰缓存与网络。
     final localPath = entry.localPath;
     if (localPath != null && localPath.isNotEmpty) {
       final localFile = File(localPath);
@@ -1369,6 +1445,182 @@ class MediaProxyServer {
       );
     } else {
       respondNotFound(request);
+    }
+  }
+
+  /// 读文件源（local / webdav / sftp / smb / nfs）并响应（支持 Range）。
+  Future<void> _serveFileSource(
+    HttpRequest request,
+    _RemoteEntry entry,
+    String? cacheKey,
+  ) async {
+    final reader = fileSourceReader;
+    final statReader = fileSourceStat;
+    final fileSourceId = entry.fileSourceId;
+    final path = entry.filePath;
+    if (reader == null || fileSourceId == null || path == null) {
+      AppLogger.instance.warn(
+        LogModule.proxy,
+        '文件源读取器未注入，返回 404',
+        fields: {
+          'cacheKey': cacheKey ?? '',
+          'fileSourceId': '${fileSourceId ?? ''}',
+          'path': path ?? '',
+        },
+      );
+      respondNotFound(request);
+      return;
+    }
+    final rawRange = request.headers.value(HttpHeaders.rangeHeader)?.trim();
+    // 优先用 stat 拿总长度，只发一次带 Range 的读取；未注入 stat 时退回
+    // 用整文件流探测总长度（兼容旧调用方）。
+    FileRangeStream? probe;
+    int total;
+    String? knownContentType;
+    if (statReader != null) {
+      try {
+        final meta = await statReader(fileSourceId, path);
+        if (meta == null || meta.isDirectory) {
+          respondNotFound(request);
+          return;
+        }
+        total = meta.size;
+      } catch (e) {
+        AppLogger.instance.warn(
+          LogModule.proxy,
+          '文件源 stat 失败，返回 404',
+          fields: {
+            'cacheKey': cacheKey ?? '',
+            'path': path,
+            'kind': describeError(e),
+          },
+          exception: e,
+        );
+        respondNotFound(request);
+        return;
+      }
+    } else {
+      try {
+        probe = await reader(fileSourceId, path);
+      } catch (e) {
+        AppLogger.instance.warn(
+          LogModule.proxy,
+          '文件源打开失败，返回 404',
+          fields: {
+            'cacheKey': cacheKey ?? '',
+            'path': path,
+            'kind': describeError(e),
+          },
+          exception: e,
+        );
+        respondNotFound(request);
+        return;
+      }
+      if (probe == null) {
+        respondNotFound(request);
+        return;
+      }
+      total = probe.totalLength;
+      knownContentType = probe.contentType;
+    }
+    final range = parseRange(rawRange, total);
+    // 先把实际要发送的流准备好，确认存在后再写响应头——否则 404 会落在
+    // 已经设成 206 的响应上。
+    FileRangeStream? part;
+    if (range != null) {
+      final (start, end) = range;
+      // 关掉探测用的整文件流，避免远端整文件下载。
+      if (probe != null) {
+        unawaited(probe.stream.listen(null).cancel());
+        probe = null;
+      }
+      try {
+        part = await reader(fileSourceId, path, range: ByteRange(start, end));
+      } catch (e) {
+        AppLogger.instance.warn(
+          LogModule.proxy,
+          '文件源区间读取失败，返回 404',
+          fields: {
+            'cacheKey': cacheKey ?? '',
+            'path': path,
+            'kind': describeError(e),
+          },
+          exception: e,
+        );
+        respondNotFound(request);
+        return;
+      }
+      if (part == null) {
+        respondNotFound(request);
+        return;
+      }
+    } else if (probe == null) {
+      try {
+        probe = await reader(fileSourceId, path);
+      } catch (e) {
+        AppLogger.instance.warn(
+          LogModule.proxy,
+          '文件源打开失败，返回 404',
+          fields: {
+            'cacheKey': cacheKey ?? '',
+            'path': path,
+            'kind': describeError(e),
+          },
+          exception: e,
+        );
+        respondNotFound(request);
+        return;
+      }
+      if (probe == null) {
+        respondNotFound(request);
+        return;
+      }
+      knownContentType = probe.contentType;
+    }
+    final response = request.response;
+    final contentType =
+        part?.contentType ??
+        probe?.contentType ??
+        knownContentType ??
+        entry.contentType ??
+        guessAudioType(path);
+    response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+    response.headers.set(HttpHeaders.contentTypeHeader, contentType);
+    response.headers.set(
+      HttpHeaders.cacheControlHeader,
+      'public, max-age=86400',
+    );
+    response.headers.set(HttpHeaders.connectionHeader, 'close');
+    _reportProgress(cacheKey, const CacheFileProgress());
+    try {
+      if (range == null) {
+        response.statusCode = HttpStatus.ok;
+        response.headers.contentLength = total;
+        await response.addStream(probe!.stream);
+      } else {
+        final (start, end) = range;
+        response.statusCode = HttpStatus.partialContent;
+        response.headers.set(
+          HttpHeaders.contentRangeHeader,
+          'bytes $start-$end/$total',
+        );
+        response.headers.contentLength = end - start + 1;
+        await response.addStream(part!.stream);
+      }
+      await response.flush();
+      await response.close();
+    } catch (e) {
+      AppLogger.instance.warn(
+        LogModule.proxy,
+        '文件源转发失败',
+        fields: {'path': path, 'kind': describeError(e)},
+        exception: e,
+      );
+      try {
+        await response.close();
+      } catch (_) {
+        // 忽略。
+      }
     }
   }
 

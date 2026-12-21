@@ -111,10 +111,16 @@ class PluginRepository {
       // 逐条解析：单条记录损坏（例如 id 不是字符串）只跳过这一条，
       // 不能牵连整批——整批失败会让 _plugins 留空，下一次任何写操作
       // 都会把空列表覆盖回库，用户的插件列表就此丢失。
+      //
+      // 占位插件行（仅用于满足 track_sources.plugin_id 外键）不是真实插件：
+      // 直接从候选里滤掉，既不显示，也不参与「全部损坏」判定。
       final parsed = <PluginRecord>[];
       var failed = 0;
+      final realRows = <PluginRow>[];
       for (final row in rows) {
         final map = _decodeMap(row.payload);
+        if (isPlaceholderPluginPayload(map)) continue;
+        realRows.add(row);
         if (map == null) {
           failed++;
           continue;
@@ -136,8 +142,8 @@ class PluginRepository {
       }
       // 有记录但一条都没解析出来：几乎一定是库里结构整体损坏，
       // 进入只读保护，避免后续写操作把用户数据清空。
-      if (rows.isNotEmpty && parsed.isEmpty) {
-        _markBroken('全部 ${rows.length} 条插件记录解析失败');
+      if (realRows.isNotEmpty && parsed.isEmpty) {
+        _markBroken('全部 ${realRows.length} 条插件记录解析失败');
         return;
       }
       // 老数据没有 origin（或旧的 official）：按 id 前缀就近归类，
@@ -176,15 +182,25 @@ class PluginRepository {
       return;
     }
     try {
-      // 整表替换：插件数量是个位数到几十，删了重写比逐条 diff 更简单，
-      // 也不会因为漏删留下「已卸载但仍存在」的残行。position 取列表下标，
-      // 用户的拖动排序因此随写随存。
+      // 按 id diff 写入：已存在的行原地更新 payload/enabled/position，
+      // 备份里没有的 id 才删除。不能整表 DELETE——`track_sources.plugin_id`
+      // 是 ON DELETE SET NULL，整表删会把全部插件来源扫成无主行。
       await _db.transaction(() async {
-        await _db.delete(_db.plugins).go();
+        final existing = await _db.select(_db.plugins).get();
+        final keepIds = {for (final p in _plugins) p.id};
+        for (final row in existing) {
+          if (keepIds.contains(row.id)) continue;
+          // 占位插件行是来源外键的锚点，不是用户插件：必须保留，
+          // 删了会经 ON DELETE SET NULL 让 track_sources 归属清空。
+          if (isPlaceholderPluginPayload(_decodeMap(row.payload))) continue;
+          await (_db.delete(
+            _db.plugins,
+          )..where((p) => p.id.equals(row.id))).go();
+        }
         for (final (index, p) in _plugins.indexed) {
           await _db
               .into(_db.plugins)
-              .insert(
+              .insertOnConflictUpdate(
                 PluginsCompanion.insert(
                   id: p.id,
                   payload: jsonEncode(p.toJson()),

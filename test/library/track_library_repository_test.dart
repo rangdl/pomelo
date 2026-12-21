@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pomelo/features/backup/data/library_backup_sections.dart';
 import 'package:pomelo/features/library/data/database.dart';
 import 'package:pomelo/features/library/data/track_library_repository.dart';
-import 'package:pomelo/features/plugins/compat/track_matcher.dart';
+import 'package:pomelo/features/library/domain/matcher.dart';
 import 'package:pomelo/shared/models/track.dart';
 import 'package:pomelo/shared/models/track_source.dart';
 
@@ -363,7 +363,7 @@ void main() {
           .into(db.trackVariants)
           .insert(
             TrackVariantsCompanion.insert(
-              sourcePk: sourceRow.id,
+              sourceId: sourceRow.id,
               qualityKey: kQuality320k,
             ),
           ),

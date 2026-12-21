@@ -113,10 +113,10 @@ void main() {
       server.files['pomelo/pomelo-backup-latest.zip']!,
     );
     final libraryJson = bundle.typedJsonOf<Map>('library.json')!;
-    final sources = libraryJson['sources'] as List;
+    final sources = libraryJson['track_sources'] as List;
     expect(sources, isNotEmpty);
     expect(
-      (sources.last as Map)['sourceId'],
+      (sources.last as Map)['externalId'],
       'second',
       reason: '最新一首的曲目应在媒体库里',
     );

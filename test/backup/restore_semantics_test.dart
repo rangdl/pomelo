@@ -99,7 +99,9 @@ void main() {
     final bundle = await repo.export({'library', 'favorites', 'history'});
 
     final srcTracks = await trackRows(db);
-    final srcFav = await db.select(db.favorites).get();
+    final srcFav = await (db.select(
+      db.trackUserState,
+    )..where((s) => s.loved.equals(true))).get();
 
     final other = otherDevice();
     addTearDown(other.db.close);
@@ -110,10 +112,12 @@ void main() {
     expect(result.failed, isEmpty);
 
     expect(await trackRows(other.db), srcTracks, reason: '曲目行逐条一致');
-    final otherFav = await other.db.select(other.db.favorites).get();
+    final otherFav = await (other.db.select(
+      other.db.trackUserState,
+    )..where((s) => s.loved.equals(true))).get();
     expect(
-      otherFav.map((r) => '${r.trackId}:${r.position}'),
-      srcFav.map((r) => '${r.trackId}:${r.position}'),
+      otherFav.map((r) => '${r.trackId}:${r.favoritePosition}'),
+      srcFav.map((r) => '${r.trackId}:${r.favoritePosition}'),
     );
     final otherHist = await other.db.select(other.db.playHistory).get();
     expect(otherHist.single.trackId, b.id);
@@ -133,11 +137,7 @@ void main() {
 
     final fav = await other.repo.loadFavorites();
     expect(fav.map((t) => t.primarySource!.id), ['backup-only']);
-    expect(
-      await trackRows(other.db),
-      hasLength(1),
-      reason: '本地独有的曲目也要清掉',
-    );
+    expect(await trackRows(other.db), hasLength(1), reason: '本地独有的曲目也要清掉');
   });
 
   test('未勾选范围清空：只恢复 favorites 时本地 history 被清空', () async {

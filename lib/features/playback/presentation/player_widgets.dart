@@ -385,17 +385,18 @@ bool canShowComments(WidgetRef ref, Track item) {
 String _sourceLabel(TrackSource? source) {
   if (source == null) return '未知来源';
   if (source.pluginId == kLocalPluginId) return '本地音乐库';
+  if (source.isFileSource) return '文件源';
   final key = source.sourceKey;
   if (key != null && key.isNotEmpty) return key;
   final plugin = source.pluginId;
   return (plugin == null || plugin.isEmpty) ? '未知来源' : plugin;
 }
 
-/// 可切换的远端播放来源：本地音乐库来源不是「另一个音源」，不能拿来切换
-/// 首选来源（会把本地路径置顶并改变 `Track.identity`），这里排除。
+/// 可切换的远端播放来源：本地音乐库与文件源来源不是「另一个音源」，不能
+/// 拿来切换首选来源（会把本地路径置顶并改变 `Track.identity`），这里排除。
 List<TrackSource> _switchableSources(Track track) => [
   for (final source in track.trackSources)
-    if (source.pluginId != kLocalPluginId) source,
+    if (source.pluginId != kLocalPluginId && !source.isFileSource) source,
 ];
 
 /// 右上角「更多」：从底部弹出的操作面板。

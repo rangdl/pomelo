@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/models/track.dart';
+import '../../filesource/data/file_scanner.dart';
+import '../../filesource/data/file_source_repository.dart';
 import '../../library/data/database.dart';
 import '../../library/data/track_library_repository.dart';
 import '../../playback/data/library_store.dart';
@@ -112,3 +114,22 @@ String _key(Track track) {
   if (identity.isNotEmpty) return identity;
   return '${track.pluginId ?? ''}:${track.id ?? track.title}';
 }
+
+/// 文件源配置仓库（宿主内置的 local / smb / webdav / nfs / sftp 文件源）。
+final fileSourceRepositoryProvider = Provider<FileSourceRepository>((ref) {
+  return FileSourceRepository(ref.watch(libraryDatabaseProvider));
+});
+
+/// 文件源列表（设置页展示用；增删改后 invalidate 刷新）。
+final fileSourceListProvider = FutureProvider<List<FileSourceRow>>((ref) {
+  return ref.watch(fileSourceRepositoryProvider).list();
+});
+
+/// 文件源扫描器（扫描时使用统一入库管线）。
+final fileScannerProvider = FutureProvider<FileScanner>((ref) async {
+  final repo = await ref.watch(trackLibraryRepositoryProvider.future);
+  return FileScanner(
+    db: ref.watch(libraryDatabaseProvider),
+    repository: repo,
+  );
+});

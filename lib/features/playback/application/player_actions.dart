@@ -37,6 +37,11 @@ class ResolvedSource {
     this.userAgent,
     this.quality,
     this.sourceIdentity,
+    this.expiresAt,
+    this.fileSourceId,
+    this.filePath,
+    this.startMs = 0,
+    this.endMs,
   ]);
 
   final String url;
@@ -50,6 +55,20 @@ class ResolvedSource {
 
   /// 实际取到链接的来源 identity（跨来源/兜底时与曲目首选来源不同）。
   final String? sourceIdentity;
+
+  /// 链接过期时间（Unix 毫秒）；未声明时为 null。
+  final int? expiresAt;
+
+  /// 文件源来源：文件源 id 与相对路径（`url` 此时可为空串）。
+  final int? fileSourceId;
+  final String? filePath;
+
+  /// CUE 分轨区间（毫秒）。
+  final int startMs;
+  final int? endMs;
+
+  /// 是否来自文件源（走 `FileSource.openRead`，不经过插件运行时）。
+  bool get isFileSource => fileSourceId != null && (filePath ?? '').isNotEmpty;
 }
 
 class PlayerActions {
@@ -247,6 +266,33 @@ class PlayerActions {
       }
     }
 
+    // 文件源来源（本地目录 / SMB / WebDAV / NFS / SFTP）：和本地归档一样，
+    // 不需要向插件取链，直接由代理按 `FileSource.openRead` 转发 Range 流。
+    // 文件源不可达时（文件被删、远端离线）不在这里报错，而是继续走下面的
+    // 插件来源兜底——一首歌可能有多个来源，文件源只是其中之一。
+    final fileSource = _fileSourceResolved(item, proxy);
+    if (fileSource != null) {
+      if (_gen.isStale(generation)) return;
+      try {
+        await _openSource(item, fileSource);
+        if (_gen.isStale(generation)) return;
+        _ref.read(playbackStageProvider.notifier).reset();
+        _onPlaybackSucceeded(item);
+        AppLogger.instance.info(
+          LogModule.playback,
+          '已发起播放（文件源）',
+          fields: {..._resolver.trackFields(item)},
+          trace: trace,
+        );
+        unawaited(prefetchNext());
+        return;
+      } catch (e) {
+        if (_gen.isStale(generation)) return;
+        _reportPlayFailure(item, '$e', auto: auto);
+        return;
+      }
+    }
+
     // 代理可用时：只登记曲目、把虚拟地址交给播放器。
     // 「本地文件 → 链接缓存 → 取链 → 兜底」全部由代理在该请求内完成，
     // 播放器拿到的永远是一条本地地址，因此重播、预取都只需这一条路径。
@@ -373,10 +419,11 @@ class PlayerActions {
   /// 日志用的曲目字段：音源、歌名、歌手、曲目 id。
   ///
   /// 字段顺序固定为 source → track → artist → id，便于扫读和检索。
-  /// 该曲目是否走本地代理（有来源插件 id 才能兜底解析）。
+  /// 该曲目是否走本地代理（有来源插件 id 才能兜底解析；文件源来源也走代理）。
   bool _canProxyTrack(Track item) {
     final owner = item.pluginId ?? '';
-    return owner.isNotEmpty;
+    if (owner.isNotEmpty) return true;
+    return item.trackSources.any((s) => s.isFileSource);
   }
 
   /// 曲目在本地音乐库里已有归档文件时，返回代理提供的本地 HTTP 地址。
@@ -394,6 +441,46 @@ class PlayerActions {
     return proxy.localFileUrl(local.id);
   }
 
+  /// 曲目有文件源来源时，返回代理提供的 `/filesrc` 地址对应的解析结果。
+  ///
+  /// 只做登记与地址构造，不在这里 stat 远端文件：文件是否存在、是否可达
+  /// 由代理在真正收到 HTTP 请求时判断（文件源可能离线，stat 会卡住播放
+  /// 流程，违反 §6.5「点播放只构造地址」）。有多个文件源来源时取第一个
+  /// 可用（按 `priority` 升序）。CUE 分轨区间随结果带出，交给播放器裁剪。
+  ResolvedSource? _fileSourceResolved(Track item, MediaProxyServer? proxy) {
+    if (proxy == null) return null;
+    final fileSources =
+        item.trackSources
+            .where((s) => s.isFileSource && s.pluginId != kLocalPluginId)
+            .toList()
+          ..sort((a, b) => a.priority.compareTo(b.priority));
+    if (fileSources.isEmpty) return null;
+    final source = fileSources.first;
+    final fileSourceId = source.fileSourceId;
+    final path = source.filePath ?? '';
+    if (fileSourceId == null || path.isEmpty) return null;
+    final url = proxy.fileSourceUrl(
+      _resolver.mediaKey(item),
+      fileSourceId: fileSourceId,
+      path: path,
+      startMs: source.startMs,
+      endMs: source.endMs,
+    );
+    if (url == null) return null;
+    return ResolvedSource(
+      url,
+      null,
+      null,
+      null,
+      source.identity,
+      null,
+      fileSourceId,
+      path,
+      source.startMs,
+      source.endMs,
+    );
+  }
+
   /// 用已解析出的地址打开播放器（含本地代理登记与封面地址改写）。
   Future<void> _openSource(Track item, ResolvedSource source) async {
     final player = _ref.read(audioPlayerProvider);
@@ -409,7 +496,18 @@ class PlayerActions {
         ? proxyServer
         : null;
     String streamUrl;
-    if (isLocalFile && proxyServer != null) {
+    if (source.isFileSource && proxyServer != null) {
+      // 文件源来源：由代理按 `FileSource.openRead` 转发 Range 流。
+      streamUrl =
+          proxyServer.fileSourceUrl(
+            _resolver.mediaKey(item),
+            fileSourceId: source.fileSourceId!,
+            path: source.filePath!,
+            startMs: source.startMs,
+            endMs: source.endMs,
+          ) ??
+          source.url;
+    } else if (isLocalFile && proxyServer != null) {
       streamUrl =
           proxyServer.localFileUrl(source.url) ??
           (_canProxy(source.url)
@@ -435,9 +533,18 @@ class PlayerActions {
     final coverUri = isRemoteHttpUrl(item.artwork)
         ? Uri.tryParse(cachedArtworkUrl(item.artwork))
         : null;
+    // CUE 分轨区间：交给 mpv 的 start/end 属性裁剪播放范围。
+    final start = source.startMs > 0
+        ? Duration(milliseconds: source.startMs)
+        : null;
+    final end = source.endMs != null
+        ? Duration(milliseconds: source.endMs!)
+        : null;
     await player.open(
       streamUrl,
       headers: (proxy == null && !isLocalFile) ? source.headers : null,
+      start: start,
+      end: end,
       meta: MediaMeta(
         id: item.identity.isNotEmpty ? item.identity : source.url,
         title: item.title.isEmpty ? '未知歌曲' : item.title,
@@ -1195,9 +1302,13 @@ class PlayerActions {
 
     // 本地音乐库归档文件：刷新就是重新用本地地址打开（文件缺失才走取链）。
     final localUrl = _localSourceUrl(item, proxy);
+    // 文件源来源：刷新同样是重新构造 `/filesrc` 地址（文件源不涉及取链缓存）。
+    final fileSource = _fileSourceResolved(item, proxy);
     ResolvedSource source;
     if (localUrl != null) {
       source = ResolvedSource(localUrl);
+    } else if (fileSource != null) {
+      source = fileSource;
     } else if (viaProxy) {
       // 与正常播放走同一条路径：一次 open 虚拟地址，取链在代理内部完成。
       // 刷新后依然边播边存、依然能在下次直接命中本地缓存。

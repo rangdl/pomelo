@@ -73,7 +73,9 @@ void main() {
 
   const features = [
     'backup',
+    'filesource',
     'home',
+    'library',
     'playback',
     'plugins',
     'search',
@@ -167,6 +169,51 @@ void main() {
         message: '插件运行时跑在独立 isolate，不应知道宿主界面层的存在。',
       );
     });
+
+    test('filesource 的 data/domain 不得依赖 plugins/（文件源是宿主内置层）', () {
+      expectNoDependency(
+        from: 'features/filesource/data/',
+        to: 'features/plugins/',
+        message:
+            '文件源层是宿主内置的文件协议层，数据/领域层不依赖插件体系；'
+            '文件源与插件来源在 track_sources 中并列，由播放/入库层统一处理。',
+      );
+      expectNoDependency(
+        from: 'features/filesource/domain/',
+        to: 'features/plugins/',
+        message: '文件源领域模型是纯领域接口，不应依赖插件体系。',
+      );
+    });
+
+    test(
+      'presentation/application/domain 不得直接读写 track_sources.payload_json',
+      () {
+        // `payload_json` 是插件原始条目，按硬规则只由存储/兼容层搬运与解读；
+        // UI 与播放层需要条目内容时走 compat 适配函数。
+        final access = RegExp(r'\.payloadJson\b|payload_json');
+        final violations = <String>[];
+        for (final file in dartFiles) {
+          final path = relPath(file);
+          if (!path.startsWith('features/')) continue;
+          if (path.contains('/data/')) continue;
+          final lines = file.readAsLinesSync();
+          for (var i = 0; i < lines.length; i++) {
+            final line = lines[i];
+            if (line.trimLeft().startsWith('//')) continue;
+            if (access.hasMatch(line)) {
+              violations.add('$path:${i + 1}  ${line.trim()}');
+            }
+          }
+        }
+        expect(
+          violations,
+          isEmpty,
+          reason:
+              'UI / 播放 / 领域层直接读 payload_json 会绕过兼容层；'
+              '请改用 features/plugins/compat/ 提供的适配函数。',
+        );
+      },
+    );
   });
 
   group('页面底部留白', () {

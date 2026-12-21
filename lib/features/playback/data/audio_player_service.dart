@@ -588,10 +588,14 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
   /// 播放网络地址。[headers] 会原样带给底层（Referer/UA 防盗链）。
   ///
   /// [meta] 非空时同步更新通知栏的 MediaItem 信息。
+  /// [start] / [end] 用于 CUE 分轨：把播放区间交给 mpv 的 `start` / `end`
+  /// 属性（换曲卸载时 media_kit 会自行重置为 `none`，不会串到下一首）。
   Future<void> open(
     String url, {
     Map<String, String>? headers,
     MediaMeta? meta,
+    Duration? start,
+    Duration? end,
   }) async {
     if (meta != null) {
       // 记住原始元信息：控制中心歌词联动时需要还原「歌名 - 歌手」文本。
@@ -620,7 +624,10 @@ class AudioPlayerService extends BaseAudioHandler with SeekHandler {
       _hasAdvanced = false;
       // 播放前申请音频焦点（同时把 AudioAttributes 落成 music）。
       await _requestFocus();
-      await _player.open(Media(url, httpHeaders: headers), play: true);
+      await _player.open(
+        Media(url, httpHeaders: headers, start: start, end: end),
+        play: true,
+      );
       // 打开成功后才标记「已加载」，避免失败时被误判为可直接续播。
       _loadedId = meta?.id;
       // 引擎里已有真实媒体：恢复进度不再需要兜底。

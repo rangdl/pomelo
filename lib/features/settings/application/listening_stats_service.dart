@@ -60,8 +60,8 @@ Future<ListeningStatsReport> buildListeningStatsReport(
 }
 
 /// 统计页数据；打开页面时读一次。
-final listeningStatsReportProvider =
-    FutureProvider.autoDispose.family<ListeningStatsReport, int>((ref, days) async {
+final listeningStatsReportProvider = FutureProvider.autoDispose
+    .family<ListeningStatsReport, int>((ref, days) async {
       final repo = await ref.watch(trackLibraryRepositoryProvider.future);
       return buildListeningStatsReport(repo, days: days);
     });

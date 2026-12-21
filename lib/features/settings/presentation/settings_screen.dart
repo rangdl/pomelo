@@ -86,6 +86,12 @@ class SettingsScreen extends ConsumerWidget {
                 onTap: () => context.push('/settings/storage'),
               ),
               SettingsItem(
+                icon: Icons.dns_rounded,
+                title: '文件源',
+                subtitle: '本地目录、SMB、WebDAV、NFS 与 SFTP',
+                onTap: () => context.push('/settings/file-sources'),
+              ),
+              SettingsItem(
                 icon: Icons.backup_rounded,
                 title: 'WebDAV 备份',
                 subtitle: '把设置、收藏、插件等数据备份到网盘',

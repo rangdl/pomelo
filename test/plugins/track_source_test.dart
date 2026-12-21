@@ -119,7 +119,6 @@ void main() {
       expect(restored.identity, 'kg:abc');
       expect(restored.primarySource!.variants.single.qualityKey, kQuality320k);
     });
-
   });
 
   group('合并', () {

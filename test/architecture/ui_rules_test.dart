@@ -184,14 +184,12 @@ void main() {
           final chunk = source.substring(start, end);
           if (chunk.contains('mouseCursor')) continue;
           final line = '\n'.allMatches(source.substring(0, m.start)).length + 1;
-          violations.add('$path:$line  InkWell 缺少 mouseCursor: AppInteraction.clickCursor');
+          violations.add(
+            '$path:$line  InkWell 缺少 mouseCursor: AppInteraction.clickCursor',
+          );
         }
       }
-      expect(
-        violations,
-        isEmpty,
-        reason: '桌面端可点击元素统一显示手型指针（Flutter 默认是箭头）。',
-      );
+      expect(violations, isEmpty, reason: '桌面端可点击元素统一显示手型指针（Flutter 默认是箭头）。');
     });
   });
 

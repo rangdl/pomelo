@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../../shared/logging/app_logger.dart';
 import '../../../shared/storage/json_file_store.dart';
+import '../../filesource/data/file_source_config.dart';
 import '../../library/data/database.dart';
 import '../domain/backup_manifest.dart';
 import 'library_backup_sections.dart';
@@ -115,7 +116,34 @@ class BackupRepository {
         case BackupSection.library:
           final library = _library;
           if (library != null) {
-            put(libraryPath, section, await library.exportLibrary());
+            final payload = await library.exportLibrary();
+            // library.json 里也带插件记录（供整库恢复用）；默认同样脱敏，
+            // 否则插件凭证会绕过 plugins section 的 includeCredentials 开关。
+            final plugins = payload['plugins'];
+            if (!includeCredentials && plugins is List) {
+              payload['plugins'] = [
+                for (final e in plugins)
+                  if (e is Map) {...Map<String, dynamic>.from(e), 'auth': null},
+              ];
+            }
+            // 文件源配置里的密码/Token 同样默认脱敏：旧版本可能把它们写在
+            // config_json 里，导出时必须剥掉，不能随备份包上传到第三方。
+            final fileSources = payload['file_sources'];
+            if (!includeCredentials && fileSources is List) {
+              payload['file_sources'] = [
+                for (final e in fileSources)
+                  if (e is Map)
+                    {
+                      ...Map<String, dynamic>.from(e),
+                      'configJson': FileSourceConfig.stripSensitive(
+                        '${e['configJson'] ?? ''}',
+                      ),
+                    }
+                  else
+                    e,
+              ];
+            }
+            put(libraryPath, section, payload);
           }
         case BackupSection.favorites:
           final library = _library;

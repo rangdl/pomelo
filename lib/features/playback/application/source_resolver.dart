@@ -48,6 +48,18 @@ class SourceResolver {
     void Function(PlaybackStage stage)? onStage,
     void Function(String pluginName, int index, int total)? onPlugin,
   }) async {
+    // 文件源来源：`origin_kind = 'file'`，走宿主内置的 FileSource 读流，
+    // 不经过插件运行时。本地归档（旧数据 `pluginId == 'local'`，绝对路径）
+    // 仍先走下面的直读分支；文件源来源（相对路径 + fileSourceId）交给代理
+    // 用 `FileSource.openRead` 转发 Range。
+    final fileSources = item.trackSources
+        .where((s) => s.isFileSource && s.pluginId != kLocalPluginId)
+        .toList(growable: false);
+    if (fileSources.isNotEmpty) {
+      final resolved = await _resolveFileSource(item, fileSources);
+      if (resolved != null) return resolved;
+    }
+
     // 本地音乐库来源：`pluginId == 'local'`，`source.id` 是归档文件的绝对路径。
     // 不走插件、不查链接缓存，直接返回本地路径（随后由播放器交给本地代理）。
     // 文件已被用户删除/移动时跳过它，按其余来源重新取链。
@@ -112,10 +124,11 @@ class SourceResolver {
     // 插件能解（旧兜底逻辑的问题）。
     final sources = item.trackSources;
     for (final candidateSource in sources) {
+      // 文件源来源（含本地归档）在上面已经单独处理；这里跳过，避免去插件
+      // 仓库里找一个不存在的插件。
+      if (candidateSource.isFileSource) continue;
       final pluginId = candidateSource.pluginId;
       if (pluginId == null || pluginId.isEmpty) continue;
-      // 本地来源在上面已经单独处理；这里跳过，避免去插件仓库里找一个
-      // 不存在的 `local` 插件（也避免后续来源列表变化时把它当普通插件）。
       if (pluginId == kLocalPluginId) continue;
       final sourcePlugin = repo.plugins
           .where((p) => p.id == pluginId)
@@ -367,6 +380,65 @@ class SourceResolver {
     throw StateError(ownerDisabled ? '来源插件已禁用取链，且没有可用的兜底插件' : '无法获取有效的播放链接');
   }
 
+  /// 解析文件源来源：找到对应 `file_sources` 行并确认文件可达。
+  ///
+  /// 返回带文件源信息的 [ResolvedSource]（`url` 为空串，由代理用
+  /// `FileSource.openRead` 转发）；全部不可达返回 null，让调用方继续尝试
+  /// 其它插件来源。
+  Future<ResolvedSource?> _resolveFileSource(
+    Track item,
+    List<TrackSource> sources,
+  ) async {
+    final repo = _ref.read(fileSourceRepositoryProvider);
+    for (final source in sources) {
+      final fileSourceId = source.fileSourceId;
+      final path = source.filePath ?? source.id;
+      if (fileSourceId == null || path.isEmpty) continue;
+      try {
+        final row = await repo.getById(fileSourceId);
+        if (row == null || !row.enabled) continue;
+        final fileSource = await repo.openSource(row);
+        final stat = await fileSource.stat(path);
+        if (stat == null || stat.isDirectory) continue;
+        AppLogger.instance.info(
+          LogModule.resolve,
+          '命中文件源来源',
+          fields: {
+            ...trackFields(item),
+            'fileSourceId': '$fileSourceId',
+            'path': path,
+            'kind': row.kind,
+          },
+        );
+        return ResolvedSource(
+          '',
+          null,
+          null,
+          null,
+          source.identity,
+          null,
+          fileSourceId,
+          path,
+          source.startMs,
+          source.endMs,
+        );
+      } catch (e) {
+        AppLogger.instance.warn(
+          LogModule.resolve,
+          '文件源来源不可用，尝试下一个来源',
+          fields: {
+            ...trackFields(item),
+            'fileSourceId': '$fileSourceId',
+            'path': path,
+            'kind': describeError(e),
+          },
+          exception: e,
+        );
+      }
+    }
+    return null;
+  }
+
   /// 整条兜底链的总预算。
   ///
   /// 取 60s：单插件单次最长 45s，留出「主插件超时后还能再试一个兜底」
@@ -479,7 +551,12 @@ class SourceResolver {
     bool cacheable = true,
   }) {
     if (!cacheable) return;
-    MediaLinkCache.instance?.put(cacheKey, source.url, source.headers);
+    MediaLinkCache.instance?.put(
+      cacheKey,
+      source.url,
+      source.headers,
+      expiresAt: source.expiresAt,
+    );
   }
 
   /// 从条目自带的直链取播放地址（MusicFree 的兜底顺序）。
@@ -572,6 +649,8 @@ class SourceResolver {
         source.headers.isEmpty ? null : source.headers,
         headerValue(source.headers, 'user-agent'),
         source.quality,
+        null,
+        source.expiresAt,
       );
       if (plan.verdict(source.quality, i) == QualityVerdict.accept) {
         return resolved;

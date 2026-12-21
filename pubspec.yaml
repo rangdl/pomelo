@@ -22,6 +22,8 @@ dependencies:
   charset: ^2.0.1
   connectivity_plus: ^7.3.2
   crypto: ^3.0.8
+  # SFTP 文件源：纯 Dart 的 SSH/SFTP 客户端（跨平台，含 Windows）。
+  dartssh2: ^4.5.0
   drift: ^2.35.4
   drift_flutter: ^0.3.1
   file_selector: ^1.1.0
@@ -48,10 +50,13 @@ dependencies:
   responsive_kit:
     path: packages/responsive_kit
   share_plus: ^13.3.1
+  smb_connect: ^0.0.9
   toastification: ^3.2.2
   sqlite3_flutter_libs: ^0.6.0+eol
   url_launcher: ^6.3.3
   window_manager: ^0.5.1
+  # WebDAV 文件源：解析 PROPFIND 的 XML 响应（原为传递依赖，这里提升为直接依赖）。
+  xml: ^7.1.0
 
 dev_dependencies:
   flutter_test:
@@ -78,3 +83,6 @@ flutter:
     - family: DroidSansFallback
       fonts:
         - asset: assets/fonts/DroidSansFallback.ttf
+
+dependency_overrides:
+  pointycastle: 4.0.0

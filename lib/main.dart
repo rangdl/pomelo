@@ -24,6 +24,8 @@ import 'features/plugins/domain/fallback_chain.dart';
 import 'features/plugins/presentation/plugin_providers.dart';
 import 'features/plugins/runtime/pomelo_plugin_runtime.dart';
 import 'features/library/data/database.dart';
+import 'features/filesource/data/file_source_repository.dart';
+import 'features/filesource/data/network_file_sources.dart';
 import 'features/library/data/local_archive_service.dart';
 import 'features/library/data/track_library_repository.dart';
 import 'features/plugins/presentation/library_providers.dart';
@@ -163,6 +165,24 @@ Future<void> main() async {
         ),
       );
       MediaProxyServer.instance?.onAudioCached = archiveService.claim;
+      // 注册网络文件源（WebDAV / SFTP / SMB / NFS）的构建工厂；
+      // 文件源读取器在请求时按配置行构建实例，未注册会抛 UnsupportedError。
+      registerNetworkFileSources();
+      // 文件源读取器：代理不依赖 Riverpod，由这里注入「按文件源 id + 相对
+      // 路径取缓存实例并按 Range 读取」的实现。实例由仓库缓存复用，配置行
+      // 每次请求现查，设置页改了根路径/凭据后自动驱逐旧连接。
+      final fileSourceRepo = FileSourceRepository(libraryDb);
+      MediaProxyServer.instance?.fileSourceStat = (fileSourceId, path) async {
+        final source = await fileSourceRepo.openSourceById(fileSourceId);
+        if (source == null) return null;
+        return source.stat(path);
+      };
+      MediaProxyServer.instance?.fileSourceReader =
+          (fileSourceId, path, {range}) async {
+            final source = await fileSourceRepo.openSourceById(fileSourceId);
+            if (source == null) return null;
+            return source.openRead(path, range: range);
+          };
       // 把具体实现注入 shared 层的约定钩子：shared 不认识代理类，
       // 但设置项变更要能立刻作用到代理上。
       artworkUrlRewriter = rewriteArtworkUrl;
