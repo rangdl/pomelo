@@ -269,13 +269,12 @@ class _NavItem extends StatelessWidget {
       selected: selected,
       label: label,
       excludeSemantics: true,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          mouseCursor: AppInteraction.clickCursor,
+      child: MouseRegion(
+        cursor: onTap == null ? MouseCursor.defer : AppInteraction.clickCursor,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
           // 预览时 onTap 为 null，不拦截点击。
           onTap: onTap,
-          borderRadius: BorderRadius.circular(AppRadius.floating),
           child: Padding(
             padding: EdgeInsets.only(top: metrics.iconTopPadding),
             child: Column(
