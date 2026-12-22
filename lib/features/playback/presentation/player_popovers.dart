@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/settings/settings_store.dart';
+import '../../../shared/ui/motion.dart';
 import '../../../shared/ui/tokens.dart';
 import '../data/audio_player_service.dart';
 
@@ -36,13 +37,24 @@ class _PopoverLayerState extends State<PopoverLayer>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 140),
-  )..forward();
+    duration: AppMotion.quick,
+  );
 
   late final CurvedAnimation _curve = CurvedAnimation(
     parent: _controller,
-    curve: Curves.easeOutCubic,
+    curve: AppMotion.standardCurve,
   );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 系统开启「减少动画」时停在静止终态，不播放淡入缩放。
+    if (AppMotion.reduced(context)) {
+      _controller.value = 1;
+    } else if (_controller.value == 0 && !_controller.isAnimating) {
+      _controller.forward();
+    }
+  }
 
   @override
   void dispose() {

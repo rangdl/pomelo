@@ -165,7 +165,6 @@ class PluginInstallFlow {
     final url = await showAppModal<String>(
       context: context,
       title: '导入分享链接',
-      isScrollControlled: true,
       body: (ctx) => SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -230,7 +229,6 @@ class PluginInstallFlow {
     return showAppModal<void>(
       context: context,
       title: '已导入 ${tracks.length} 首',
-      isScrollControlled: true,
       body: (_) => SizedBox(
         height: 420,
         child: Column(

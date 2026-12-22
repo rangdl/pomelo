@@ -46,7 +46,35 @@ void main() {
     final route = ModalRoute.of(tester.element(find.byType(BottomSheet)));
     expect(route, isA<ModalBottomSheetRoute<void>>());
     expect((route! as ModalBottomSheetRoute<void>).isScrollControlled, isTrue);
-    // 内容可滚动。
+    // 默认不额外包滚动视口（调用方自己给可滚动容器，避免列表套列表）。
+    expect(find.byType(SingleChildScrollView), findsNothing);
+  });
+
+  testWidgets('mobile 下 scrollable: true 时框架包一层滚动视口', (tester) async {
+    await tester.pumpWidget(
+      _app(
+        tier: DeviceTier.mobile,
+        home: (context) => Scaffold(
+          body: Center(
+            child: ElevatedButton(
+              onPressed: () {
+                showAdaptiveModal<void>(
+                  context: context,
+                  title: '标题',
+                  scrollable: true,
+                  body: (ctx) => const Text('内容'),
+                );
+              },
+              child: const Text('打开'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(BottomSheet), findsOneWidget);
     expect(find.byType(SingleChildScrollView), findsOneWidget);
   });
 
@@ -177,6 +205,38 @@ void main() {
     expect(picked, 'b');
   });
 
+  testWidgets('mobile 下 showAdaptivePanel 按 mobileHeightFactor 限制内容高度', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _app(
+        tier: DeviceTier.mobile,
+        home: (context) => Scaffold(
+          body: Center(
+            child: ElevatedButton(
+              onPressed: () {
+                showAdaptivePanel<void>(
+                  context: context,
+                  title: '评论',
+                  mobileHeightFactor: 0.72,
+                  body: (ctx) => const Text('评论内容'),
+                );
+              },
+              child: const Text('打开'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsOneWidget);
+    final fraction = tester.widget<FractionallySizedBox>(
+      find.byType(FractionallySizedBox),
+    );
+    expect(fraction.heightFactor, 0.72);
+  });
+
   testWidgets('showAdaptivePanel desktop 右侧面板；mobile 底部 sheet', (tester) async {
     await tester.pumpWidget(
       _app(
@@ -237,5 +297,129 @@ void main() {
     await tester.tap(find.text('打开'));
     await tester.pumpAndSettle();
     expect(find.byType(BottomSheet), findsOneWidget);
+  });
+
+  testWidgets('desktop 下 showAdaptiveSelection 走 Dialog 并返回选中值', (
+    tester,
+  ) async {
+    String? picked;
+    await tester.pumpWidget(
+      _app(
+        tier: DeviceTier.desktop,
+        home: (context) => Scaffold(
+          body: Center(
+            child: ElevatedButton(
+              onPressed: () async {
+                picked = await showAdaptiveSelection<String>(
+                  context: context,
+                  title: '选择',
+                  current: 'a',
+                  options: const [
+                    AdaptiveSelectionOption(value: 'a', label: '甲'),
+                    AdaptiveSelectionOption(value: 'b', label: '乙'),
+                  ],
+                );
+              },
+              child: const Text('打开'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.tap(find.text('乙'));
+    await tester.pumpAndSettle();
+    expect(picked, 'b');
+  });
+
+  testWidgets('减少动画下 showAdaptivePanel 路由 transitionDuration 归零', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(disableAnimations: true),
+          child: ResponsiveScope(
+            tierOverride: DeviceTier.desktop,
+            child: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: ElevatedButton(
+                    onPressed: () {
+                      showAdaptivePanel<void>(
+                        context: context,
+                        title: '队列',
+                        body: (ctx) => const Text('面板内容'),
+                      );
+                    },
+                    child: const Text('打开'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开'));
+    await tester.pump();
+    final route = ModalRoute.of(tester.element(find.text('面板内容')));
+    expect(route, isNotNull);
+    expect(route!.transitionDuration, Duration.zero);
+  });
+
+  testWidgets('showAdaptiveCustomDialog mobile 下出现 BottomSheet', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _app(
+        tier: DeviceTier.mobile,
+        home: (context) => Scaffold(
+          body: Center(
+            child: ElevatedButton(
+              onPressed: () {
+                showAdaptiveCustomDialog<void>(
+                  context: context,
+                  builder: (ctx) => const Text('自定义内容'),
+                );
+              },
+              child: const Text('打开'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(find.text('自定义内容'), findsOneWidget);
+  });
+
+  testWidgets('showAdaptiveCustomDialog desktop 下出现 Dialog', (tester) async {
+    await tester.pumpWidget(
+      _app(
+        tier: DeviceTier.desktop,
+        home: (context) => Scaffold(
+          body: Center(
+            child: ElevatedButton(
+              onPressed: () {
+                showAdaptiveCustomDialog<void>(
+                  context: context,
+                  builder: (ctx) => const Dialog(child: Text('自定义内容')),
+                );
+              },
+              child: const Text('打开'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.text('自定义内容'), findsOneWidget);
   });
 }

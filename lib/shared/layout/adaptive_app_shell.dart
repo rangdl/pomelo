@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'nav_bar_capsule.dart';
+import '../ui/motion.dart';
 import '../ui/page_bottom_inset.dart';
 import '../ui/tokens.dart';
 import '../responsive/app_responsive.dart';
@@ -323,7 +324,7 @@ class _SideNavItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    const duration = Duration(milliseconds: 220);
+    final duration = AppMotion.of(context, AppMotion.quick);
     final iconColor = selected ? scheme.primary : scheme.onSurfaceVariant;
     // AnimatedDefaultTextStyle 会替换整棵子树的默认样式，不继承主题字体，
     // 必须从 bodyMedium 派生，否则中文回退到系统字体。
@@ -338,7 +339,7 @@ class _SideNavItem extends StatelessWidget {
         onTap: onTap,
         child: AnimatedContainer(
           duration: duration,
-          curve: Curves.easeOutCubic,
+          curve: AppMotion.standardCurve,
           padding: EdgeInsets.symmetric(
             horizontal: collapsed ? 0 : AppSpacing.md,
             vertical: collapsed ? 12 : 10,
@@ -357,7 +358,7 @@ class _SideNavItem extends StatelessWidget {
                     TweenAnimationBuilder<double>(
                       tween: Tween(begin: 0, end: selected ? 1.0 : 0.0),
                       duration: duration,
-                      curve: Curves.easeOutCubic,
+                      curve: AppMotion.standardCurve,
                       builder: (context, t, child) => Icon(
                         icon,
                         size: 20,
@@ -372,7 +373,7 @@ class _SideNavItem extends StatelessWidget {
                     Expanded(
                       child: AnimatedDefaultTextStyle(
                         duration: duration,
-                        curve: Curves.easeOutCubic,
+                        curve: AppMotion.standardCurve,
                         style: baseTextStyle.copyWith(
                           fontSize: AppText.rowTitle,
                           fontWeight: selected

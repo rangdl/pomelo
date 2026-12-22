@@ -14,6 +14,7 @@ import '../../../shared/models/local_source.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/models/track_source.dart';
 import '../../../shared/ui/duration_fmt.dart';
+import '../../../shared/ui/motion.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/adaptive_dialog.dart';
 import '../../../shared/widgets/selection_sheet.dart';
@@ -102,7 +103,7 @@ class PlayPauseButton extends ConsumerWidget {
                     )
                   // 播放/暂停切换时缩放过渡,替代生硬跳变。
                   : AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 200),
+                      duration: AppMotion.of(context, AppMotion.quick),
                       transitionBuilder: (child, animation) =>
                           ScaleTransition(scale: animation, child: child),
                       child: Icon(

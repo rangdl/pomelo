@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
@@ -78,58 +79,59 @@ class _DlnaScreenState extends ConsumerState<DlnaScreen> {
         ],
       );
     }
-    return ListView(
-      padding: EdgeInsets.fromLTRB(
-        AppSpacing.page,
-        AppSpacing.sm,
-        AppSpacing.page,
-        bottomInset,
-      ),
-      children: [
-        if (state.error != null)
-          Padding(
-            padding: const EdgeInsets.only(
-              left: AppSpacing.xs,
-              right: AppSpacing.xs,
-              bottom: AppSpacing.sm,
-            ),
-            child: Text(
-              state.error!,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: Theme.of(context).colorScheme.error,
-              ),
-            ),
-          ),
-        const SectionHeader('已发现的设备'),
-        GroupCard(
-          children: [
-            for (final device in state.devices)
-              SettingsItem(
-                icon: Icons.speaker_rounded,
-                title: device.friendlyName.isEmpty
-                    ? device.udn
-                    : device.friendlyName,
-                subtitle: _subtitleOf(device),
-                showChevron: device.available,
-                onTap: device.available
-                    ? () async {
-                        final item = ref.read(nowPlayingProvider);
-                        if (item == null) {
-                          TopToast.info('当前没有可投送的曲目');
-                          return;
-                        }
-                        final ok = await ref
-                            .read(dlnaCastProvider.notifier)
-                            .cast(item, device);
-                        if (ok && context.mounted) {
-                          TopToast.success('已投送到 ${device.friendlyName}');
-                        }
-                      }
-                    : null,
-              ),
-          ],
+    return ContentFrame(
+      child: ListView(
+        padding: EdgeInsets.fromLTRB(
+          AppSpacing.page,
+          AppSpacing.sm,
+          AppSpacing.page,
+          bottomInset,
         ),
-      ],
+        children: [
+          if (state.error != null)
+            Padding(
+              padding: const EdgeInsets.only(
+                left: AppSpacing.xs,
+                right: AppSpacing.xs,
+                bottom: AppSpacing.sm,
+              ),
+              child: Text(
+                state.error!,
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+          const SectionHeader('已发现的设备'),
+          GroupCard(
+            children: [
+              for (final device in state.devices)
+                SettingsItem(
+                  icon: Icons.speaker_rounded,
+                  title: device.friendlyName.isEmpty
+                      ? device.udn
+                      : device.friendlyName,
+                  subtitle: _subtitleOf(device),
+                  showChevron: device.available,
+                  onTap: device.available
+                      ? () async {
+                          final item = ref.read(nowPlayingProvider);
+                          if (item == null) {
+                            TopToast.info('当前没有可投送的曲目');
+                            return;
+                          }
+                          final ok = await ref
+                              .read(dlnaCastProvider.notifier)
+                              .cast(item, device);
+                          if (ok && context.mounted) {
+                            TopToast.success('已投送到 ${device.friendlyName}');
+                          }
+                        }
+                      : null,
+                ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 

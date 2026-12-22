@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/models/track.dart';
+import '../../../shared/ui/motion.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
@@ -208,8 +209,9 @@ class _DesktopPlayerLayoutState extends ConsumerState<DesktopPlayerLayout> {
                                   child: Hero(
                                     tag: playerCoverHeroTag,
                                     child: AnimatedSwitcher(
-                                      duration: const Duration(
-                                        milliseconds: 300,
+                                      duration: AppMotion.of(
+                                        context,
+                                        AppMotion.emphasized,
                                       ),
                                       child: CoverArt(
                                         key: ValueKey(widget.artwork),
@@ -227,7 +229,10 @@ class _DesktopPlayerLayoutState extends ConsumerState<DesktopPlayerLayout> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   AnimatedSwitcher(
-                                    duration: const Duration(milliseconds: 250),
+                                    duration: AppMotion.of(
+                                      context,
+                                      AppMotion.standard,
+                                    ),
                                     layoutBuilder:
                                         (currentChild, previousChildren) =>
                                             Stack(

@@ -59,7 +59,7 @@ lib/
 | 应用层 | `features/*/application` | 跨页面的业务流程(取链、内容获取、安装) | 否 |
 | 数据层 | `features/*/data` | 持久化、网络、原生桥 | 否 |
 | 领域层 | `features/*/domain` | 纯数据模型与规则,不依赖 Flutter | 否 |
-| 页面层 | `features/*/presentation` | 纯内容,各自管理局部重排 | 只许用 `WindowClassBuilder` |
+| 页面层 | `features/*/presentation` | 纯内容,各自管理局部重排 | 只许用 `BandBuilder` / `TierBuilder` / `ResponsiveBuilder`（迁移期允许 `WindowClassBuilder`） |
 | 状态层 | `shared/settings`、各 feature 的 providers | 持久化与业务状态 | 否 |
 
 ### 1.1 分层约束(由测试守护)
@@ -88,7 +88,7 @@ lib/
 
 ## 2. 自适应布局方案
 
-### 2.1 响应式两套体系（见 docs/responsive-ui-spec.md v3.1）
+### 2.1 响应式两套体系（见 docs/responsive-ui-spec.md v3.2）
 
 响应式拆成两套**正交**体系，禁止混用：
 
@@ -97,7 +97,9 @@ lib/
 | `DeviceTier`（设备分级） | `mobile / tablet / desktop / tv` | **交互模型** | 导航形态、弹层形态、热区、tooltip/悬停、焦点、快捷键 |
 | `WidthBand`（宽度断点） | `xs / sm / md / lg` | **布局粒度** | 网格列数、内容限宽、单/双栏、侧栏折叠、间距 |
 
-- 宽度阈值默认 `sm=600 / md=840 / lg=1200`，集中在 `ResponsiveConfig`（框架包 `packages/responsive_kit`），页面不得写死。
+- 宽度阈值默认 `sm=600 / md=840 / lg=1200`，另有高度兜底 `compactHeight=480`（`height < 480` 一律落为 `xs`，解决手机横屏/矮窗口）；集中在 `ResponsiveConfig`（框架包 `packages/responsive_kit`），页面不得写死。
+- 横屏安全区在应用根部经 `MirroredSideInsets` 镜像左右 inset 为 `max(left, right)`，页面用 `sideInsetOf(context)` 取留边，不自行处理 cutout。
+- 动效统一走 `lib/shared/ui/motion.dart` 的 `AppMotion` 令牌，并经 `AppMotion.of(context, duration)` 响应系统「减少动画」；页面不得写裸动画时长字面量（规范 §7.11，架构测试守卫）。
 - `DeviceTier` 判定：`isTv` → 桌面平台 → 移动平台且最短边 ≥ 600 → `tablet` → 其余 `mobile`；未知平台按宽度回退。
 - `tv` 为预留档位：所有 `switch` 必须覆盖，具体实现列为后期补充（见规范 §13 阶段 3）。
 - 迁移期：现有 `lib/shared/layout/window_class.dart`（`WindowClass` / `WindowClassBuilder` / `CenteredMaxWidth`）逐步迁移到 `packages/responsive_kit`；迁移完成前旧 API 仍可用，新代码按规范使用 `DeviceTier` + `WidthBand`。
@@ -107,7 +109,7 @@ lib/
 
 `AdaptiveAppShell`:
 
-- **tablet / desktop**:左侧 `AppSideNavigation` 自定义侧栏(宽度档 sm 折叠 76 / md+lg 展开 208 逻辑像素)+ 内容；导航形态按 `DeviceTier` 决定
+- **tablet / desktop**:左侧 `AppSideNavigation` 自定义侧栏(宽度档 sm 折叠 76 / md+lg 展开 208 逻辑像素)+ 内容；导航形态按 `DeviceTier` 决定；`ColumnPlan`（`responsive_kit` 纯函数）是后续宽屏多栏/侧栏拖拽的规划基础，当前尚未接入壳层
 - **mobile**:底部玻璃导航栏（玻璃仅限导航胶囊、迷你播放胶囊与播放页背景模糊，见规范 §7.7）
 - 标题栏、背景、导航形态全部收敛在这一层
 
@@ -143,7 +145,8 @@ StatefulShellRoute.indexedStack        # 一级导航壳(3 个入口)
    宽屏（medium / expanded）的导航在左侧侧栏、屏幕底部只有播放胶囊，
    该函数内部按窗口分级自动区分，页面不要自己判断断点。
    禁止写死留白常量，`test/architecture/layer_rules_test.dart` 会检查。
-5. **轻提示统一走 `TopToast`**（`lib/shared/widgets/top_toast.dart`，渲染基于
+5. **弹层统一走宿主薄封装**：`showAppModal` / `showAppCustomDialog` / `showAppConfirm` / `showSelectionSheet` / `showAppPanel`（`lib/shared/widgets/`），内部委托框架 `showAdaptive*`；调用方不再自行判断 `tier != mobile`（规范 §6 / §12）。
+6. **轻提示统一走 `TopToast`**（`lib/shared/widgets/top_toast.dart`，渲染基于
    `toastification`）。四个级别 `info` / `success` / `warning` / `error` 显式选择，
    不要用字符串或布尔值拼级别。位置固定在右上角、宽度按内容自适应。
    禁止直接调 `ScaffoldMessenger.showSnackBar`——SnackBar 在底部，会被播放胶囊
@@ -161,7 +164,7 @@ StatefulShellRoute.indexedStack        # 一级导航壳(3 个入口)
 - **加设置项**:在 `settings_screen.dart` 的对应分组加 `SettingsItem`(共享组件,见 UI_DESIGN.md §5.1),必要时新增分组。
 - **加二级全屏页**:顶层加 `GoRoute`,页面自带返回,从设置页 push。**滚动容器记得用
   `pageBottomPadding(context, ref)` 留出底部空间**（漏了会被架构测试拦下）。
-- **新页面要自适应**:内容区套 `WindowClassBuilder` 局部重排,壳不动。
+- **新页面要自适应**:内容区套 `BandBuilder` / `ResponsiveBuilder` 局部重排,壳不动。
 
 ## 4.2 分页列表(`shared/paging/` + `PagedView`)
 

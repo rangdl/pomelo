@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 ///
 /// 与 UI_DESIGN.md §2–§4 一一对应。新增 UI 只允许使用这里的值;
 /// 需要新数值时先改这里,再改文档,不允许在页面里发明新令牌。
+/// 动效时长与曲线不在这里,统一见 `shared/ui/motion.dart` 的 `AppMotion`。
 abstract final class AppSpacing {
   static const double xs = 4;
   static const double sm = 8;
@@ -240,6 +241,11 @@ abstract final class AppLayout {
 
   /// 平板内容最大宽度。
   static const double contentMaxWidthTablet = 720;
+
+  /// 移动端列表型弹层（评论等）占可用高度的比例。
+  ///
+  /// 只用于移动端底部 sheet 的 `mobileHeightFactor`；桌面面板铺满高度。
+  static const double mobileListSheetHeightFactor = 0.72;
 }
 
 /// 顶部提示浮层(`TopToast`)的结构尺寸与节奏。

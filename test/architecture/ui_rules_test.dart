@@ -64,12 +64,8 @@ void main() {
         RegExp(
           r'\bshowDialog\s*<|\bshowDialog\s*\(|\bshowModalBottomSheet\s*<|\bshowModalBottomSheet\s*\(',
         ),
-        allowed: {
-          // 统一弹层入口自身。
-          'shared/widgets/adaptive_dialog.dart',
-          'shared/widgets/selection_sheet.dart',
-          'shared/widgets/context_menu.dart',
-        },
+        // 弹层实现已下沉到框架 responsive_kit，应用层无白名单文件。
+        allowed: const {},
         ignore: (path, line, text) {
           // 插件登录弹层：规范 §6.4 登记的例外（带扫码轮询的状态机）。
           if (path ==
@@ -93,6 +89,40 @@ void main() {
         allowed: {'shared/widgets/top_toast.dart'},
       );
       expect(violations, isEmpty, reason: '轻提示统一用 TopToast 四个级别。');
+    });
+  });
+
+  group('动效令牌', () {
+    test('动画时长不得写裸 Duration 字面量（统一用 AppMotion）', () {
+      // 匹配 duration / transitionDuration / reverseTransitionDuration 后跟
+      // 毫秒字面量的写法，兼容跨行（`Duration(\n  milliseconds: 300,`）。
+      final pattern = RegExp(
+        r'\b(?:duration|transitionDuration|reverseTransitionDuration)\s*[:=]\s*'
+        r'(?:const\s+)?Duration\s*\(\s*milliseconds\s*:\s*\d',
+      );
+      final allowed = {
+        // 动效令牌定义自身。
+        'shared/ui/motion.dart',
+        // 用户可调的导航动画风格预设（5 档时长），规范登记为例外。
+        'shared/layout/nav_bar_capsule.dart',
+      };
+      final violations = <String>[];
+      for (final file in dartFiles) {
+        final path = relPath(file);
+        if (allowed.any(path.startsWith)) continue;
+        final source = file.readAsStringSync();
+        for (final m in pattern.allMatches(source)) {
+          final line = '\n'.allMatches(source.substring(0, m.start)).length + 1;
+          final text = source.split('\n')[line - 1].trim();
+          if (text.startsWith('//')) continue;
+          violations.add('$path:$line  $text');
+        }
+      }
+      expect(
+        violations,
+        isEmpty,
+        reason: '动效时长统一走 AppMotion（shared/ui/motion.dart），不要写死毫秒字面量。',
+      );
     });
   });
 

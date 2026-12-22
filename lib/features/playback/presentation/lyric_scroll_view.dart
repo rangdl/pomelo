@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../shared/settings/lyric_alignment.dart';
 import '../../../shared/settings/lyric_display_intent.dart';
 import '../../../shared/settings/lyric_offset.dart';
+import '../../../shared/ui/motion.dart';
 import '../../../shared/ui/tokens.dart';
 import '../data/lrc_parser.dart';
 import '../domain/lyric_wrap_plan.dart';
@@ -92,6 +93,9 @@ class LyricScrollViewState extends ConsumerState<LyricScrollView> {
     // 首次定位无条件执行：之前在 hasClients 之前调用时被丢弃的定位要补上。
     if (!first && _autoPaused) return;
     _lastActive = active;
+    // 在 build 阶段读取系统「减少动画」设置；开启时时长归零，
+    // 直接在回调里跳到目标行（零时长滚动会触发 DrivenScrollActivity 断言）。
+    final duration = AppMotion.of(context, AppMotion.emphasized);
     // 等本次布局完成后再滚动，否则拿不到正确的滚动范围。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -108,15 +112,15 @@ class LyricScrollViewState extends ConsumerState<LyricScrollView> {
             paddingTop: _paddingFor(viewportHeight),
           )
           .clamp(0.0, _controller.position.maxScrollExtent);
-      if (first) {
+      if (first || duration == Duration.zero) {
         // 进入页面直接落位到当前行，不要从头滚一遍。
         _controller.jumpTo(target);
         return;
       }
       _controller.animateTo(
         target,
-        duration: const Duration(milliseconds: 360),
-        curve: Curves.easeOutCubic,
+        duration: duration,
+        curve: AppMotion.standardCurve,
       );
     });
   }
@@ -368,8 +372,8 @@ class _LyricRow extends StatelessWidget {
           crossAxisAlignment: crossAxis,
           children: [
             AnimatedDefaultTextStyle(
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOutCubic,
+              duration: AppMotion.of(context, AppMotion.quick),
+              curve: AppMotion.standardCurve,
               style: style,
               child: _LyricText(
                 line: line,

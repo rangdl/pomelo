@@ -50,9 +50,11 @@ class PomeloApp extends ConsumerWidget {
       builder: (context, child) => MediaQuery.withClampedTextScaling(
         minScaleFactor: 1.0,
         maxScaleFactor: 1.3,
-        child: AppResponsiveScope(
-          child: TopToastHost(
-            child: PlayerShortcuts(child: child ?? const SizedBox.shrink()),
+        child: MirroredSideInsets(
+          child: AppResponsiveScope(
+            child: TopToastHost(
+              child: PlayerShortcuts(child: child ?? const SizedBox.shrink()),
+            ),
           ),
         ),
       ),

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../application/player_actions.dart';
@@ -108,21 +107,12 @@ class QueuePanel extends ConsumerWidget {
   }
 }
 
-/// 打开播放队列：宽屏右侧面板，其余底部弹层。
+/// 打开播放队列：由 `showAppPanel` 按 `DeviceTier` 分流（桌面右侧面板、
+/// 移动端底部 sheet、tv 居中对话框），调用方不再自行判断。
 void showPlayQueue(BuildContext context) {
-  if (context.tier != DeviceTier.mobile) {
-    showRightPanel<void>(
-      context: context,
-      title: '播放队列',
-      body: (_) => const QueuePanel(),
-    );
-    return;
-  }
-  showAppModal<void>(
+  showAppPanel<void>(
     context: context,
     title: '播放队列',
-    isScrollControlled: true,
-    // 高度由弹层约束驱动（不再写死 460）：移动端弹层可撑到屏幕上限并滚动。
     body: (_) => const QueuePanel(),
   );
 }

@@ -147,7 +147,6 @@ class AppearanceSettingsScreen extends ConsumerWidget {
     final action = await showAppModal<String>(
       context: context,
       title: '字体',
-      isScrollControlled: true,
       body: (ctx) => SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,

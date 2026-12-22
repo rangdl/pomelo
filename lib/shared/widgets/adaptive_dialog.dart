@@ -1,24 +1,25 @@
 import 'package:flutter/material.dart';
 
 import '../responsive/app_responsive.dart';
+import '../ui/motion.dart';
 import '../ui/tokens.dart';
 
 /// 桌面端弹窗内容宽度：紧约束，让 [AlertDialog] 的 intrinsic 查询不再向下穿透。
 const double _desktopContentWidth = AppLayout.modalWidthDesktop;
 
-/// 全应用统一的弹层入口：移动端从底部弹出（带拖拽条，单手可达），
-/// 平板/桌面以居中对话框呈现。
+/// 全应用统一的弹层入口：实际形态与行为由框架 `showAdaptiveModal` 决定
+/// （mobile 底部 sheet、tablet/desktop 居中对话框、宽度走
+/// [AppLayout.modalWidthDesktop]）。本文件只做「宿主令牌 → 框架参数」的薄封装。
 ///
 /// - [body] 内容（接收弹层自己的 context，便于内部 `Navigator.pop(ctx, value)`）；
-///   注意桌面端用 [AlertDialog] 呈现，它会对 content 做 intrinsic 宽度查询，
-///   而 `ListView`/`ReorderableListView` 等滚动视口不支持该查询。桌面端这里
-///   会统一给 content 套固定宽度来短路该查询，移动端不做宽度限制；
+///   调用方自己给可滚动容器（`ListView` / `SingleChildScrollView`），框架默认
+///   不再额外包滚动视口，避免列表套列表；
 /// - [actions] 用 builder 形式给出，移动端与桌面端都能正确关闭；
 /// - [forceCenter] 移动端也改用居中对话框。**输入框超过 3 个的表单必须传
 ///   true**（见下方规则），否则键盘弹起后底部弹层可用高度不够，输入框会被
 ///   挤到屏幕外；
-/// - [isScrollControlled] 已废弃：移动端弹层现在恒为 true（键盘避让需要
-///   整屏可用高度），传了也不再生效，保留参数只为不改动既有调用点。
+/// - [scrollable] 是否由框架统一包 `SingleChildScrollView`。调用方自带滚动
+///   容器或短内容保持默认 `false`；纯文本/简单控件的长内容可传 `true`。
 ///
 /// ## 输入框数量规则
 ///
@@ -31,209 +32,85 @@ Future<T?> showAppModal<T>({
   required String title,
   WidgetBuilder? body,
   List<Widget> Function(BuildContext context)? actions,
-  bool? isScrollControlled,
+  bool scrollable = false,
   bool forceCenter = false,
 }) {
-  final compact = context.tier == DeviceTier.mobile;
-
-  if (!compact || forceCenter) {
-    return showDialog<T>(
-      context: context,
-      useRootNavigator: true,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        // 固定内容宽度：AlertDialog 的 IntrinsicWidth 会逐层询问子节点的
-        // intrinsic 宽度，而列表/滚动视口不支持该查询、会直接抛异常。
-        // 紧宽度约束让该查询在这一层就得到答案，不再向下穿透。
-        content: body == null
-            ? null
-            : SizedBox(width: _desktopContentWidth, child: body(ctx)),
-        actions: actions?.call(ctx),
-      ),
-    );
-  }
-
-  return showModalBottomSheet<T>(
+  return showAdaptiveModal<T>(
     context: context,
-    // 弹层要盖住外壳的迷你播放胶囊与底部导航，必须走根 Navigator。
-    useRootNavigator: true,
-    // 必须恒为 true：默认 false 时 sheet 最大高度只有屏幕的 9/16，
-    // 键盘再占去下半屏就一定会溢出（这就是输入框被压扁的根因）。
-    isScrollControlled: true,
-    showDragHandle: true,
-    useSafeArea: true,
-    builder: (ctx) => Padding(
-      // Flutter 的标准键盘避让：把 viewInsets.bottom（键盘高度）转成
-      // 底部 padding，弹层整体被顶到键盘上方。配合上面的
-      // isScrollControlled=true，sheet 有整屏可用高度，内容不会溢出。
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.xl,
-            0,
-            AppSpacing.xl,
-            AppSpacing.lg,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(bottom: AppSpacing.md),
-                child: Text(
-                  title,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontSize: AppText.heading,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              // 弹层变高（固定高度的队列/评论列表）时允许收缩并滚动。
-              if (body != null) Flexible(child: body(ctx)),
-              if (actions != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: AppSpacing.md),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      for (final (i, action) in actions(ctx).indexed) ...[
-                        if (i > 0) const SizedBox(width: AppSpacing.sm),
-                        action,
-                      ],
-                    ],
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    ),
+    title: title,
+    body: body,
+    actions: actions,
+    dialogWidth: _desktopContentWidth,
+    forceDialog: forceCenter,
+    scrollable: scrollable,
   );
 }
 
 /// 内容自带完整布局的复杂弹层：行为与 [showAppModal] 一致按窗口分级分流
 /// （移动端底部可滚动弹层、桌面端居中对话框），但不套 AlertDialog 的标题栏
 /// 与固定宽度，适合歌词选择这类需要自定义顶栏/分栏的弹层。
+///
+/// 薄封装：实际形态由框架 `showAdaptiveCustomDialog` 决定；[forceCenter]
+/// 为 true 时移动端也改用居中对话框。
 Future<T?> showAppCustomDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
   bool barrierDismissible = true,
   bool forceCenter = false,
 }) {
-  final compact = context.tier == DeviceTier.mobile;
-  if (!compact || forceCenter) {
-    return showDialog<T>(
-      context: context,
-      useRootNavigator: true,
-      barrierDismissible: barrierDismissible,
-      builder: builder,
-    );
-  }
-  return showModalBottomSheet<T>(
+  return showAdaptiveCustomDialog<T>(
     context: context,
-    useRootNavigator: true,
-    isScrollControlled: true,
-    showDragHandle: true,
-    useSafeArea: true,
-    isDismissible: barrierDismissible,
-    builder: (ctx) => Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
-      child: builder(ctx),
-    ),
+    builder: builder,
+    barrierDismissible: barrierDismissible,
+    forceDialog: forceCenter,
   );
 }
 
-/// 桌面端右侧滑出面板（播放队列、评论等）。
+/// 长内容弹层（播放队列、评论等）：实际形态由框架 `showAdaptivePanel` 决定
+/// —— 平板/桌面为右侧滑出面板（贴右、占满高度、宽 [AppLayout.panelWidthDesktop]），
+/// 移动端为底部 sheet，tv 为居中对话框。调用方不再自行判断 `tier`。
 ///
-/// 面板贴右侧、占满窗口高度，适合承载长列表；移动端仍使用
-/// [showAppModal] 的底部弹层。
+/// [mobileHeightFactor] 可选：仅移动端 sheet 把内容高度限制为可用高度的该比例
+/// （如评论列表传 [AppLayout.mobileListSheetHeightFactor]），桌面面板不受影响。
+///
+/// 过渡时长由宿主动效令牌给出；系统开启「减少动画」时框架直接跳过过渡。
+Future<T?> showAppPanel<T>({
+  required BuildContext context,
+  required String title,
+  required WidgetBuilder body,
+  double width = AppLayout.panelWidthDesktop,
+  double? mobileHeightFactor,
+}) {
+  return showAdaptivePanel<T>(
+    context: context,
+    title: title,
+    body: body,
+    width: width,
+    transitionDuration: AppMotion.of(context, AppMotion.sheetIn),
+    mobileHeightFactor: mobileHeightFactor,
+  );
+}
+
+/// 旧名兼容别名：改用 [showAppPanel]（内部同样委托框架 `showAdaptivePanel`，
+/// 自动按 `DeviceTier` 分流）。保留一个版本，新代码不要再用。
+@Deprecated('改用 showAppPanel：内部委托框架 showAdaptivePanel，自动按 tier 分流。')
 Future<T?> showRightPanel<T>({
   required BuildContext context,
   required String title,
   required WidgetBuilder body,
   double width = AppLayout.panelWidthDesktop,
 }) {
-  final scheme = Theme.of(context).colorScheme;
-  return showGeneralDialog<T>(
+  return showAppPanel<T>(
     context: context,
-    barrierDismissible: true,
-    barrierLabel: title,
-    barrierColor: Colors.black54,
-    transitionDuration: const Duration(milliseconds: 220),
-    pageBuilder: (ctx, animation, secondaryAnimation) => Align(
-      alignment: Alignment.centerRight,
-      child: Material(
-        color: scheme.surface,
-        child: SizedBox(
-          width: width,
-          height: double.infinity,
-          child: SafeArea(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppSpacing.xl,
-                    AppSpacing.md,
-                    AppSpacing.sm,
-                    AppSpacing.xs,
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          title,
-                          style: const TextStyle(
-                            fontSize: AppText.heading,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: '关闭',
-                        onPressed: () => Navigator.pop(ctx),
-                        icon: const Icon(Icons.close_rounded),
-                      ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      AppSpacing.xl,
-                      0,
-                      AppSpacing.xl,
-                      AppSpacing.lg,
-                    ),
-                    child: body(ctx),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    ),
-    transitionBuilder: (ctx, animation, secondaryAnimation, child) {
-      final curve = CurvedAnimation(
-        parent: animation,
-        curve: Curves.easeOutCubic,
-      );
-      return SlideTransition(
-        position: Tween<Offset>(
-          begin: const Offset(1, 0),
-          end: Offset.zero,
-        ).animate(curve),
-        child: child,
-      );
-    },
+    title: title,
+    body: body,
+    width: width,
   );
 }
 
 /// 二次确认弹层（破坏性操作走 error 色）。返回是否确认。
+///
+/// 薄封装：实际形态由框架 `showAdaptiveConfirm` 决定。
 Future<bool> showAppConfirm({
   required BuildContext context,
   required String title,
@@ -241,30 +118,14 @@ Future<bool> showAppConfirm({
   String confirmLabel = '确定',
   String cancelLabel = '取消',
   bool danger = false,
-}) async {
-  final confirmed = await showAppModal<bool>(
+}) {
+  return showAdaptiveConfirm(
     context: context,
     title: title,
-    body: (ctx) => Text(message),
-    actions: (ctx) {
-      final scheme = Theme.of(ctx).colorScheme;
-      return [
-        TextButton(
-          onPressed: () => Navigator.pop(ctx, false),
-          child: Text(cancelLabel),
-        ),
-        FilledButton(
-          style: danger
-              ? FilledButton.styleFrom(
-                  backgroundColor: scheme.error,
-                  foregroundColor: scheme.onError,
-                )
-              : null,
-          onPressed: () => Navigator.pop(ctx, true),
-          child: Text(confirmLabel),
-        ),
-      ];
-    },
+    message: message,
+    confirmLabel: confirmLabel,
+    cancelLabel: cancelLabel,
+    danger: danger,
+    dialogWidth: _desktopContentWidth,
   );
-  return confirmed ?? false;
 }

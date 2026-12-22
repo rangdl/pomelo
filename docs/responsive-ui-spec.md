@@ -1,8 +1,8 @@
-# 响应式 UI 约束规范 v3.1
+# 响应式 UI 约束规范 v3.2
 
 > 适用范围：Flutter 应用；本规范由 Pomelo 抽取，框架层与业务解耦，可直接用于其它项目。
 > 核心思想：**布局看宽度（WidthBand），交互看设备（DeviceTier）**。
-> 版本：v3.1（整合设备分级 + 宽度断点 + 缺口补丁）
+> 版本：v3.2（v3.1 + 高度降级、横屏镜像安全区、动效令牌、弹层收敛）
 
 ---
 
@@ -71,25 +71,35 @@ enum WidthBand { xs, sm, md, lg }
 
 | 档位 | 宽度范围 | 典型场景 |
 |---|---|---|
-| `xs` | `< 600` | 手机竖屏、桌面窄窗 |
-| `sm` | `600 ≤ 宽 < 840` | 手机横屏、小平板 |
+| `xs` | `< 600`，或**高度 `< 480`** | 手机竖屏、桌面窄窗、手机横屏 |
+| `sm` | `600 ≤ 宽 < 840` | 小平板 |
 | `md` | `840 ≤ 宽 < 1200` | 平板横屏、小桌面窗口 |
 | `lg` | `≥ 1200` | 大桌面、宽屏平板 |
 
 ```dart
 class ResponsiveBreakpoints {
-  const ResponsiveBreakpoints({this.sm = 600, this.md = 840, this.lg = 1200});
+  const ResponsiveBreakpoints({
+    this.sm = 600,
+    this.md = 840,
+    this.lg = 1200,
+    this.compactHeight = 480,
+  });
   final double sm;
   final double md;
   final double lg;
+  final double compactHeight;
 }
 
-WidthBand resolveBand(double width, ResponsiveBreakpoints bp);
+WidthBand resolveBand(
+  double width,
+  ResponsiveBreakpoints bp, {
+  double height = double.infinity,
+});
 ```
 
 说明：
-- 宽度档只由宽度决定，不受平台和输入方式影响。
-- 阈值集中在配置里，页面禁止写死 `600 / 840 / 1200`。
+- 宽度档由宽度决定，另加**高度兜底**：`height < compactHeight`（默认 480）时无论多宽都落为 `xs`。手机横屏（如 915×412）宽度够但可用高度不足，应走单栏/上下排；`DeviceTier` 仍为 `mobile`，交互形态不变。
+- 阈值集中在配置里，页面禁止写死 `600 / 840 / 1200 / 480`。
 - 局部高度约束（播放页矮窗口、弹层最大高度）允许用 `LayoutBuilder` 约束驱动，不算裸断点比较。
 
 ---
@@ -117,6 +127,9 @@ packages/responsive_kit/
     adaptive_modal.dart          # showAdaptiveModal / Confirm / Selection / Panel
   lib/src/insets/
     adaptive_insets.dart         # AdaptiveInsets.bottom()
+    side_insets.dart             # MirroredSideInsets / SideSafeArea / sideInsetFor
+  lib/src/layout/
+    column_plan.dart             # ColumnPlan（纯函数列规划原型）
   lib/src/focus/
     focus_highlight.dart         # 键盘焦点环；TV 焦点扩展点
   test/                          # 框架自身单测
@@ -138,13 +151,14 @@ packages/responsive_kit/
 ```dart
 // 分级与断点
 DeviceTier resolveTier(TierInput input);
-WidthBand resolveBand(double width, ResponsiveBreakpoints bp);
+WidthBand resolveBand(double width, ResponsiveBreakpoints bp, {double height = double.infinity});
 
 // 上下文
 extension ResponsiveContext on BuildContext {
   DeviceTier get tier;
   WidthBand get band;
-  ResponsiveMetrics get metrics; // tier、band、width、shortestSide、orientation、textScale
+  WidthBand bandForSize(Size size);
+  ResponsiveMetrics get metrics; // tier、band、width、height、shortestSide、orientation、textScale
   bool get isMobile; bool get isTablet; bool get isDesktop; bool get isTv;
   bool get isWideLayout;         // band == md || band == lg
 }
@@ -160,13 +174,17 @@ AdaptiveGrid.columns(context);   // 按 band 取列数
 AdaptiveGrid.delegate(context);
 
 // 弹层（按 tier 分流）
-showAdaptiveModal<T>(...);
+showAdaptiveModal<T>(...);       // 支持 scrollable / forceDialog / mobileHeightFactor
 showAdaptiveConfirm<T>(...);
 showAdaptiveSelection<T>(...);
-showAdaptivePanel<T>(...);       // 长内容：右侧面板
+showAdaptivePanel<T>(...);       // 长内容：右侧面板；mobileHeightFactor 仅移动端 sheet 生效
 
 // 底部留白
 AdaptiveInsets.bottom(context);  // 宿主贡献项 + 安全区 + 末行缓冲
+
+// 横屏安全区镜像
+MirroredSideInsets(child: ...);  // 左右 inset 镜像为 max(left, right)
+sideInsetOf(context);            // 单侧应留的横向安全区
 
 // 焦点（键盘优先，TV 扩展点）
 FocusHighlight(child: ...);
@@ -215,8 +233,8 @@ FocusHighlight(child: ...);
 1. 页面层禁止做“我是桌面所以留侧栏”这类壳层决策；导航由壳层按 `tier` 渲染，宽度由壳层按 `band` 决定折叠。
 2. 超宽窗口的列表/表单必须用 `ContentFrame`；网格页铺满，不套限宽。
 3. 网格列数必须走 `AdaptiveGrid`，禁止写死 `crossAxisCount`。
-4. 底部留白必须走 `AdaptiveInsets.bottom(context)`，禁止写死常量；框架内部按“宿主声明的浮层贡献项 + 安全区 + 末行缓冲”累加，且每项贡献必须与实际组件高度一致（用测试锁定）。
-5. 弹层内禁止写死滚动容器高度（如 `SizedBox(height: 460)`）；高度由 `isScrollControlled` 或约束驱动。
+4. 底部留白必须走宿主封装 `pageBottomPadding(context, ref, hasNavigation: ...)`（内部调用框架 `computeBottomInset` / `AdaptiveInsets.bottom`），禁止写死常量；框架内部按“宿主声明的浮层贡献项 + 安全区 + 末行缓冲”累加，且每项贡献必须与实际组件高度一致（用测试锁定）。
+5. 弹层内禁止写死滚动容器高度（如 `SizedBox(height: 460)`）；高度由内容约束或 `mobileHeightFactor` 驱动（框架底部 sheet 恒为 `isScrollControlled: true`，不再向调用方暴露该参数）。
 6. 媒体网格列数映射为默认值，应用可通过 `ResponsiveConfig` 覆盖（例如 TV 预留 5 列）。
 
 ---
@@ -264,7 +282,7 @@ FocusHighlight(child: ...);
 ## 6. 弹层与表单约束
 
 1. 统一入口：`showAdaptiveModal`（表单/内容）、`showAdaptiveConfirm`（确认）、`showAdaptiveSelection`（单选）、`showAdaptivePanel`（长内容侧栏）；禁止页面直接调 `showDialog` / `showModalBottomSheet`。
-2. 弹层内容必须可滚动；mobile 底部 sheet 恒 `isScrollControlled: true`；禁止写死高度。
+2. 弹层内容必须可滚动；mobile 底部 sheet 恒 `isScrollControlled: true`；禁止写死高度。列表型弹层在移动端需要用比例限制高度时，用框架的 `mobileHeightFactor`（如评论列表 `AppLayout.mobileListSheetHeightFactor` = 0.72），不要自己包 `LayoutBuilder + SizedBox(height: maxHeight * 比例)`；桌面面板不受该参数影响。
 3. 输入框数量上限（按 `DeviceTier`）：
    - `mobile`：弹层内 ≤ 3；
    - `tablet` / `desktop`：弹层内 ≤ 5；
@@ -326,6 +344,12 @@ abstract final class AppLayout {
 
 页面禁止再写 76/208/400/460/320 等结构数字；确需新值先加 `AppLayout` 并登记文档。
 
+11. **动效令牌**：
+   - 显式动画的时长与曲线统一来自 `lib/shared/ui/motion.dart` 的 `AppMotion`：press 90 / quick 160 / standard 240 / emphasized 320 / sheetIn 320 / sheetOut 220；曲线 `standardCurve`（easeOutCubic）。
+   - 必须经 `AppMotion.of(context, duration)` 取时长；系统开启「减少动画」（`MediaQuery.disableAnimations`）时归零，循环动画用 `AppMotion.reduced(context)` 停在静止帧。
+   - 例外：用户可调的风格预设（`NavAnimationStyle` 5 档时长）、Toast 停留时长、歌词/进度/轮询等数据驱动时长不算动效令牌。
+   - 新增架构测试禁止在动画参数位置出现裸 `Duration(milliseconds:)` 字面量。
+
 ---
 
 ## 8. 共享组件契约
@@ -358,6 +382,7 @@ abstract final class AppLayout {
 2. **允许**按平台做能力分支（文件选择、分享、安全区、窗口控制、TV 检测），但必须封装在 `shared/platform/` 适配层，页面层不得直接出现 `Platform.is*`。
 3. 设备形态判断优先用 `DeviceTier`；只有真正与系统能力相关的才走平台适配器。
 4. TV 检测器接口先定义（`TvDetector`），v1 默认返回 false，后期接入 Android TV 时替换实现。
+5. **横屏安全区镜像**：应用根部用 `MirroredSideInsets` 把 `MediaQuery` 的左右系统 inset 镜像为 `max(left, right)`（iOS 横屏惯例），避免横屏挖孔/导航条只在一侧时居中内容偏移；页面层不自行处理横向 cutout，需要留边时用 `sideInsetOf(context)`。
 
 ---
 
@@ -385,7 +410,7 @@ abstract final class AppLayout {
 4. 弹层形态：各 `DeviceTier` 下 `showAdaptiveModal` 选中的呈现方式。
 5. `ResponsiveScope` 强制覆盖 `tier` / `band` 在测试中生效。
 
-应用层架构测试（`test/architecture/layer_rules_test.dart`）新增：
+应用层架构测试（`test/architecture/layer_rules_test.dart`、`test/architecture/ui_rules_test.dart`）新增：
 
 1. 页面层禁止裸 `MediaQuery` 尺寸比较。
 2. 页面层禁止直接 `Platform.is*`（白名单仅 `shared/platform/`）。
@@ -399,6 +424,8 @@ abstract final class AppLayout {
 10. 禁止 `SwitchListTile` / `CheckboxListTile`（设置行必须 `SettingsItem`）。
 11. 禁止 `ImageFiltered` / `BackdropFilter` 出现在共享组件与播放页背景之外。
 12. 禁止旧 `WindowClass` 在阶段 2 后被引用。
+13. 禁止在动画参数位置写裸 `Duration(milliseconds:)` 字面量（白名单：`shared/ui/motion.dart`、`shared/layout/nav_bar_capsule.dart`）（`ui_rules_test.dart`）。
+14. 弹层实现只允许出现在 `lib/shared/widgets/adaptive_dialog.dart` 与 `selection_sheet.dart`（薄封装，委托框架 `showAdaptive*`）（`ui_rules_test.dart`）。
 
 ---
 
@@ -413,8 +440,8 @@ abstract final class AppLayout {
 | `WindowClassBuilder` | `TierBuilder` / `BandBuilder` / `ResponsiveBuilder` |
 | `mediaGridColumns(windowClass)` | `AdaptiveGrid.columns(context)` |
 | `CenteredMaxWidth` | `ContentFrame` |
-| `showAppModal` / `showSelectionSheet` | `showAdaptiveModal` / `showAdaptiveSelection`（迁移期保留旧名薄封装） |
-| `pageBottomPadding` | `AdaptiveInsets.bottom(context)`（修正重复加 gap） |
+| `showAppModal` / `showAppConfirm` / `showSelectionSheet` / `showAppPanel` | 宿主薄封装，委托框架 `showAdaptiveModal` / `showAdaptiveConfirm` / `showAdaptiveSelection` / `showAdaptivePanel`；`showAppPanel` 自动按 tier 分流（桌面右侧面板 / 移动端底部 sheet / tv 居中对话框），调用方不再自行判断 tier；旧名 `showRightPanel` 保留为 `@Deprecated` 别名一个版本，之后删除 |
+| `pageBottomPadding` | `pageBottomPadding` 是宿主封装，公式收敛在框架 `computeBottomInset`；`AdaptiveInsets.bottom(context)` 留给不依赖 Riverpod 的场景 |
 | 播放页 `windowClass == expanded` 判断 | 分栏用 `context.band`（md/lg）；桌面交互用 `context.isDesktop` |
 
 **迁移原则**：旧名先保留别名，页面逐个替换；替换完删除旧 API 和旧测试。
@@ -451,3 +478,6 @@ abstract final class AppLayout {
 - [ ] 旧 `WindowClass` API 已在阶段 2 移除。（页面已无引用；`window_class.dart` 桥接文件与测试保留，待阶段 2 收尾删除）
 - [x] `flutter analyze` 零 issue，架构测试覆盖新增规则；`flutter test` 除既有 `test/proxy/concurrent_range_cache_test.dart` 并发用例失败外全绿。
 - [x] TV 分支在枚举与 switch 中完整存在；TV 实现项明确列为后期。
+- [x] `WidthBand` 高度降级（`height < 480` → `xs`）有单测；横屏镜像安全区接入根部并有单测。
+- [x] 动效统一走 `AppMotion`，响应系统「减少动画」；架构测试禁止裸时长字面量。
+- [x] 弹层入口收敛：`lib/` 内弹层实现只保留薄封装，调用方不再自行判断 `tier != mobile`。

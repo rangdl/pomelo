@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/settings/theme_mode.dart';
+import '../../../shared/ui/motion.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../../plugins/presentation/track_more.dart';
@@ -160,7 +161,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                               child: Hero(
                                 tag: playerCoverHeroTag,
                                 child: AnimatedSwitcher(
-                                  duration: const Duration(milliseconds: 300),
+                                  duration: AppMotion.of(
+                                    context,
+                                    AppMotion.emphasized,
+                                  ),
                                   child: CoverArt(
                                     key: ValueKey(artwork),
                                     artwork: artwork,
@@ -203,6 +207,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                         AppSpacing.xl,
                       ),
                       child: _buildControls(
+                        context,
                         item,
                         player,
                         mode,
@@ -229,6 +234,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
 
   /// 底部信息与控制区。
   Widget _buildControls(
+    BuildContext context,
     Track item,
     PlaybackOutput player,
     PlayMode mode,
@@ -250,7 +256,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
             Expanded(
               // 切歌时歌名交叉淡入淡出。
               child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 250),
+                duration: AppMotion.of(context, AppMotion.standard),
                 // 默认 Stack 居中对齐会把整块文字推到中间,这里改为左对齐。
                 layoutBuilder: (currentChild, previousChildren) => Stack(
                   alignment: Alignment.centerLeft,

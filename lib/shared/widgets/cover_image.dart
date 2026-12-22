@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../media/media_contract.dart';
+import '../ui/motion.dart';
 
 /// 统一网络封面：按显示尺寸解码 + 首帧淡入 + 内置占位。
 ///
@@ -78,6 +79,7 @@ class CoverImage extends StatelessWidget {
     if (!isRemoteHttpUrl(target)) return background;
 
     final dpr = MediaQuery.devicePixelRatioOf(context);
+    final fadeDuration = AppMotion.of(context, AppMotion.quick);
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -91,7 +93,7 @@ class CoverImage extends StatelessWidget {
             if (wasSynchronouslyLoaded) return child;
             return AnimatedOpacity(
               opacity: frame == null ? 0 : 1,
-              duration: const Duration(milliseconds: 180),
+              duration: fadeDuration,
               curve: Curves.easeOut,
               child: child,
             );

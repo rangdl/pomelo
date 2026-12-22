@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/models/comment.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/models/track_source.dart';
@@ -111,7 +110,6 @@ Future<void> showTrackInfoSheet(
   return showAppModal<void>(
     context: context,
     title: '歌曲详情',
-    isScrollControlled: true,
     body: (ctx) => _TrackInfoSheet(item: item),
   );
 }
@@ -294,26 +292,14 @@ Future<void> showTrackCommentsSheet(
   WidgetRef ref,
   Track item,
 ) {
-  // 桌面端从右侧滑出面板，移动端仍用底部弹层。
-  if (context.tier != DeviceTier.mobile) {
-    return showRightPanel<void>(
-      context: context,
-      title: '评论',
-      body: (ctx) => _CommentsSheet(item: item),
-    );
-  }
-  return showAppModal<void>(
+  // 统一走 showAppPanel：桌面右侧面板、移动端底部 sheet，由框架按 tier 分流。
+  // 移动端限制为可用高度的 72%（比例来自 AppLayout），不写死像素，
+  // 避免小屏溢出、大屏留白过多（规范 §6）。
+  return showAppPanel<void>(
     context: context,
     title: '评论',
-    isScrollControlled: true,
-    // 移动端底部弹层不做宽度限制；高度由可用约束驱动（72%），
-    // 不写死像素，避免小屏溢出、大屏留白过多（规范 §6）。
-    body: (ctx) => LayoutBuilder(
-      builder: (ctx, constraints) => SizedBox(
-        height: constraints.maxHeight * 0.72,
-        child: _CommentsSheet(item: item),
-      ),
-    ),
+    mobileHeightFactor: AppLayout.mobileListSheetHeightFactor,
+    body: (ctx) => _CommentsSheet(item: item),
   );
 }
 

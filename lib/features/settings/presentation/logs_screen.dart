@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../../shared/logging/app_logger.dart';
 import '../../../shared/platform/platform_capabilities.dart';
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
@@ -261,26 +262,28 @@ class _LogsScreenState extends ConsumerState<LogsScreen> {
                     title: '暂无日志',
                     message: '运行中出现错误或重要事件时，会自动记录在这里。',
                   )
-                : SelectionArea(
-                    child: ListView.separated(
-                      padding: EdgeInsets.fromLTRB(
-                        AppSpacing.page,
-                        AppSpacing.xs,
-                        AppSpacing.page,
-                        bottomInset,
-                      ),
-                      itemCount: reversed.length,
-                      separatorBuilder: (_, _) => Divider(
-                        height: 1,
-                        thickness: 0.5,
-                        color: scheme.outlineVariant.withValues(alpha: 0.4),
-                      ),
-                      itemBuilder: (context, index) => _LogTile(
-                        record: reversed[index],
-                        // 点链路标签可一键只显示这条链路。
-                        onTraceTap: (trace) => ref
-                            .read(logFilterProvider.notifier)
-                            .set(filter.copyWith(trace: trace)),
+                : ContentFrame(
+                    child: SelectionArea(
+                      child: ListView.separated(
+                        padding: EdgeInsets.fromLTRB(
+                          AppSpacing.page,
+                          AppSpacing.xs,
+                          AppSpacing.page,
+                          bottomInset,
+                        ),
+                        itemCount: reversed.length,
+                        separatorBuilder: (_, _) => Divider(
+                          height: 1,
+                          thickness: 0.5,
+                          color: scheme.outlineVariant.withValues(alpha: 0.4),
+                        ),
+                        itemBuilder: (context, index) => _LogTile(
+                          record: reversed[index],
+                          // 点链路标签可一键只显示这条链路。
+                          onTraceTap: (trace) => ref
+                              .read(logFilterProvider.notifier)
+                              .set(filter.copyWith(trace: trace)),
+                        ),
                       ),
                     ),
                   ),

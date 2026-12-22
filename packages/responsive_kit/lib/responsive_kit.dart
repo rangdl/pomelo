@@ -8,6 +8,8 @@ export 'src/config.dart';
 export 'src/context.dart';
 export 'src/focus/focus_highlight.dart';
 export 'src/insets/adaptive_insets.dart';
+export 'src/insets/side_insets.dart';
+export 'src/layout/column_plan.dart';
 export 'src/modals/adaptive_modal.dart';
 export 'src/scope.dart';
 export 'src/tier.dart';

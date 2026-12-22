@@ -13,6 +13,7 @@ class ResponsiveMetrics {
     required this.tier,
     required this.band,
     required this.width,
+    this.height = double.infinity,
     required this.shortestSide,
     required this.orientation,
     required this.textScale,
@@ -26,6 +27,9 @@ class ResponsiveMetrics {
 
   /// 窗口宽度（逻辑像素）。
   final double width;
+
+  /// 窗口高度（逻辑像素）；未提供时默认为 `double.infinity`。
+  final double height;
 
   /// 设备最短边（逻辑像素）。
   final double shortestSide;
@@ -43,19 +47,27 @@ class ResponsiveMetrics {
           other.tier == tier &&
           other.band == band &&
           other.width == width &&
+          other.height == height &&
           other.shortestSide == shortestSide &&
           other.orientation == orientation &&
           other.textScale == textScale;
 
   @override
-  int get hashCode =>
-      Object.hash(tier, band, width, shortestSide, orientation, textScale);
+  int get hashCode => Object.hash(
+    tier,
+    band,
+    width,
+    height,
+    shortestSide,
+    orientation,
+    textScale,
+  );
 
   @override
   String toString() =>
       'ResponsiveMetrics(tier: $tier, band: $band, width: $width, '
-      'shortestSide: $shortestSide, orientation: $orientation, '
-      'textScale: $textScale)';
+      'height: $height, shortestSide: $shortestSide, '
+      'orientation: $orientation, textScale: $textScale)';
 }
 
 /// 从 `BuildContext` 读取响应式度量。
@@ -80,8 +92,13 @@ extension ResponsiveContext on BuildContext {
           platform: platformClassOf(defaultTargetPlatform),
         ),
       ),
-      band: resolveBand(size.width, const ResponsiveBreakpoints()),
+      band: resolveBand(
+        size.width,
+        const ResponsiveBreakpoints(),
+        height: size.height,
+      ),
       width: size.width,
+      height: size.height,
       shortestSide: size.shortestSide,
       orientation: mq.orientation,
       textScale: mq.textScaler.scale(14) / 14,
@@ -109,6 +126,7 @@ extension ResponsiveContext on BuildContext {
 
   /// 按给定的局部宽度（如 `LayoutBuilder` 的约束宽度）落档。
   ///
+  /// 局部布局约束通常没有高度信息，因此这里只按宽度判定。
   /// 有 `ResponsiveScope.bandOverride` 时覆盖优先（测试强制指定）；
   /// 否则使用 scope 配置的断点，无 scope 用默认断点。
   WidthBand bandForWidth(double width) {
@@ -118,6 +136,21 @@ extension ResponsiveContext on BuildContext {
     return resolveBand(
       width,
       scope?.config.breakpoints ?? const ResponsiveBreakpoints(),
+    );
+  }
+
+  /// 按给定的窗口尺寸落档（同时考虑宽与高）。
+  ///
+  /// 与 [bandForWidth] 一致，尊重 `ResponsiveScope.bandOverride` 与
+  /// scope 配置的断点；无 scope 用默认断点。
+  WidthBand bandForSize(Size size) {
+    final scope = ResponsiveScope.maybeOf(this);
+    final override = scope?.bandOverride;
+    if (override != null) return override;
+    return resolveBand(
+      size.width,
+      scope?.config.breakpoints ?? const ResponsiveBreakpoints(),
+      height: size.height,
     );
   }
 }

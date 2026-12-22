@@ -2,7 +2,7 @@
 
 > 面向所有在本项目新增页面 / UI 组件的智能体与开发者。
 > 目标风格:以 uzn 1.7.0 截图(豆瓣首页、设置页)为参照的「Material 3 + iOS 分组列表 + 克制玻璃拟态」。
-> 布局与断点规则见 [ARCHITECTURE.md](ARCHITECTURE.md) 与 [docs/responsive-ui-spec.md](docs/responsive-ui-spec.md)（响应式 v3.1：`DeviceTier` 管交互、`WidthBand` 管布局），本文只管视觉。两份文档冲突时以本文为准。
+> 布局与断点规则见 [ARCHITECTURE.md](ARCHITECTURE.md) 与 [docs/responsive-ui-spec.md](docs/responsive-ui-spec.md)（响应式 v3.2：`DeviceTier` 管交互、`WidthBand` 管布局；动效令牌见 §0），本文只管视觉。两份文档冲突时以本文为准。
 >
 > **本文所有数值都有代码对应物,见 §0。改风格 = 改令牌/主题,不改页面。**
 
@@ -11,6 +11,7 @@
 | 关注点 | 唯一来源 |
 |---|---|
 | 间距 / 圆角 / 图标徽章 / 字号 | [tokens.dart](lib/shared/ui/tokens.dart)(`AppSpacing` / `AppRadius` / `AppIconBadge` / `AppText`) |
+| 动效时长与曲线 | [motion.dart](lib/shared/ui/motion.dart)(`AppMotion`)：press 90 / quick 160 / standard 240 / emphasized 320 / sheetIn 320 / sheetOut 220；经 `AppMotion.of(context, ...)` 响应「减少动画」 |
 | 主题色 seed / 组件主题(AppBar、Card、输入框、TabBar、按钮、弹层…) | [theme.dart](lib/app/theme.dart) + [theme_color.dart](lib/shared/settings/theme_color.dart) |
 | 分组列表组件 | [shared/widgets](lib/shared/widgets/widgets.dart)(`SectionHeader` / `GroupCard` / `SettingsItem` / `TrackTile` / `EmptyState` / `showSelectionSheet` / `PosterCard` / `mediaGridDelegate`) |
 | 断点与壳层 | [shared/layout](lib/shared/layout/window_class.dart) |
@@ -205,6 +206,7 @@ TopToast.error('保存失败：$e');    // 操作失败
 - 禁止用 `tertiary` / `secondary` 作为第二强调色。
 - 插件切换入口只放在标题栏左侧(`PluginPickerButton`),页面内不再重复放置。
 - 禁止 `MediaQuery` 裸尺寸比较;禁止 `Platform.isIOS ? …` 的视觉分支。
+- 禁止在动画参数位置写裸 `Duration(milliseconds:)` 字面量;统一用 `AppMotion` 令牌与 `AppMotion.of(context, ...)`(用户可调风格预设与数据驱动时长除外)。
 - 禁止图片拉伸:封面一律 `BoxFit.cover` + 圆角裁剪(直接用 `PosterCard`)。
 - 禁止复制 shared/widgets 里的组件副本到 feature 内;要改样式就改共享组件本身。
 

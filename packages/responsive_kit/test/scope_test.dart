@@ -128,4 +128,43 @@ void main() {
     expect(seenBand.single, WidthBand.md);
     expect(seenCombo.single, (DeviceTier.tablet, WidthBand.md));
   });
+
+  testWidgets('BandBuilder / ResponsiveBuilder 按窗口高度做降级', (tester) async {
+    tester.view.physicalSize = const Size(915, 412);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    late WidthBand bandFromBuilder;
+    late WidthBand bandFromResponsive;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ResponsiveScope(
+          child: Column(
+            children: [
+              SizedBox(
+                width: 915,
+                child: BandBuilder(
+                  builder: (context, band) {
+                    bandFromBuilder = band;
+                    return const SizedBox.shrink();
+                  },
+                ),
+              ),
+              SizedBox(
+                width: 915,
+                child: ResponsiveBuilder(
+                  builder: (context, tier, band) {
+                    bandFromResponsive = band;
+                    return const SizedBox.shrink();
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(bandFromBuilder, WidthBand.xs);
+    expect(bandFromResponsive, WidthBand.xs);
+  });
 }
