@@ -38,6 +38,9 @@
 #endif
 #if defined(_WIN32)
 #include <intrin.h>
+/* Pomelo: 不引入 <windows.h>（宏污染面太大），只声明 Win8+ kernel32 的
+ * 线程栈查询 API，供 update_stack_limit 把 JS 栈限制钳在 OS 栈之内。 */
+__declspec(dllimport) void __stdcall GetCurrentThreadStackLimits(uintptr_t *lowLimit, uintptr_t *highLimit);
 #endif
 #include <time.h>
 #include <math.h>
@@ -2742,6 +2745,23 @@ static void update_stack_limit(JSRuntime *rt)
         rt->stack_limit = 0; /* no limit */
     } else {
         rt->stack_limit = rt->stack_top - rt->stack_size;
+#if defined(_WIN32)
+        /* Pomelo: Windows 上 worker 是 Isolate.spawn 出的线程，OS 栈
+         * reserve 只有 1MB。limit = 锚点 − 预算 可能落到 OS 栈底之下，
+         * 那样深度检查永远不触发，JS 深递归会打穿进程栈——原生
+         * EXCEPTION_GUARD_PAGE，崩在当时执行的任意代码上（表现为
+         * quickjs / ucrt / 第三方 DLL 漂移）。这里把 limit 抬到 OS 栈底
+         * 之上留 64KB 余量，溢出改以 JS RangeError 抛出，由调用方
+         * try/catch 兜住。升级 quickjs 上游时按此逻辑重新应用。 */
+        {
+            uintptr_t os_low = 0, os_high = 0;
+            uintptr_t floor_limit;
+            GetCurrentThreadStackLimits(&os_low, &os_high);
+            floor_limit = os_low + 64 * 1024;
+            if (rt->stack_limit < floor_limit)
+                rt->stack_limit = floor_limit;
+        }
+#endif
     }
 #endif
 }
@@ -2757,6 +2777,7 @@ void JS_UpdateStackTop(JSRuntime *rt)
     rt->stack_top = js_get_stack_pointer();
     update_stack_limit(rt);
 }
+
 
 static inline bool is_strict_mode(JSContext *ctx)
 {

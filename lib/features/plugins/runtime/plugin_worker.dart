@@ -48,7 +48,9 @@ class PluginHost {
   /// 启动 worker 并完成握手。
   static Future<PluginHost> spawn({
     required String fetchPolyfill,
-    int stackSize = 1024 * 1024,
+    // 默认值与 PomeloPluginRuntime.create 一致：-1 = 按当前线程实际可用栈
+    // 自动推导预算（安全由 quickjs.c 的 update_stack_limit 钳制兜底）。
+    int stackSize = -1,
     int? memoryLimit,
     String appVersion = '',
     String os = 'android',
@@ -267,7 +269,7 @@ Future<void> pluginWorkerMain(Map<String, dynamic> message) async {
   final engine = _WorkerEngine(
     reply: reply,
     fetchPolyfill: '${message['fetchPolyfill'] ?? ''}',
-    stackSize: message['stackSize'] as int? ?? 1024 * 1024,
+    stackSize: message['stackSize'] as int? ?? -1,
     memoryLimit: message['memoryLimit'] as int?,
     appVersion: '${message['appVersion'] ?? ''}',
     os: '${message['os'] ?? 'android'}',

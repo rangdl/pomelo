@@ -29,6 +29,11 @@ class QuickJsRuntime2 extends JavascriptRuntime {
   Pointer<JSContext>? _ctx;
 
   /// Max stack size for quickjs.
+  ///
+  /// Pomelo: 正数是显式预算（字节）；0 表示不设上限（上游语义）；
+  /// **负数表示按当前线程实际可用栈自动推导**——Windows 上用
+  /// `GetCurrentThreadStackLimits` 读 OS 栈边界，减去 [_stackBudgetMargin]
+  /// 的余量；拿不到边界（非 Windows）时退回 1MB，行为与改动前一致。
   int stackSize;
 
   /// Max stack size for quickjs.
@@ -126,11 +131,43 @@ class QuickJsRuntime2 extends JavascriptRuntime {
       }
     }, timeout ?? 0, port);
     final stackSize = this.stackSize;
-    if (stackSize > 0) jsSetMaxStackSize(rt, stackSize);
+    if (stackSize > 0) {
+      jsSetMaxStackSize(rt, stackSize);
+    } else if (stackSize < 0) {
+      // Pomelo: 自动预算。插件 JS 与 Dart/FFI 共用当前线程的 OS 栈，
+      // 拍一个固定值（1MB/4MB）总有猜的成分；直接按真实可用栈推导，
+      // 拿不到边界就退回 1MB（与改动前一致，非 Windows 走这条）。
+      jsSetMaxStackSize(rt, _autoStackBudget() ?? 1024 * 1024);
+    }
     final memoryLimit = this.memoryLimit ?? 0;
     if (memoryLimit > 0) jsSetMemoryLimit(rt, memoryLimit);
     _rt = rt;
     _ctx = jsNewContext(rt);
+  }
+
+  /// 自动预算要扣掉的安全余量：留给「溢出报错」这段路径继续用栈
+  /// （抛 JS 异常、跨 FFI 回 Dart、拼错误信息都发生在 limit 之下）。
+  static const int _stackBudgetMargin = 1024 * 1024;
+
+  /// Pomelo: 按当前线程的 OS 栈边界推导 JS 栈预算；拿不到边界返回 null。
+  ///
+  /// 必须在本线程（真正执行 JS 的 worker isolate 线程）调用——别的线程
+  /// 的栈边界与它无关。目前只有 Windows 提供 `GetCurrentThreadStackLimits`，
+  /// 其他平台返回 null，由调用方退回固定 1MB。
+  static int? _autoStackBudget() {
+    final f = getCurrentThreadStackLimits;
+    if (f == null) return null;
+    final low = malloc<UintPtr>();
+    final high = malloc<UintPtr>();
+    try {
+      f(low, high);
+      if (high.value <= low.value) return null;
+      final budget = (high.value - low.value) - _stackBudgetMargin;
+      return budget > 0 ? budget : null;
+    } finally {
+      malloc.free(low);
+      malloc.free(high);
+    }
   }
 
   /// Free Runtime and Context which can be recreate when evaluate again.

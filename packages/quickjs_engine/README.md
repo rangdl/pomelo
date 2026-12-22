@@ -350,6 +350,41 @@ axios / fetch 只能靠自己的超时兜底，或者请求无声挂起。
 
 **升级时**：检查上游是否已修复该分支；若已修复，删除这段改动。
 
+### 2. Windows 栈限制钳制（`native/cxx/quickjs/quickjs.c`）
+
+**改了什么**：`update_stack_limit()` 在 Windows 下把 `stack_limit` 抬到
+线程 OS 栈底之上 64KB（`GetCurrentThreadStackLimits`，函数原型手写声明以
+避免引入 `<windows.h>`）；`stack_limit = 锚点 − 预算` 低于该值时取该值。
+
+**为什么**：worker 是 `Isolate.spawn` 出的线程，Windows 上 OS 栈 reserve
+只有 1MB，与 `stackSize`（1MB）同量级。锚点之上 Dart 已用几百 KB 时，
+`stack_limit` 会落到 OS 栈底之下——QuickJS 的深度检查永远不触发，JS 深
+递归直接打穿进程栈：原生 `EXCEPTION_GUARD_PAGE`，崩在当时执行的任意
+代码上（真机表现为 quickjs / ucrt / 第三方 DLL 之间漂移的闪退，曾导致
+歌词搜索弹窗必现崩溃）。钳制后溢出以 JS `RangeError` 抛出，由调用方
+try/catch 兜住。
+
+**升级时**：检查上游是否已给 `update_stack_limit` 加线程栈下界；若已
+修复，删除该段 `#if defined(_WIN32)` 块及顶部的 API 声明。
+
+### 3. 栈预算按实际可用栈推导（`lib/quickjs/quickjs_runtime2.dart`）
+
+**改了什么**：`QuickJsRuntime2.stackSize` 新增"负数 = 自动"语义（0 仍是
+上游的"不设上限"）。自动模式下 `_autoStackBudget()` 用
+`GetCurrentThreadStackLimits` 读**当前线程**的 OS 栈 reserve，减去 1MB
+安全余量作为预算；拿不到边界（非 Windows）返回 null，调用方退回固定 1MB，
+行为与改动前完全一致。
+
+**为什么**：插件 JS 与 Dart/FFI 共用同一根线程栈，而固定 1MB 预算与真实
+可用栈之间没有任何关系。实测咪咕插件的歌词搜索栈有 56 帧（业务只 6 层，
+其余是 Babel regenerator 机制帧），单帧可达上万字节，正好吃满 1MB 并抛
+`RangeError: Maximum call stack size exceeded`。配套改动是主仓库
+`windows/runner/CMakeLists.txt` 的 `/STACK:8388608`（把 worker 线程栈
+reserve 提到 8MB），两者合起来：栈够用、预算跟着真实栈走。
+
+**升级时**：若上游已支持从线程栈边界推导预算，删除 `_autoStackBudget()`
+与 `_stackBudgetMargin`，并把各调用点的默认值改回上游语义。
+
 ## Acknowledgements
 
 - [`flutter_js`][upstream] by Ábner Oliveira — the bridge architecture,

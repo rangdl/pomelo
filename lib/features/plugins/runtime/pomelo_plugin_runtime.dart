@@ -97,7 +97,14 @@ class PomeloPluginRuntime {
 
   /// 创建实例：拉取 fetch polyfill 后启动插件 worker。
   static Future<PomeloPluginRuntime> create({
-    int stackSize = 1024 * 1024,
+    // QuickJS 栈预算：默认 -1 = 按 worker 线程实际可用栈自动推导
+    // （Windows 读 OS 栈边界，扣 1MB 余量；非 Windows 退回 1MB）。
+    // 之所以不拍固定值：插件 JS 与 Dart/FFI 共用同一根线程栈，Babel 编译
+    // 产物单帧可达上万字节，固定 1MB 会在深调用链上刚好卡线（实测 56 帧
+    // 吃满 1MB，报 RangeError）。正数仍可按需显式指定（测试用）。
+    // 绝对安全由 quickjs.c 的 update_stack_limit 钳制兜底：limit 不低于
+    // OS 栈底 + 64KB，溢出以 JS RangeError 抛出，不打穿进程栈。
+    int stackSize = -1,
     int? memoryLimit = 64 * 1024 * 1024,
     String storageOwnerId = '',
     void Function(String tag, String message, {String level})? onLog,

@@ -269,6 +269,18 @@ final void Function(
             )>>('jsSetMaxStackSize')
     .asFunction();
 
+/// Pomelo: Windows 上读当前线程的 OS 栈边界（自动推导 JS 栈预算用）。
+final void Function(Pointer<UintPtr>, Pointer<UintPtr>)?
+getCurrentThreadStackLimits = Platform.isWindows
+    ? DynamicLibrary.open('kernel32.dll')
+          .lookup<
+              NativeFunction<
+                  Void Function(Pointer<UintPtr>, Pointer<UintPtr>)>>(
+            'GetCurrentThreadStackLimits',
+          )
+          .asFunction()
+    : null;
+
 /// DLLEXPORT void jsSetMemoryLimit(JSRuntime *rt, size_t limit);
 final void Function(
   Pointer<JSRuntime>,
