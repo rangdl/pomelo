@@ -14,6 +14,7 @@ import '../../../shared/settings/lyric_display_intent.dart';
 import '../../../shared/settings/loudness_normalization.dart';
 import '../../../shared/settings/nav_animation.dart';
 import '../../../shared/settings/nav_bar_style.dart';
+import '../../../shared/settings/offline_library.dart';
 import '../../../shared/settings/open_player_on_play.dart';
 import '../../../shared/settings/playback_resilience.dart';
 import '../../../shared/settings/reset_defaults.dart';
@@ -65,6 +66,8 @@ class SettingsResetService {
     _ref.read(circuitBreakerConfigProvider.notifier).resetToDefault();
     _ref.read(consecutiveFailureLimitProvider.notifier).resetToDefault();
     await _ref.read(fallbackChainsProvider.notifier).resetToDefault();
+    await _ref.read(offlineLibraryEnabledProvider.notifier).resetToDefault();
+    await _ref.read(localLibraryPathProvider.notifier).resetToDefault();
 
     // 字体：切回系统默认并删除字体键（含自定义字体的路径）。
     await _ref.read(appFontProvider.notifier).resetToDefault();

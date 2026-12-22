@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../layout/window_class.dart';
+import '../responsive/app_responsive.dart';
 import '../ui/tokens.dart';
 import 'selection_sheet.dart';
 import 'settings_item.dart';
@@ -35,7 +35,7 @@ class SettingsSelect<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final compact = context.windowClass == WindowClass.compact;
+    final compact = context.tier == DeviceTier.mobile;
     final scheme = Theme.of(context).colorScheme;
     final currentLabel = options
         .where((o) => o.value == current)

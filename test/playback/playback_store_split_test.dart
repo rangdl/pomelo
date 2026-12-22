@@ -1,21 +1,20 @@
-import 'dart:convert';
-
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pomelo/features/backup/data/library_backup_sections.dart';
 import 'package:pomelo/features/library/data/database.dart';
+import 'package:pomelo/features/library/data/track_library_repository.dart';
 import 'package:pomelo/features/playback/data/playback_store.dart';
 import 'package:pomelo/features/playback/domain/play_mode.dart';
 import 'package:pomelo/shared/models/track.dart';
 import 'package:pomelo/shared/models/track_source.dart';
 
-/// 播放快照拆表（`playback_queue` + `playback_cursors`）的回归。
+/// 播放快照拆表（`playback_queue_items` + `playback_cursors`）的回归。
 ///
 /// 拆表的动机：位置每秒变一次，而旧结构把整个队列序列化成一份 JSON，
 /// 每次位置变化都要重写几 MB 字符串。拆开后位置更新只写一行整数。
 ///
 /// 拆表的风险全在**兼容性**上，所以这里重点盯：
-/// 1. v2 旧行（`snapshots`）能被懒迁移接住；
+/// 1. 已入库曲目只存 `track_id`，未入库曲目存 `track_json`；
 /// 2. 备份包 JSON 形状不变，旧备份能恢复、新备份旧版本也能读；
 /// 3. 单条曲目损坏不会让整份恢复失败。
 void main() {
@@ -29,18 +28,6 @@ void main() {
     artists: const ['歌手'],
     trackSources: [TrackSource(id: id, pluginId: 'pm.demo', sourceKey: 'kg')],
   );
-
-  /// 按 v2 的老办法写一行 `snapshots`（整份 JSON）。
-  Future<void> writeLegacyRow(PlaybackSnapshot snapshot) async {
-    await db
-        .into(db.snapshots)
-        .insertOnConflictUpdate(
-          SnapshotsCompanion.insert(
-            kind: 'playback',
-            payload: jsonEncode(snapshot.toJson()),
-          ),
-        );
-  }
 
   group('读写往返', () {
     test('保存整份快照后能原样读回', () async {
@@ -62,6 +49,46 @@ void main() {
       expect(restored.duration, const Duration(minutes: 3));
     });
 
+    test('已入库曲目只写 track_id，未入库写 track_json', () async {
+      var saved = await db
+          .into(db.tracks)
+          .insert(
+            TracksCompanion.insert(
+              uid: 'uid-a',
+              title: '已入库',
+              createdAt: 0,
+              updatedAt: 0,
+            ),
+          );
+      final inLibrary = Track(
+        id: saved,
+        title: '已入库',
+        artists: const ['歌手'],
+        trackSources: const [
+          TrackSource(id: 'a', pluginId: 'pm.demo', sourceKey: 'kg'),
+        ],
+      );
+      await savePlaybackSnapshot(
+        PlaybackSnapshot(
+          queue: [inLibrary, track('b')],
+          index: 0,
+          mode: PlayMode.listLoop,
+        ),
+        database: db,
+      );
+      final rows = await (db.select(
+        db.playbackQueueItems,
+      )..orderBy([(r) => OrderingTerm.asc(r.position)])).get();
+      expect(rows[0].trackId, saved);
+      expect(rows[0].trackJson, isNull);
+      expect(rows[1].trackId, isNull);
+      expect(rows[1].trackJson, isNotNull);
+
+      final restored = await loadPlaybackSnapshot(database: db);
+      expect(restored, isNotNull);
+      expect(restored!.queue.map((t) => t.title), ['已入库', '曲目b']);
+    });
+
     test('队列顺序按 position 保持，不依赖插入顺序', () async {
       await savePlaybackQueue([
         track('a'),
@@ -74,9 +101,10 @@ void main() {
         mode: PlayMode.listLoop,
         database: db,
       );
-      // 打乱行的物理顺序：读取必须按 position 排。
-      await (db.update(db.playbackQueue)..where((r) => r.position.equals(0)))
-          .write(const PlaybackQueueCompanion(position: Value(9)));
+      // 打乱物理顺序：读取必须按 position 排。
+      await db.customStatement(
+        'UPDATE playback_queue_items SET position = 100 WHERE position = 0',
+      );
 
       final restored = await loadPlaybackSnapshot(database: db);
       expect(restored!.queue.map((t) => t.primarySource!.id), ['b', 'c', 'a']);
@@ -126,80 +154,6 @@ void main() {
     });
   });
 
-  group('旧格式兼容', () {
-    test('只有 v2 旧行时能读出来（懒迁移）', () async {
-      await writeLegacyRow(
-        PlaybackSnapshot(
-          queue: [track('old1'), track('old2')],
-          index: 1,
-          mode: PlayMode.listLoop,
-          position: const Duration(seconds: 7),
-          duration: const Duration(minutes: 2),
-        ),
-      );
-
-      final restored = await loadPlaybackSnapshot(database: db);
-      expect(restored, isNotNull);
-      expect(restored!.queue.map((t) => t.primarySource!.id), ['old1', 'old2']);
-      expect(restored.position, const Duration(seconds: 7));
-    });
-
-    test('懒迁移后新表真的有数据，第二次读不再依赖旧行', () async {
-      await writeLegacyRow(
-        PlaybackSnapshot(
-          queue: [track('a')],
-          index: 0,
-          mode: PlayMode.listLoop,
-          position: const Duration(seconds: 3),
-        ),
-      );
-      await loadPlaybackSnapshot(database: db);
-
-      // 删掉旧行，新表必须仍然完整。
-      await db.delete(db.snapshots).go();
-      final restored = await loadPlaybackSnapshot(database: db);
-      expect(restored, isNotNull);
-      expect(restored!.queue.single.primarySource!.id, 'a');
-      expect(restored.position, const Duration(seconds: 3));
-    });
-
-    test('旧行保留不删（回退旧版本仍能读到）', () async {
-      await writeLegacyRow(
-        PlaybackSnapshot(
-          queue: [track('a')],
-          index: 0,
-          mode: PlayMode.listLoop,
-        ),
-      );
-      await loadPlaybackSnapshot(database: db);
-      final row = await (db.select(
-        db.snapshots,
-      )..where((s) => s.kind.equals('playback'))).getSingleOrNull();
-      expect(row, isNotNull, reason: '迁移不能把旧数据变成不可回退');
-    });
-
-    test('新表已有数据时不看旧行（旧行只是留档）', () async {
-      await writeLegacyRow(
-        PlaybackSnapshot(
-          queue: [track('stale')],
-          index: 0,
-          mode: PlayMode.listLoop,
-        ),
-      );
-      await savePlaybackSnapshot(
-        PlaybackSnapshot(
-          queue: [track('live')],
-          index: 0,
-          mode: PlayMode.listLoop,
-        ),
-        database: db,
-      );
-
-      final restored = await loadPlaybackSnapshot(database: db);
-      expect(restored!.queue.single.primarySource!.id, 'live');
-    });
-  });
-
   group('损坏数据', () {
     test('单条曲目 JSON 损坏时跳过，其余仍能恢复', () async {
       await savePlaybackQueue([
@@ -213,8 +167,9 @@ void main() {
         mode: PlayMode.listLoop,
         database: db,
       );
-      await (db.update(db.playbackQueue)..where((r) => r.position.equals(1)))
-          .write(const PlaybackQueueCompanion(trackJson: Value('{坏数据')));
+      await (db.update(db.playbackQueueItems)
+            ..where((r) => r.position.equals(1)))
+          .write(const PlaybackQueueItemsCompanion(trackJson: Value('{坏数据')));
 
       final restored = await loadPlaybackSnapshot(database: db);
       expect(restored, isNotNull);
@@ -281,22 +236,6 @@ void main() {
       expect(roundTrip, payload);
     });
 
-    test('导入会同时写旧行，回退旧版本仍可读', () async {
-      final sections = LibraryBackupSections(db);
-      await sections.importPlayback(
-        PlaybackSnapshot(
-          queue: [track('a')],
-          index: 0,
-          mode: PlayMode.listLoop,
-        ).toJson(),
-      );
-      final row = await (db.select(
-        db.snapshots,
-      )..where((s) => s.kind.equals('playback'))).getSingleOrNull();
-      expect(row, isNotNull);
-      expect(jsonDecode(row!.payload)['queue'], isNotEmpty);
-    });
-
     test('损坏的备份 payload 不写入任何数据', () async {
       final sections = LibraryBackupSections(db);
       await sections.importPlayback({'queue': 'not a list'});
@@ -304,3 +243,8 @@ void main() {
     });
   });
 }
+
+/// 已入库曲目在队列里按 `track_id` 解析，需要能读回正常 Track。
+// ignore: unused_element
+Future<Track?> _loadById(LibraryDatabase db, int id) =>
+    TrackLibraryRepository(db).loadTrack(id);

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../shared/layout/window_class.dart';
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/settings/settings_store.dart';
 import '../../../shared/settings/tls_policy.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
@@ -82,7 +82,7 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
 
     return Scaffold(
       appBar: AppBar(title: const Text('WebDAV 备份')),
-      body: CenteredMaxWidth(
+      body: ContentFrame(
         child: ListView(
           padding: EdgeInsets.fromLTRB(
             AppSpacing.page,
@@ -147,17 +147,19 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
             const SectionHeader('安全'),
             GroupCard(
               children: [
-                SwitchListTile(
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.md,
+                SettingsItem(
+                  icon: Icons.lock_outline_rounded,
+                  title: '备份包含插件登录凭证',
+                  subtitle:
+                      '开启后，插件的登录令牌会随备份一起上传到远端。'
+                      '请确认你的 WebDAV 服务器可信；关闭则恢复后需重新登录。',
+                  showChevron: false,
+                  trailing: Switch(
+                    value: config.includeCredentials,
+                    onChanged: _busy
+                        ? null
+                        : (v) => _toggleIncludeCredentials(v),
                   ),
-                  title: const Text('备份包含插件登录凭证'),
-                  subtitle: const Text(
-                    '开启后，插件的登录令牌会随备份一起上传到远端。'
-                    '请确认你的 WebDAV 服务器可信；关闭则恢复后需重新登录。',
-                  ),
-                  value: config.includeCredentials,
-                  onChanged: _busy ? null : (v) => _toggleIncludeCredentials(v),
                 ),
               ],
             ),
@@ -236,20 +238,17 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
   }
 
   Widget _sectionSwitch(BackupSection section, bool selected) {
-    return SwitchListTile(
-      value: selected,
-      onChanged: _busy
-          ? null
-          : (v) => ref
-                .read(backupConfigProvider.notifier)
-                .toggleSection(section, v),
-      secondary: Icon(_sectionIcon(section)),
-      title: Text(
-        section.label,
-        style: const TextStyle(
-          fontWeight: FontWeight.w600,
-          fontSize: AppText.rowTitle,
-        ),
+    return SettingsItem(
+      icon: _sectionIcon(section),
+      title: section.label,
+      showChevron: false,
+      trailing: Switch(
+        value: selected,
+        onChanged: _busy
+            ? null
+            : (v) => ref
+                  .read(backupConfigProvider.notifier)
+                  .toggleSection(section, v),
       ),
     );
   }
@@ -513,14 +512,21 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('全选'),
-                  value: allSelected,
-                  tristate: picked.isNotEmpty && !allSelected,
-                  onChanged: (v) => setLocal(() {
+                SettingsItem(
+                  icon: Icons.select_all_rounded,
+                  title: '全选',
+                  showChevron: false,
+                  trailing: Checkbox(
+                    tristate: true,
+                    value: allSelected ? true : (picked.isEmpty ? false : null),
+                    onChanged: (v) => setLocal(() {
+                      picked.clear();
+                      if (v == true) picked.addAll(available);
+                    }),
+                  ),
+                  onTap: () => setLocal(() {
                     picked.clear();
-                    if (v == true) picked.addAll(available);
+                    if (!allSelected) picked.addAll(available);
                   }),
                 ),
                 const Divider(height: 1),
@@ -560,21 +566,24 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
         : count != null
         ? '$count 条'
         : null;
-    return CheckboxListTile(
-      contentPadding: EdgeInsets.zero,
-      secondary: Icon(_sectionIcon(section)),
-      title: Text(section.label),
-      subtitle: subtitle == null ? null : Text(subtitle),
-      value: picked.contains(section.key),
-      onChanged: available
-          ? (v) => setLocal(() {
-              if (v == true) {
-                picked.add(section.key);
-              } else {
-                picked.remove(section.key);
-              }
-            })
-          : null,
+    final checked = picked.contains(section.key);
+    void toggle() => setLocal(() {
+      if (checked) {
+        picked.remove(section.key);
+      } else {
+        picked.add(section.key);
+      }
+    });
+    return SettingsItem(
+      icon: _sectionIcon(section),
+      title: section.label,
+      subtitle: subtitle,
+      showChevron: false,
+      trailing: Checkbox(
+        value: checked,
+        onChanged: available ? (_) => toggle() : null,
+      ),
+      onTap: available ? toggle : null,
     );
   }
 

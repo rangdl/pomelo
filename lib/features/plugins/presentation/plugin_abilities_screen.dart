@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../shared/layout/window_class.dart';
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
@@ -79,7 +79,7 @@ class _PluginAbilitiesScreenState extends ConsumerState<PluginAbilitiesScreen> {
         actions: [
           if (_checking)
             const Padding(
-              padding: EdgeInsets.all(16),
+              padding: EdgeInsets.all(AppSpacing.lg),
               child: SizedBox(
                 width: 18,
                 height: 18,
@@ -95,7 +95,7 @@ class _PluginAbilitiesScreenState extends ConsumerState<PluginAbilitiesScreen> {
           const SizedBox(width: AppSpacing.xs),
         ],
       ),
-      body: CenteredMaxWidth(
+      body: ContentFrame(
         child: ListView(
           padding: EdgeInsets.fromLTRB(
             AppSpacing.page,

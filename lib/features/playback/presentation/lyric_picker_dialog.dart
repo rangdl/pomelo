@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../shared/layout/window_class.dart';
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/models/lyric_candidate.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/ui/tokens.dart';
+import '../../../shared/widgets/adaptive_dialog.dart';
+import '../../plugins/application/plugin_content_service.dart';
 import '../../plugins/domain/plugin_record.dart';
-import '../application/player_actions.dart';
 import 'playback_providers.dart';
 
 /// 「选择歌词」弹窗：手动搜索 + 多版本选择 + 实时预览。
@@ -34,9 +35,9 @@ import 'playback_providers.dart';
 /// 3. **预览走真实取词**，不是拿候选的标题糊弄——用户选的就是要看的
 ///    那份歌词，预览与最终结果必须是同一份数据。
 Future<void> showLyricPicker(BuildContext context, {required Track track}) {
-  return showDialog<void>(
+  // 走共享自适应入口：移动端底部可滚动弹层，桌面端居中对话框（规范 §6.1）。
+  return showAppCustomDialog<void>(
     context: context,
-    useRootNavigator: true,
     builder: (_) => LyricPickerDialog(track: track),
   );
 }
@@ -118,7 +119,7 @@ class _LyricPickerDialogState extends ConsumerState<LyricPickerDialog> {
 
   Future<void> _loadPlugins() async {
     final plugins = await ref
-        .read(playerActionsProvider)
+        .read(pluginContentServiceProvider)
         .listLyricSearchPlugins(widget.track);
     if (!mounted) return;
     setState(() {
@@ -136,7 +137,7 @@ class _LyricPickerDialogState extends ConsumerState<LyricPickerDialog> {
 
     try {
       final found = await ref
-          .read(playerActionsProvider)
+          .read(pluginContentServiceProvider)
           .searchLyricCandidates(
             widget.track,
             keyword: _keyword,
@@ -183,7 +184,7 @@ class _LyricPickerDialogState extends ConsumerState<LyricPickerDialog> {
 
     try {
       final doc = await ref
-          .read(playerActionsProvider)
+          .read(pluginContentServiceProvider)
           .fetchLyric(widget.track, pickedCandidate: candidate);
       if (!mounted || serial != _previewSerial) return;
       setState(() {
@@ -240,44 +241,49 @@ class _LyricPickerDialogState extends ConsumerState<LyricPickerDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final compact = context.windowClass == WindowClass.compact;
-    // 高度交给布局约束自己分配：Dialog 本身已经把可用高度算好，
-    // 这里再按屏幕尺寸算一遍既重复又违反「断点只从 window_class 来」。
+    final compact = context.tier == DeviceTier.mobile;
+    final content = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _header(),
+        Flexible(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.xl,
+              0,
+              AppSpacing.xl,
+              AppSpacing.md,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _searchBar(compact),
+                const SizedBox(height: AppSpacing.lg),
+                Flexible(child: compact ? _candidateListOnly() : _wideLayout()),
+              ],
+            ),
+          ),
+        ),
+        _footer(),
+      ],
+    );
+    // 移动端走底部弹层（可滚动，高度不写死，按约束上限收缩）；
+    // 桌面端保持居中对话框。高度交给布局约束，不按屏幕尺寸算断点。
+    if (compact) {
+      return LayoutBuilder(
+        builder: (context, constraints) => ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: constraints.maxHeight * 0.9),
+          child: content,
+        ),
+      );
+    }
     return Dialog(
-      insetPadding: compact
-          ? const EdgeInsets.all(AppSpacing.md)
-          : const EdgeInsets.all(AppSpacing.xl),
+      insetPadding: const EdgeInsets.all(AppSpacing.xl),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 800),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _header(),
-            Flexible(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.xl,
-                  0,
-                  AppSpacing.xl,
-                  AppSpacing.md,
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _searchBar(compact),
-                    const SizedBox(height: AppSpacing.lg),
-                    Flexible(
-                      child: compact ? _candidateListOnly() : _wideLayout(),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            _footer(),
-          ],
-        ),
+        child: content,
       ),
     );
   }
@@ -551,6 +557,7 @@ class _LyricPickerDialogState extends ConsumerState<LyricPickerDialog> {
         ),
       ),
       child: InkWell(
+        mouseCursor: AppInteraction.clickCursor,
         borderRadius: BorderRadius.circular(AppRadius.card),
         onTap: () {
           setState(() => _selectedKey = key);

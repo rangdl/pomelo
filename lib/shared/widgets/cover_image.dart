@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../media/media_contract.dart';
+import '../ui/motion.dart';
 
 /// 统一网络封面：按显示尺寸解码 + 首帧淡入 + 内置占位。
 ///
@@ -16,6 +17,7 @@ class CoverImage extends StatelessWidget {
     required this.decodeWidth,
     this.icon = Icons.music_note_rounded,
     this.iconSize = 20,
+    this.semanticLabel,
   });
 
   /// 原始封面地址（可能为空：为空时只显示占位）。
@@ -26,8 +28,22 @@ class CoverImage extends StatelessWidget {
   final IconData icon;
   final double iconSize;
 
+  /// 无障碍文案；为空时视为装饰封面，从语义树中排除。
+  final String? semanticLabel;
+
   @override
   Widget build(BuildContext context) {
+    final content = _buildContent(context);
+    final label = semanticLabel;
+    if (label == null) return ExcludeSemantics(child: content);
+    return Semantics(
+      image: true,
+      label: label,
+      child: ExcludeSemantics(child: content),
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final placeholder = Center(
       child: Icon(icon, size: iconSize, color: scheme.onSurfaceVariant),
@@ -63,6 +79,7 @@ class CoverImage extends StatelessWidget {
     if (!isRemoteHttpUrl(target)) return background;
 
     final dpr = MediaQuery.devicePixelRatioOf(context);
+    final fadeDuration = AppMotion.of(context, AppMotion.quick);
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -76,7 +93,7 @@ class CoverImage extends StatelessWidget {
             if (wasSynchronouslyLoaded) return child;
             return AnimatedOpacity(
               opacity: frame == null ? 0 : 1,
-              duration: const Duration(milliseconds: 180),
+              duration: fadeDuration,
               curve: Curves.easeOut,
               child: child,
             );
@@ -105,10 +122,16 @@ class CoverImage extends StatelessWidget {
 
 /// 圆形头像（歌手封面）复用同一套解码/淡入逻辑。
 class CoverAvatar extends StatelessWidget {
-  const CoverAvatar({super.key, required this.url, required this.size});
+  const CoverAvatar({
+    super.key,
+    required this.url,
+    required this.size,
+    this.semanticLabel,
+  });
 
   final String url;
   final double size;
+  final String? semanticLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -121,6 +144,7 @@ class CoverAvatar extends StatelessWidget {
           decodeWidth: size,
           icon: Icons.person_rounded,
           iconSize: size * 0.5,
+          semanticLabel: semanticLabel,
         ),
       ),
     );

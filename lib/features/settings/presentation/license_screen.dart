@@ -1,9 +1,9 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../shared/platform/platform_capabilities.dart';
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 
@@ -82,23 +82,25 @@ class _LicenseScreenState extends ConsumerState<LicenseScreen> {
             return const Center(child: Text('没有可显示的第三方许可'));
           }
           final packages = licenses.keys.toList();
-          return ListView.separated(
-            padding: EdgeInsets.fromLTRB(
-              AppSpacing.page,
-              AppSpacing.sm,
-              AppSpacing.page,
-              bottomInset,
+          return ContentFrame(
+            child: ListView.separated(
+              padding: EdgeInsets.fromLTRB(
+                AppSpacing.page,
+                AppSpacing.sm,
+                AppSpacing.page,
+                bottomInset,
+              ),
+              itemCount: packages.length,
+              separatorBuilder: (_, _) => Divider(
+                height: 1,
+                thickness: 0.5,
+                color: scheme.outlineVariant.withValues(alpha: 0.4),
+              ),
+              itemBuilder: (context, i) {
+                final name = packages[i];
+                return _LicenseTile(packageName: name, text: licenses[name]!);
+              },
             ),
-            itemCount: packages.length,
-            separatorBuilder: (_, _) => Divider(
-              height: 1,
-              thickness: 0.5,
-              color: scheme.outlineVariant.withValues(alpha: 0.4),
-            ),
-            itemBuilder: (context, i) {
-              final name = packages[i];
-              return _LicenseTile(packageName: name, text: licenses[name]!);
-            },
           );
         },
       ),
@@ -107,15 +109,16 @@ class _LicenseScreenState extends ConsumerState<LicenseScreen> {
 }
 
 /// 单个包的许可条目：包名 + 展开后的全文。
-class _LicenseTile extends StatelessWidget {
+class _LicenseTile extends ConsumerWidget {
   const _LicenseTile({required this.packageName, required this.text});
 
   final String packageName;
   final String text;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
+    final isIOS = ref.watch(platformCapabilitiesProvider).isIOS;
     return ExpansionTile(
       tilePadding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
       childrenPadding: EdgeInsets.only(
@@ -139,7 +142,7 @@ class _LicenseTile extends StatelessWidget {
               fontSize: AppText.compact,
               height: 1.5,
               color: scheme.onSurfaceVariant,
-              fontFamily: Platform.isIOS ? 'Menlo' : 'monospace',
+              fontFamily: isIOS ? 'Menlo' : 'monospace',
             ),
           ),
         ),

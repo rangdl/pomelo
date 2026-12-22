@@ -4,7 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../application/settings_reset_service.dart';
-import '../../../shared/layout/window_class.dart';
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
@@ -22,7 +22,7 @@ class SettingsScreen extends ConsumerWidget {
     // 底部留白统一由 pageBottomPadding 计算：跟随导航胶囊高度、计入安全区，
     // 并且只在实际显示浮层时才留空间。
     final bottomInset = pageBottomPadding(context, ref, hasNavigation: true);
-    return CenteredMaxWidth(
+    return ContentFrame(
       child: ListView(
         // 固定 PageStorageKey：底部留白随导航胶囊高度变化时会重建列表，
         // 没有 key 的话滚动位置会被丢掉（表现为「滑到底又跳回去」）。
@@ -56,6 +56,12 @@ class SettingsScreen extends ConsumerWidget {
                 onTap: () => context.push('/settings/stats'),
               ),
               SettingsItem(
+                icon: Icons.cast_rounded,
+                title: 'DLNA 设备',
+                subtitle: '发现局域网内的音箱、电视等投送设备',
+                onTap: () => context.push('/settings/dlna'),
+              ),
+              SettingsItem(
                 icon: Icons.settings_backup_restore_rounded,
                 title: '还原默认设置',
                 subtitle: '只重置外观与播放偏好，不动账号与备份配置',
@@ -84,6 +90,12 @@ class SettingsScreen extends ConsumerWidget {
                 title: '存储管理',
                 subtitle: '缓存占用、上限、数据目录与清理',
                 onTap: () => context.push('/settings/storage'),
+              ),
+              SettingsItem(
+                icon: Icons.dns_rounded,
+                title: '文件源',
+                subtitle: '本地目录、SMB、WebDAV、NFS 与 SFTP',
+                onTap: () => context.push('/settings/file-sources'),
               ),
               SettingsItem(
                 icon: Icons.backup_rounded,

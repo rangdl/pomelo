@@ -4,6 +4,7 @@ import '../../shared/models/track.dart';
 import '../ui/duration_fmt.dart';
 import '../ui/tokens.dart';
 import 'cover_image.dart';
+import 'focus_highlight.dart';
 
 /// 歌曲列表行:40×40 封面 + 标题 + 歌手。点击即播放,不带 chevron。
 ///
@@ -15,12 +16,20 @@ class TrackTile extends StatelessWidget {
     required this.item,
     this.trailing,
     this.onTap,
+    this.onLongPress,
+    this.onSecondaryTap,
     this.isPlaying = false,
   });
 
   final Track item;
   final Widget? trailing;
   final VoidCallback? onTap;
+
+  /// 长按（移动端菜单入口）与右键（桌面端菜单入口）。
+  ///
+  /// 菜单项由页面传入，[TrackTile] 自身不感知播放/收藏等业务能力。
+  final VoidCallback? onLongPress;
+  final GestureTapDownCallback? onSecondaryTap;
 
   /// 是否正在播放：标题高亮 + 封面角标，便于在一长串列表里找回当前曲。
   final bool isPlaying;
@@ -38,9 +47,10 @@ class TrackTile extends StatelessWidget {
       if (duration.isNotEmpty) duration,
     ].join(' · ');
 
-    return ListTile(
+    final tile = ListTile(
       selected: isPlaying,
       onTap: onTap,
+      onLongPress: onLongPress,
       leading: ClipRRect(
         borderRadius: AppRadius.badgeBorder,
         child: SizedBox(
@@ -59,7 +69,7 @@ class TrackTile extends StatelessWidget {
                   color: Colors.black45,
                   child: Icon(
                     Icons.graphic_eq_rounded,
-                    color: Colors.white,
+                    color: AppOverlay.onMediaHigh,
                     size: 20,
                   ),
                 ),
@@ -87,6 +97,16 @@ class TrackTile extends StatelessWidget {
         ),
       ),
       trailing: trailing,
+    );
+    final highlighted = AppFocusHighlight(
+      borderRadius: AppRadius.badge,
+      child: Semantics(value: isPlaying ? '正在播放' : null, child: tile),
+    );
+    if (onSecondaryTap == null) return highlighted;
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onSecondaryTapDown: onSecondaryTap,
+      child: highlighted,
     );
   }
 

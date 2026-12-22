@@ -1,3 +1,4 @@
+import 'plugin_definition.dart';
 import 'plugin_source.dart';
 
 /// 插件格式，安装探测时写入，之后只读。
@@ -263,6 +264,29 @@ class PluginRecord {
 
   /// 本插件能否提供播放链接。
   bool get canProvideMediaSource => supportedMethods.contains('getMediaSource');
+
+  /// 本插件是否声明了 `library` 能力（媒体服务器只读库同步，PM 2.1.0+）。
+  ///
+  /// 同时要求实际导出 `getLibrary*` 方法之一：老数据或未声明能力但导出了
+  /// 方法的插件，以实际导出的方法为准。
+  bool get supportsLibrary =>
+      capabilities.contains('library') ||
+      supportedMethods.any(
+        (m) => m.startsWith('getLibrary') && kPmMethods.contains(m),
+      );
+
+  /// 插件声明的 API 版本是否被当前宿主兼容（major 一致且 minor 不高于宿主）。
+  ///
+  /// 无法解析的版本号返回 false（老的非 PM 插件不参与此判断，见 [isPm]）。
+  bool get isApiVersionSupported {
+    final version = apiVersion?.trim() ?? '';
+    final parts = version.split('.').map(int.tryParse).toList();
+    if (parts.length != 3 || parts.any((p) => p == null)) return false;
+    final host = kPmApiVersion.split('.').map(int.parse).toList();
+    if (parts[0] != host[0]) return false;
+    if (parts[1]! > host[1]) return false;
+    return true;
+  }
 
   /// 是否有待处理的更新。
   bool get hasUpdate => updateLog != null && updateLog!.isNotEmpty;

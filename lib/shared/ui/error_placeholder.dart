@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../logging/app_logger.dart';
+import 'tokens.dart';
 
 /// 安装 release 下的 widget 错误占位。
 ///
@@ -59,7 +60,7 @@ class _ErrorPlaceholder extends StatelessWidget {
     return Directionality(
       textDirection: TextDirection.ltr,
       child: ColoredBox(
-        color: const Color(0xFF2A1F1F),
+        color: AppErrorPlaceholder.background,
         child: Center(
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -69,14 +70,14 @@ class _ErrorPlaceholder extends StatelessWidget {
                 const Icon(
                   Icons.error_outline,
                   size: 32,
-                  color: Color(0xFFE8A0A0),
+                  color: AppErrorPlaceholder.icon,
                 ),
                 const SizedBox(height: 8),
                 const Text(
                   '这块内容渲染失败了',
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                    color: Color(0xFFF0E0E0),
+                    color: AppErrorPlaceholder.title,
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
                   ),
@@ -88,7 +89,7 @@ class _ErrorPlaceholder extends StatelessWidget {
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    color: Color(0xFFB89A9A),
+                    color: AppErrorPlaceholder.message,
                     fontSize: 12,
                   ),
                 ),
@@ -96,7 +97,10 @@ class _ErrorPlaceholder extends StatelessWidget {
                 const Text(
                   '详细原因见「设置 → 运行日志」',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: Color(0xFF8C7A7A), fontSize: 11),
+                  style: TextStyle(
+                    color: AppErrorPlaceholder.detail,
+                    fontSize: 11,
+                  ),
                 ),
               ],
             ),

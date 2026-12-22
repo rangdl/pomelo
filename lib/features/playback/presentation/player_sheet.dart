@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../shared/ui/motion.dart';
+import '../../../shared/ui/tokens.dart';
 import 'player_screen.dart';
 
 /// 以「从底部滑入、可下滑关闭」的全屏层打开播放页。
@@ -25,7 +27,7 @@ class _PlayerPageRoute extends PageRoute<void> {
   bool get opaque => false;
 
   @override
-  Color? get barrierColor => Colors.black.withValues(alpha: 0.28);
+  Color? get barrierColor => AppOverlay.scrim;
 
   @override
   String? get barrierLabel => null;
@@ -34,7 +36,7 @@ class _PlayerPageRoute extends PageRoute<void> {
   bool get barrierDismissible => false;
 
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 320);
+  Duration get transitionDuration => AppMotion.emphasized;
 
   @override
   bool get maintainState => true;
@@ -55,11 +57,13 @@ class _PlayerPageRoute extends PageRoute<void> {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
+    // 系统开启「减少动画」时直接呈现终态，跳过滑入动画。
+    if (AppMotion.reduced(context)) return child;
     // 从底部滑入。
-    final slide = Tween<Offset>(
-      begin: const Offset(0, 1),
-      end: Offset.zero,
-    ).animate(CurvedAnimation(parent: animation, curve: Curves.easeOutCubic));
+    final slide = Tween<Offset>(begin: const Offset(0, 1), end: Offset.zero)
+        .animate(
+          CurvedAnimation(parent: animation, curve: AppMotion.standardCurve),
+        );
     return SlideTransition(position: slide, child: child);
   }
 }

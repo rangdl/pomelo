@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../shared/layout/window_class.dart';
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/models/media_item.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
@@ -126,7 +126,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
     });
     unawaited(ref.read(searchHistoryProvider.notifier).add(q));
     await ref
-        .read(playerActionsProvider)
+        .read(searchResultsProvider.notifier)
         .search(plugin, q, page: 1, type: _type);
   }
 
@@ -138,9 +138,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
       _query = '';
       _page = 1;
     });
-    ref
-        .read(searchResultsProvider.notifier)
-        .set(const AsyncValue.data(<Object>[]));
+    ref.read(searchResultsProvider.notifier).reset();
     if (_controller.text.trim().isNotEmpty) _search();
   }
 
@@ -156,7 +154,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
     setState(() => _loadingMore = true);
     final next = _page + 1;
     await ref
-        .read(playerActionsProvider)
+        .read(searchResultsProvider.notifier)
         .search(plugin, _query, page: next, type: _type);
     if (mounted) {
       setState(() {
@@ -168,9 +166,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
 
   void _clearQuery() {
     _controller.clear();
-    ref
-        .read(searchResultsProvider.notifier)
-        .set(const AsyncValue.data(<Object>[]));
+    ref.read(searchResultsProvider.notifier).reset();
     setState(() {
       _query = '';
       _page = 1;
@@ -198,7 +194,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
     _ensureTypeSupported(current);
     final types = _typesFor(current);
 
-    return CenteredMaxWidth(
+    return ContentFrame(
       child: Column(
         children: [
           Padding(
@@ -338,7 +334,10 @@ class _SearchViewState extends ConsumerState<SearchView> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: const EdgeInsets.only(top: 6, right: AppSpacing.xs),
+            padding: const EdgeInsets.only(
+              top: AppSpacing.xs,
+              right: AppSpacing.xs,
+            ),
             child: Icon(
               Icons.history_rounded,
               size: 16,
@@ -347,12 +346,15 @@ class _SearchViewState extends ConsumerState<SearchView> {
           ),
           Expanded(
             child: Wrap(
-              spacing: 6,
+              spacing: AppSpacing.xs,
               runSpacing: 2,
               children: [
                 for (final q in history)
                   InputChip(
-                    label: Text(q, style: const TextStyle(fontSize: 12)),
+                    label: Text(
+                      q,
+                      style: const TextStyle(fontSize: AppText.compact),
+                    ),
                     visualDensity: VisualDensity.compact,
                     onPressed: () {
                       _controller.text = q;
@@ -381,7 +383,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
       onNotification: (notification) {
         if (notification.metrics.extentAfter < 400 &&
             !_loadingMore &&
-            ref.read(playerActionsProvider).searchHasMore) {
+            ref.read(searchResultsProvider.notifier).hasMore) {
           _loadMore();
         }
         return false;
@@ -465,7 +467,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
   }
 
   Widget _loadMoreFooter() {
-    if (!ref.read(playerActionsProvider).searchHasMore) {
+    if (!ref.read(searchResultsProvider.notifier).hasMore) {
       return const SizedBox.shrink();
     }
     return Center(
@@ -521,6 +523,7 @@ class _TypeTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return InkWell(
+      mouseCursor: AppInteraction.clickCursor,
       borderRadius: AppRadius.badgeBorder,
       onTap: onTap,
       child: Padding(

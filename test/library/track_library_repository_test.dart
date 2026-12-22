@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pomelo/features/backup/data/library_backup_sections.dart';
 import 'package:pomelo/features/library/data/database.dart';
 import 'package:pomelo/features/library/data/track_library_repository.dart';
-import 'package:pomelo/features/plugins/compat/track_matcher.dart';
+import 'package:pomelo/features/library/domain/matcher.dart';
 import 'package:pomelo/shared/models/track.dart';
 import 'package:pomelo/shared/models/track_source.dart';
 
@@ -363,11 +363,82 @@ void main() {
           .into(db.trackVariants)
           .insert(
             TrackVariantsCompanion.insert(
-              sourcePk: sourceRow.id,
+              sourceId: sourceRow.id,
               qualityKey: kQuality320k,
             ),
           ),
       throwsA(anything),
+    );
+  });
+
+  test('追加本地来源：排在末尾、不改变首选来源与 identity', () async {
+    final saved = await repo.save(
+      track(pluginId: 'pm.kugou', sourceKey: 'kg', sourceId: 'abc'),
+    );
+    final trackId = saved.track.id!;
+
+    expect(
+      await repo.attachLocalSource(
+        trackId,
+        pluginId: 'local',
+        sourceId: '/music/晴天.flac',
+      ),
+      isTrue,
+    );
+    final loaded = await repo.loadTrack(trackId);
+    expect(loaded!.primarySource!.identity, 'kg:abc');
+    expect(loaded.trackSources.length, 2);
+    expect(loaded.trackSources.last.pluginId, 'local');
+    expect(loaded.trackSources.last.id, '/music/晴天.flac');
+    expect(loaded.sourceOfPlugin('local')?.id, '/music/晴天.flac');
+  });
+
+  test('重复追加本地来源：更新路径，不重复插入', () async {
+    final saved = await repo.save(
+      track(pluginId: 'pm.kugou', sourceKey: 'kg', sourceId: 'abc'),
+    );
+    final trackId = saved.track.id!;
+    await repo.attachLocalSource(
+      trackId,
+      pluginId: 'local',
+      sourceId: '/music/a.flac',
+    );
+    await repo.attachLocalSource(
+      trackId,
+      pluginId: 'local',
+      sourceId: '/music/b.flac',
+    );
+    final loaded = await repo.loadTrack(trackId);
+    expect(loaded!.trackSources.length, 2);
+    expect(loaded.sourceOfPlugin('local')?.id, '/music/b.flac');
+  });
+
+  test('本地来源不能通过 selectSource 置顶（不改变 identity）', () async {
+    final saved = await repo.save(
+      track(pluginId: 'pm.kugou', sourceKey: 'kg', sourceId: 'abc'),
+    );
+    final trackId = saved.track.id!;
+    await repo.attachLocalSource(
+      trackId,
+      pluginId: 'local',
+      sourceId: '/music/晴天.flac',
+    );
+    final loaded = await repo.loadTrack(trackId);
+    final localIdentity = loaded!.sourceOfPlugin('local')!.identity;
+
+    expect(await repo.selectSource(trackId, localIdentity), isFalse);
+    final after = await repo.loadTrack(trackId);
+    expect(after!.primarySource!.identity, 'kg:abc');
+  });
+
+  test('attachLocalSource 对不存在的曲目返回 false', () async {
+    expect(
+      await repo.attachLocalSource(
+        9999,
+        pluginId: 'local',
+        sourceId: '/music/x.flac',
+      ),
+      isFalse,
     );
   });
 

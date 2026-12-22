@@ -90,7 +90,7 @@ void main() {
   testWidgets('探测成功后开关可用', (tester) async {
     await tester.pumpWidget(wrap());
     await tester.pumpAndSettle();
-    final sw = tester.widget<SwitchListTile>(find.byType(SwitchListTile));
+    final sw = tester.widget<Switch>(find.byType(Switch));
     expect(sw.onChanged, isNotNull);
     expect(find.text('启用均衡器'), findsOneWidget);
   });
@@ -100,7 +100,7 @@ void main() {
     await tester.pumpWidget(wrap());
     await tester.pumpAndSettle();
 
-    final sw = tester.widget<SwitchListTile>(find.byType(SwitchListTile));
+    final sw = tester.widget<Switch>(find.byType(Switch));
     expect(sw.onChanged, isNull);
     expect(find.textContaining('不支持均衡器'), findsOneWidget);
   });
@@ -137,7 +137,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(SwitchListTile));
+    await tester.tap(find.byType(Switch));
     await tester.pumpAndSettle();
 
     expect(backend.applyCount, greaterThanOrEqualTo(1));

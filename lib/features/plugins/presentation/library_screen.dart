@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../shared/layout/window_class.dart';
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
@@ -142,7 +142,7 @@ class _SongList extends ConsumerWidget {
                 : '播放过的歌曲会出现在这里。',
           );
         }
-        return CenteredMaxWidth(
+        return ContentFrame(
           child: ListView(
             // 一级页面：底部同时有播放胶囊与导航胶囊。
             padding: EdgeInsets.fromLTRB(
@@ -159,6 +159,14 @@ class _SongList extends ConsumerWidget {
                     TrackTile(
                       item: item,
                       trailing: TrackMoreButton(item: item),
+                      onSecondaryTap: (details) => showTrackContextMenu(
+                        context,
+                        ref,
+                        item,
+                        position: details.globalPosition,
+                      ),
+                      onLongPress: () =>
+                          showTrackContextMenu(context, ref, item),
                       onTap: () async {
                         try {
                           await ref

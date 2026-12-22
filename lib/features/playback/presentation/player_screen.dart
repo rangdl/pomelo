@@ -1,14 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../shared/layout/window_class.dart';
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/settings/theme_mode.dart';
+import '../../../shared/ui/motion.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../../plugins/presentation/track_more.dart';
 import '../application/player_actions.dart';
-import '../data/audio_player_service.dart';
+import '../domain/playback_output.dart';
 import '../domain/play_mode.dart';
 import 'desktop_player_layout.dart';
 import 'lyric_scroll_view.dart';
@@ -50,7 +51,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   @override
   Widget build(BuildContext context) {
     final item = ref.watch(nowPlayingProvider);
-    final player = ref.watch(audioPlayerProvider);
+    final player = ref.watch(playbackOutputProvider);
     final mode = ref.watch(playModeProvider);
     // 提到顶层：顶部栏的「更多」与歌名行的控制都要用它判断忙碌态。
     final stage = ref.watch(playbackStageProvider);
@@ -68,7 +69,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     final quality = ref.watch(audioQualityProvider).label;
 
     // 桌面端（宽屏）用「左封面 + 右歌词 + 底部控制条」的横向布局。
-    if (context.windowClass == WindowClass.expanded) {
+    if (context.band == WidthBand.md || context.band == WidthBand.lg) {
       return Scaffold(
         backgroundColor: Colors.black,
         body: Stack(
@@ -118,7 +119,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                           onPressed: () => Navigator.of(context).maybePop(),
                           icon: const Icon(
                             Icons.keyboard_arrow_down_rounded,
-                            color: Colors.white,
+                            color: AppOverlay.onMediaHigh,
                             size: 30,
                           ),
                         ),
@@ -133,7 +134,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                           ),
                           icon: const Icon(
                             Icons.more_horiz_rounded,
-                            color: Colors.white,
+                            color: AppOverlay.onMediaHigh,
                             size: 28,
                           ),
                         ),
@@ -160,7 +161,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                               child: Hero(
                                 tag: playerCoverHeroTag,
                                 child: AnimatedSwitcher(
-                                  duration: const Duration(milliseconds: 300),
+                                  duration: AppMotion.of(
+                                    context,
+                                    AppMotion.emphasized,
+                                  ),
                                   child: CoverArt(
                                     key: ValueKey(artwork),
                                     artwork: artwork,
@@ -203,6 +207,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                         AppSpacing.xl,
                       ),
                       child: _buildControls(
+                        context,
                         item,
                         player,
                         mode,
@@ -222,10 +227,16 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     );
   }
 
+  static String _statusLabel(PlaybackOutput player, PlaybackStage stage) {
+    if (player.isRemote) return '正在投送到 ${player.remoteName ?? '远端设备'}';
+    return stage.label;
+  }
+
   /// 底部信息与控制区。
   Widget _buildControls(
+    BuildContext context,
     Track item,
-    AudioPlayerService player,
+    PlaybackOutput player,
     PlayMode mode,
     String title,
     String artist,
@@ -245,7 +256,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
             Expanded(
               // 切歌时歌名交叉淡入淡出。
               child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 250),
+                duration: AppMotion.of(context, AppMotion.standard),
                 // 默认 Stack 居中对齐会把整块文字推到中间,这里改为左对齐。
                 layoutBuilder: (currentChild, previousChildren) => Stack(
                   alignment: Alignment.centerLeft,
@@ -259,7 +270,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                     style: const TextStyle(
                       fontSize: AppText.displayTitle,
                       fontWeight: FontWeight.w700,
-                      color: Colors.white,
+                      color: AppOverlay.onMediaHigh,
                     ),
                   ),
                 ),
@@ -273,7 +284,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                 onPressed: () => showTrackCommentsSheet(context, ref, item),
                 icon: const Icon(
                   Icons.chat_bubble_outline_rounded,
-                  color: Colors.white,
+                  color: AppOverlay.onMediaHigh,
                   size: 24,
                 ),
               ),
@@ -287,19 +298,20 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         // 空闲时那 16 的高度就是间距，不会多出一截空白。
         SizedBox(
           height: _stageLineHeight,
+          // 投送时优先展示远端设备名；否则展示取链阶段文案。
           // preparing 的 label 为空：它只是进度通道占位，不该在界面上
           // 留一个空的 Text 节点。
-          child: stage.label.isEmpty
+          child: _statusLabel(player, stage).isEmpty
               ? null
               : Align(
                   alignment: Alignment.centerLeft,
                   child: Text(
-                    stage.label,
+                    _statusLabel(player, stage),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontSize: AppText.rowSubtitle,
-                      color: Colors.white70,
+                      color: AppOverlay.onMediaMedium,
                     ),
                   ),
                 ),
@@ -322,7 +334,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
             PlayModeButton(mode: mode),
             IconButton(
               iconSize: 38,
-              color: Colors.white,
+              color: AppOverlay.onMediaHigh,
+              tooltip: '上一首',
               onPressed: () =>
                   ref.read(playerActionsProvider).skip(next: false),
               icon: const Icon(Icons.skip_previous_rounded),
@@ -330,14 +343,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
             PlayPauseButton(player: player),
             IconButton(
               iconSize: 38,
-              color: Colors.white,
+              color: AppOverlay.onMediaHigh,
+              tooltip: '下一首',
               onPressed: () => ref.read(playerActionsProvider).skip(next: true),
               icon: const Icon(Icons.skip_next_rounded),
             ),
             // 播放队列：与左侧的播放模式按钮对称，音量已收进右上角菜单。
             IconButton(
               iconSize: 24,
-              color: Colors.white70,
+              color: AppOverlay.onMediaMedium,
               tooltip: '播放队列',
               onPressed: () => showPlayQueue(context),
               icon: const Icon(Icons.queue_music_rounded),

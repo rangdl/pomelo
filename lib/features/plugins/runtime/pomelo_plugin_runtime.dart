@@ -1118,3 +1118,95 @@ class PomeloPluginRuntime {
     await _host.close();
   }
 }
+
+/// 媒体库只读能力（PM 2.1.0 `library` 组）的宿主侧包装。
+///
+/// 独立成 extension 是为了不把主运行时类继续撑大；所有方法都只对 PM 插件
+/// 有意义，非 PM 插件调用会抛 [UnsupportedError]。
+extension PomeloPluginLibraryMethods on PomeloPluginRuntime {
+  /// 发现媒体库根（同时充当连通性/凭据检查）。
+  Future<List<Map<String, dynamic>>> getLibraryRoots() async {
+    if (!isPm) throw UnsupportedError('只有 PM 插件支持 library 能力');
+    final result = await invoke('getLibraryRoots', [
+      <String, dynamic>{},
+    ], timeout: const Duration(seconds: 30));
+    return _libraryMaps(result);
+  }
+
+  /// 分页拉取媒体库曲目。
+  Future<({List<Map<String, dynamic>> data, bool isEnd})> getLibraryTracks({
+    String? rootId,
+    int page = 1,
+    int? since,
+  }) async {
+    if (!isPm) throw UnsupportedError('只有 PM 插件支持 library 能力');
+    final result = await invoke('getLibraryTracks', [
+      <String, dynamic>{
+        if (rootId != null && rootId.isNotEmpty) 'rootId': rootId,
+        'page': page,
+        'since': ?since,
+      },
+    ], timeout: const Duration(seconds: 60));
+    return _libraryPage(result);
+  }
+
+  /// 获取专辑封面地址（带鉴权头/过期时间）；取不到返回 null。
+  Future<MediaSource?> getLibraryAlbumArtwork(String albumId) async {
+    if (!isPm) throw UnsupportedError('只有 PM 插件支持 library 能力');
+    if (albumId.trim().isEmpty) return null;
+    final result = await invoke('getLibraryAlbumArtwork', [
+      <String, dynamic>{'albumId': albumId},
+    ], timeout: const Duration(seconds: 30));
+    return mediaSourceFromPlugin(result);
+  }
+
+  /// 拉取服务器歌单摘要（只读）。
+  Future<List<Map<String, dynamic>>> getLibraryPlaylists() async {
+    if (!isPm) throw UnsupportedError('只有 PM 插件支持 library 能力');
+    final result = await invoke('getLibraryPlaylists', [
+      <String, dynamic>{},
+    ], timeout: const Duration(seconds: 30));
+    return _libraryMaps(result);
+  }
+
+  /// 拉取服务器歌单曲目（只读）。
+  Future<({List<Map<String, dynamic>> data, bool isEnd})> getLibraryPlaylist(
+    String playlistId, {
+    int page = 1,
+  }) async {
+    if (!isPm) throw UnsupportedError('只有 PM 插件支持 library 能力');
+    final result = await invoke('getLibraryPlaylist', [
+      <String, dynamic>{'playlistId': playlistId, 'page': page},
+    ], timeout: const Duration(seconds: 60));
+    return _libraryPage(result);
+  }
+}
+
+List<Map<String, dynamic>> _libraryMaps(dynamic result) {
+  if (result is List) {
+    return [
+      for (final item in result)
+        if (item is Map) Map<String, dynamic>.from(item),
+    ];
+  }
+  if (result is Map && result['items'] is List) {
+    return _libraryMaps(result['items']);
+  }
+  return const <Map<String, dynamic>>[];
+}
+
+({List<Map<String, dynamic>> data, bool isEnd}) _libraryPage(dynamic result) {
+  if (result is Map) {
+    final items = result['items'];
+    return (
+      data: items is List
+          ? _libraryMaps(items)
+          : const <Map<String, dynamic>>[],
+      isEnd: result['hasMore'] != true,
+    );
+  }
+  if (result is List) {
+    return (data: _libraryMaps(result), isEnd: true);
+  }
+  return (data: const <Map<String, dynamic>>[], isEnd: true);
+}

@@ -1,200 +1,178 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:pomelo/shared/layout/window_class.dart';
+import 'package:responsive_kit/responsive_kit.dart';
 import 'package:pomelo/shared/ui/page_bottom_inset.dart';
 import 'package:pomelo/shared/ui/tokens.dart';
 
-/// 底部留白必须随导航胶囊高度变化，且只在真正显示浮层时留空间。
-///
-/// 之前各页面各写各的：多数写死 150，日志页用 16，导致有的页面底部一大片
-/// 空白、有的最后一行滚不出来。这里钉住统一后的规则。
+/// 底部留白由浮层**实测高度**驱动：只在真正显示浮层时留空间，
+/// 间距只加一次，且宽屏没有底部导航胶囊时不计导航高度。
 ///
 /// 安全区**必须计入**：留白是相对屏幕底部算的，浮层（含它内部 SafeArea 抬起
-/// 的 Home Indicator 区域）一起占掉了屏幕底部那一段。少算会表现为「滚到底时
-/// 最后一段被导航胶囊盖住、留白像被吃掉了」。
+/// 的 Home Indicator 区域）一起占掉了屏幕底部那一段。
 void main() {
-  test('留白随导航胶囊高度递增', () {
-    expect(
-      bottomInsetFor(
-        navHeight: 96,
-        hasNavigation: true,
-        hasMiniPlayer: true,
-        safeBottom: 0,
-      ),
-      greaterThan(
-        bottomInsetFor(
-          navHeight: 48,
-          hasNavigation: true,
-          hasMiniPlayer: true,
+  group('bottomInsetFromMeasured 纯函数', () {
+    test('无浮层只留安全区 + 缓冲', () {
+      expect(
+        bottomInsetFromMeasured(
+          miniPlayerHeight: 0,
+          navHeight: 0,
+          stackGap: AppSpacing.floatingStackGap,
           safeBottom: 0,
         ),
-      ),
-    );
-  });
-
-  test('一级页面留白 = 播放条 + 间距 + (导航胶囊 + 安全区) + 间距 + 余量', () {
-    const nav = 60.0;
-    const safe = 34.0;
-    expect(
-      bottomInsetFor(
-        navHeight: nav,
-        hasNavigation: true,
-        hasMiniPlayer: true,
-        safeBottom: safe,
-      ),
-      AppSpacing.miniPlayerHeight +
-          AppSpacing.floatingStackGap +
-          nav +
-          safe +
-          AppSpacing.floatingStackGap +
-          AppSpacing.md,
-    );
-  });
-
-  test('安全区计入留白（否则最后一段被 Home Indicator 区域盖住）', () {
-    final withoutSafe = bottomInsetFor(
-      navHeight: 48,
-      hasNavigation: true,
-      hasMiniPlayer: true,
-      safeBottom: 0,
-    );
-    final withSafe = bottomInsetFor(
-      navHeight: 48,
-      hasNavigation: true,
-      hasMiniPlayer: true,
-      safeBottom: 34,
-    );
-    expect(withSafe - withoutSafe, 34);
-  });
-
-  test('二级页面不为导航胶囊留空间，但安全区仍计入', () {
-    const safe = 34.0;
-    final secondary = bottomInsetFor(
-      navHeight: 48,
-      hasNavigation: false,
-      hasMiniPlayer: true,
-      safeBottom: safe,
-    );
-    final primary = bottomInsetFor(
-      navHeight: 48,
-      hasNavigation: true,
-      hasMiniPlayer: true,
-      safeBottom: safe,
-    );
-    expect(secondary, lessThan(primary));
-    expect(
-      secondary,
-      // 独立浮层（aboveNavigation: false）自己也带 SafeArea，同样占掉安全区。
-      AppSpacing.miniPlayerHeight +
-          AppSpacing.floatingStackGap +
-          safe +
-          AppSpacing.md,
-    );
-  });
-
-  test('没有正在播放的曲目时不留播放胶囊的空间', () {
-    expect(
-      bottomInsetFor(
-        navHeight: 0,
-        hasNavigation: false,
-        hasMiniPlayer: false,
-        safeBottom: 0,
-      ),
-      AppSpacing.md,
-    );
-  });
-
-  test('iPhone 上默认导航高度的一级页面留白约为 172', () {
-    // 62 播放条 + 8 间距 + (48 导航 + 34 安全区) + 8 间距 + 12 余量 = 172。
-    // 这个值要能盖住浮层实际占用的高度，再小就会在滚到底时露出问题。
-    expect(
-      bottomInsetFor(
-        navHeight: 48,
-        hasNavigation: true,
-        hasMiniPlayer: true,
-        safeBottom: 34,
-      ),
-      closeTo(172, 0.001),
-    );
-  });
-
-  group('桌面端（宽屏）与移动端留白分开算', () {
-    test('只有 compact 窗口才有底部导航胶囊', () {
+        AppSpacing.md,
+      );
       expect(
-        showsBottomNavBar(
-          hasNavigation: true,
-          windowClass: WindowClass.compact,
+        bottomInsetFromMeasured(
+          miniPlayerHeight: 0,
+          navHeight: 0,
+          stackGap: AppSpacing.floatingStackGap,
+          safeBottom: 34,
         ),
+        34 + AppSpacing.md,
+      );
+    });
+
+    test('有播放无导航：实测播放高度 + 间距 + 安全区 + 缓冲', () {
+      const mini = 70.0;
+      const safe = 34.0;
+      expect(
+        bottomInsetFromMeasured(
+          miniPlayerHeight: mini,
+          navHeight: 0,
+          stackGap: AppSpacing.floatingStackGap,
+          safeBottom: safe,
+        ),
+        mini + AppSpacing.floatingStackGap + safe + AppSpacing.md,
+      );
+    });
+
+    test('有播放 + 导航：间距只加一次', () {
+      const mini = 70.0;
+      const nav = 48.0;
+      const safe = 34.0;
+      expect(
+        bottomInsetFromMeasured(
+          miniPlayerHeight: mini,
+          navHeight: nav,
+          stackGap: AppSpacing.floatingStackGap,
+          safeBottom: safe,
+        ),
+        mini + nav + AppSpacing.floatingStackGap + safe + AppSpacing.md,
+      );
+    });
+
+    test('浮层高度变化时留白同步变化', () {
+      final a = bottomInsetFromMeasured(
+        miniPlayerHeight: 60,
+        navHeight: 48,
+        stackGap: AppSpacing.floatingStackGap,
+        safeBottom: 0,
+      );
+      final b = bottomInsetFromMeasured(
+        miniPlayerHeight: 80,
+        navHeight: 48,
+        stackGap: AppSpacing.floatingStackGap,
+        safeBottom: 0,
+      );
+      expect(b - a, 20);
+    });
+
+    test('安全区计入留白', () {
+      final withoutSafe = bottomInsetFromMeasured(
+        miniPlayerHeight: 60,
+        navHeight: 48,
+        stackGap: AppSpacing.floatingStackGap,
+        safeBottom: 0,
+      );
+      final withSafe = bottomInsetFromMeasured(
+        miniPlayerHeight: 60,
+        navHeight: 48,
+        stackGap: AppSpacing.floatingStackGap,
+        safeBottom: 34,
+      );
+      expect(withSafe - withoutSafe, 34);
+    });
+
+    test('bottomInsetFor 委托新公式（含实测迷你高度）', () {
+      const mini = 66.0;
+      const nav = 60.0;
+      const safe = 34.0;
+      expect(
+        bottomInsetFor(
+          navHeight: nav,
+          hasNavigation: true,
+          hasMiniPlayer: true,
+          safeBottom: safe,
+          miniPlayerHeight: mini,
+        ),
+        mini + nav + AppSpacing.floatingStackGap + safe + AppSpacing.md,
+      );
+    });
+  });
+
+  group('宽屏与移动端留白分开算', () {
+    test('只有 mobile 设备才有底部导航胶囊', () {
+      expect(
+        showsBottomNavBar(hasNavigation: true, tier: DeviceTier.mobile),
         isTrue,
       );
-      // medium / expanded 的导航在左侧侧栏，屏幕底部没有胶囊。
+      // tablet / desktop 的导航在左侧侧栏，屏幕底部没有胶囊。
       expect(
-        showsBottomNavBar(hasNavigation: true, windowClass: WindowClass.medium),
+        showsBottomNavBar(hasNavigation: true, tier: DeviceTier.tablet),
         isFalse,
       );
       expect(
-        showsBottomNavBar(
-          hasNavigation: true,
-          windowClass: WindowClass.expanded,
-        ),
+        showsBottomNavBar(hasNavigation: true, tier: DeviceTier.desktop),
         isFalse,
       );
       // 二级页面本来就没有底部导航。
       expect(
-        showsBottomNavBar(
-          hasNavigation: false,
-          windowClass: WindowClass.compact,
-        ),
+        showsBottomNavBar(hasNavigation: false, tier: DeviceTier.mobile),
         isFalse,
       );
     });
 
-    test('桌面端一级页面不留导航胶囊的空间，也不留安全区', () {
-      // 桌面窗口没有 Home Indicator：安全区为 0，导航在左侧。
+    test('宽屏无底部导航：不计 navHeight，且只留安全区 + 缓冲', () {
       expect(
-        bottomInsetFor(
+        bottomInsetFromMeasured(
+          miniPlayerHeight: 0,
           navHeight: 0,
-          hasNavigation: false,
-          hasMiniPlayer: true,
+          stackGap: AppSpacing.floatingStackGap,
           safeBottom: 0,
         ),
-        AppSpacing.miniPlayerHeight +
-            AppSpacing.floatingStackGap +
-            AppSpacing.md,
+        AppSpacing.md,
       );
-    });
-
-    test('同一窗口下桌面端留白比移动端小（少导航胶囊 + 少安全区）', () {
-      const nav = 48.0;
-      final mobile = bottomInsetFor(
-        navHeight: nav,
-        hasNavigation: true,
-        hasMiniPlayer: true,
-        safeBottom: 34,
-      );
-      final desktop = bottomInsetFor(
-        navHeight: 0,
-        hasNavigation: false,
-        hasMiniPlayer: true,
-        safeBottom: 0,
-      );
-      expect(desktop, lessThan(mobile));
-      // 差值 = 导航胶囊高度 + 两个间距里被省掉的一个 + 安全区。
-      expect(mobile - desktop, nav + AppSpacing.floatingStackGap + 34);
     });
   });
 
-  group('pageBottomPadding 按真实窗口宽度判定（页面不用自己判断断点）', () {
+  group('pageBottomPadding 按窗口宽度读取实测高度', () {
     /// 在指定窗口尺寸下调用一次 pageBottomPadding，返回算出的留白。
+    ///
+    /// 用 [floatingInsetsProvider] 注入「实测」高度（模拟壳层上报），
+    /// 验证窄屏计入导航高度、宽屏忽略导航高度。
     Future<double> measure(
       WidgetTester tester, {
       required double width,
       double safeBottom = 0,
+      double miniPlayerHeight = 62,
+      double navHeight = 48,
+      bool hasMiniPlayer = true,
     }) async {
       late double value;
       await tester.pumpWidget(
         ProviderScope(
+          overrides: [
+            floatingInsetsProvider.overrideWith(
+              () => _FixedFloatingInsetsNotifier(
+                FloatingInsets(
+                  miniPlayerHeight: miniPlayerHeight,
+                  navHeight: navHeight,
+                ),
+              ),
+            ),
+            miniPlayerVisibleProvider.overrideWithValue(hasMiniPlayer),
+          ],
           child: MaterialApp(
             // MediaQuery 必须放在 MaterialApp 内部：外层的会被它内部的
             // `MediaQuery.fromView` 覆盖掉，测的就不是我们设的尺寸了。
@@ -216,23 +194,18 @@ void main() {
       return value;
     }
 
-    testWidgets('手机竖屏（compact）包含导航胶囊与安全区', (tester) async {
+    testWidgets('手机竖屏（compact）计入实测播放高度、导航高度与安全区', (tester) async {
       final mobile = await measure(tester, width: 390, safeBottom: 34);
-      // 62 播放条 + 8 + (48 导航 + 34 安全区) + 8 + 12。
-      expect(mobile, closeTo(172, 0.001));
+      // 62 播放 + 48 导航 + 8 间距（只加一次） + 34 安全区 + 12 缓冲 = 164。
+      expect(mobile, closeTo(164, 0.001));
     });
 
-    testWidgets('桌面窗口（expanded）只留播放胶囊的空间', (tester) async {
-      final desktop = await measure(tester, width: 1280);
-      // 62 播放条 + 8 + 12，没有导航胶囊、没有安全区。
+    testWidgets('桌面窗口（expanded）忽略导航高度，只留播放胶囊', (tester) async {
+      final desktop = await measure(tester, width: 1280, navHeight: 48);
+      // 62 播放 + 8 间距 + 12 缓冲，没有导航胶囊、没有安全区。
       expect(
         desktop,
-        closeTo(
-          AppSpacing.miniPlayerHeight +
-              AppSpacing.floatingStackGap +
-              AppSpacing.md,
-          0.001,
-        ),
+        closeTo(62 + AppSpacing.floatingStackGap + AppSpacing.md, 0.001),
       );
     });
 
@@ -241,5 +214,79 @@ void main() {
       final desktop = await measure(tester, width: 1280);
       expect(desktop, lessThan(mobile));
     });
+
+    testWidgets('无播放无导航时只留安全区 + 缓冲', (tester) async {
+      final value = await measure(
+        tester,
+        width: 390,
+        safeBottom: 34,
+        miniPlayerHeight: 0,
+        navHeight: 0,
+        hasMiniPlayer: false,
+      );
+      expect(value, closeTo(34 + AppSpacing.md, 0.001));
+    });
   });
+
+  group('实测上报', () {
+    testWidgets('FloatingHeightReporter 上报子组件实际高度，变化时同步更新', (tester) async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      var height = 60.0;
+      late StateSetter setState;
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: StatefulBuilder(
+              builder: (context, setStateFn) {
+                setState = setStateFn;
+                return Align(
+                  alignment: Alignment.topLeft,
+                  child: FloatingHeightReporter(
+                    onHeightChanged: (h) {
+                      container
+                          .read(floatingInsetsProvider.notifier)
+                          .setMiniPlayerHeight(h);
+                    },
+                    child: SizedBox(height: height, width: 100),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(container.read(floatingInsetsProvider).miniPlayerHeight, 60);
+
+      setState(() => height = 84);
+      await tester.pump();
+      await tester.pump();
+      expect(container.read(floatingInsetsProvider).miniPlayerHeight, 84);
+    });
+
+    test('FloatingInsetsNotifier 只在高度变化时更新状态', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier = container.read(floatingInsetsProvider.notifier);
+      notifier.setMiniPlayerHeight(70);
+      expect(container.read(floatingInsetsProvider).miniPlayerHeight, 70);
+      notifier.setMiniPlayerHeight(-5);
+      expect(container.read(floatingInsetsProvider).miniPlayerHeight, 0);
+      notifier.setNavHeight(48);
+      expect(container.read(floatingInsetsProvider).navHeight, 48);
+    });
+  });
+}
+
+class _FixedFloatingInsetsNotifier extends FloatingInsetsNotifier {
+  _FixedFloatingInsetsNotifier(this.initial);
+
+  final FloatingInsets initial;
+
+  @override
+  FloatingInsets build() => initial;
 }

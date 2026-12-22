@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import '../../../shared/settings/lyric_offset.dart';
+import '../../../shared/ui/motion.dart';
+import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../application/player_actions.dart';
@@ -20,7 +22,7 @@ const Object playerCoverHeroTag = 'player-cover-hero';
 ///
 /// 与底部导航栏一致：玻璃材质、按内容宽度自适应（超宽窗口限宽并居中），
 /// 直接叠在页面内容上层，不占布局高度。没有正在播放的曲目时不显示。
-class FloatingNowPlaying extends ConsumerWidget {
+class FloatingNowPlaying extends ConsumerStatefulWidget {
   const FloatingNowPlaying({super.key, this.aboveNavigation = false});
 
   /// 是否与底部导航胶囊叠放在一起。为 false 时（没有底部导航的页面，
@@ -28,11 +30,35 @@ class FloatingNowPlaying extends ConsumerWidget {
   final bool aboveNavigation;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<FloatingNowPlaying> createState() => _FloatingNowPlayingState();
+}
+
+class _FloatingNowPlayingState extends ConsumerState<FloatingNowPlaying> {
+  /// 无播放时把实测高度清零，避免 build 期直接写 provider。
+  void _reportHidden() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(floatingInsetsProvider.notifier).setMiniPlayerHeight(0);
+    });
+  }
+
+  Widget _measuredCapsule() {
+    return FloatingHeightReporter(
+      onHeightChanged: (height) {
+        if (!mounted) return;
+        ref.read(floatingInsetsProvider.notifier).setMiniPlayerHeight(height);
+      },
+      child: const NowPlayingBar(),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     if (ref.watch(nowPlayingProvider) == null) {
+      _reportHidden();
       return const SizedBox.shrink();
     }
-    if (aboveNavigation) {
+    if (widget.aboveNavigation) {
       // 作为底部浮层的一部分（叠在底部导航之上），底部安全区由导航栏负责，
       // 这里只留与导航之间的小间距。
       return Padding(
@@ -50,7 +76,7 @@ class FloatingNowPlaying extends ConsumerWidget {
             constraints: const BoxConstraints(
               maxWidth: AppSpacing.floatingMaxWidth,
             ),
-            child: const NowPlayingBar(),
+            child: _measuredCapsule(),
           ),
         ),
       );
@@ -72,7 +98,7 @@ class FloatingNowPlaying extends ConsumerWidget {
             constraints: const BoxConstraints(
               maxWidth: AppSpacing.floatingMaxWidth,
             ),
-            child: const NowPlayingBar(),
+            child: _measuredCapsule(),
           ),
         ),
       ),
@@ -88,7 +114,7 @@ class NowPlayingBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final item = ref.watch(nowPlayingProvider);
     if (item == null) return const SizedBox.shrink();
-    final player = ref.watch(audioPlayerProvider);
+    final player = ref.watch(playbackOutputProvider);
     final scheme = Theme.of(context).colorScheme;
     final artwork = item.artwork;
     final title = item.title.isEmpty ? '未知歌曲' : item.title;
@@ -104,6 +130,7 @@ class NowPlayingBar extends ConsumerWidget {
       child: Material(
         type: MaterialType.transparency,
         child: InkWell(
+          mouseCursor: AppInteraction.clickCursor,
           borderRadius: BorderRadius.circular(AppRadius.glass),
           onTap: () => showPlayerSheet(context),
           child: ClipRRect(
@@ -170,6 +197,7 @@ class NowPlayingBar extends ConsumerWidget {
                       IconButton(
                         iconSize: 20,
                         visualDensity: VisualDensity.compact,
+                        tooltip: '上一首',
                         onPressed: () =>
                             ref.read(playerActionsProvider).skip(next: false),
                         icon: const Icon(Icons.skip_previous_rounded),
@@ -189,6 +217,7 @@ class NowPlayingBar extends ConsumerWidget {
                             return IconButton(
                               iconSize: 24,
                               visualDensity: VisualDensity.compact,
+                              tooltip: playing ? '暂停' : '播放',
                               onPressed: () =>
                                   ref.read(playerActionsProvider).togglePlay(),
                               // 加载中显示环形进度，与播放页按钮保持一致。
@@ -221,6 +250,7 @@ class NowPlayingBar extends ConsumerWidget {
                       IconButton(
                         iconSize: 20,
                         visualDensity: VisualDensity.compact,
+                        tooltip: '下一首',
                         onPressed: () =>
                             ref.read(playerActionsProvider).skip(next: true),
                         icon: const Icon(Icons.skip_next_rounded),
@@ -363,7 +393,7 @@ class _RollingLyricLine extends StatefulWidget {
 
 class _RollingLyricLineState extends State<_RollingLyricLine>
     with SingleTickerProviderStateMixin {
-  static const Duration _duration = Duration(milliseconds: 300);
+  static const Duration _duration = AppMotion.standard;
 
   late final AnimationController _controller = AnimationController(
     vsync: this,
@@ -371,11 +401,12 @@ class _RollingLyricLineState extends State<_RollingLyricLine>
   );
   late final CurvedAnimation _curve = CurvedAnimation(
     parent: _controller,
-    curve: Curves.easeOutCubic,
+    curve: AppMotion.standardCurve,
   );
 
   String _previous = '';
   late String _current = widget.text;
+  bool _reduced = false;
 
   @override
   void initState() {
@@ -385,11 +416,23 @@ class _RollingLyricLineState extends State<_RollingLyricLine>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduced = AppMotion.reduced(context);
+    // 开启「减少动画」时停在静止终态（只显示当前文本）。
+    if (_reduced) _controller.value = 1;
+  }
+
+  @override
   void didUpdateWidget(_RollingLyricLine oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.text == _current) return;
     _previous = _current;
     _current = widget.text;
+    if (_reduced) {
+      _controller.value = 1;
+      return;
+    }
     _controller.forward(from: 0);
   }
 

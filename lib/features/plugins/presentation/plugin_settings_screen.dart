@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
@@ -139,12 +140,17 @@ class _PluginSettingsScreenState extends ConsumerState<PluginSettingsScreen> {
 
     switch (item['type']) {
       case 'boolean':
-        return SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(label),
-          subtitle: helper == null ? null : Text(helper),
-          value: _bools[key] ?? false,
-          onChanged: (v) => setState(() => _bools[key] = v),
+        final value = _bools[key] ?? false;
+        return SettingsItem(
+          icon: value ? Icons.toggle_on_rounded : Icons.toggle_off_rounded,
+          title: label,
+          subtitle: helper,
+          showChevron: false,
+          trailing: Switch(
+            value: value,
+            onChanged: (v) => setState(() => _bools[key] = v),
+          ),
+          onTap: () => setState(() => _bools[key] = !value),
         );
       case 'select':
         final options =
@@ -203,21 +209,23 @@ class _PluginSettingsScreenState extends ConsumerState<PluginSettingsScreen> {
               title: '该插件没有可配置项',
               message: '插件未声明 settingsSchema，无需配置。',
             )
-          : ListView(
-              // 二级页面：底部要避开迷你播放胶囊。
-              padding: EdgeInsets.fromLTRB(
-                AppSpacing.page,
-                AppSpacing.md,
-                AppSpacing.page,
-                pageBottomPadding(context, ref),
+          : ContentFrame(
+              child: ListView(
+                // 二级页面：底部要避开迷你播放胶囊。
+                padding: EdgeInsets.fromLTRB(
+                  AppSpacing.page,
+                  AppSpacing.md,
+                  AppSpacing.page,
+                  pageBottomPadding(context, ref),
+                ),
+                children: [
+                  for (final item in _schema)
+                    if ('${item['key'] ?? ''}'.isNotEmpty) ...[
+                      _buildField(item),
+                      const SizedBox(height: AppSpacing.md),
+                    ],
+                ],
               ),
-              children: [
-                for (final item in _schema)
-                  if ('${item['key'] ?? ''}'.isNotEmpty) ...[
-                    _buildField(item),
-                    const SizedBox(height: AppSpacing.md),
-                  ],
-              ],
             ),
     );
   }

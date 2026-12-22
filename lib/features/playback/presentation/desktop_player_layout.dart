@@ -2,12 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/models/track.dart';
+import '../../../shared/ui/motion.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../../plugins/presentation/track_more.dart';
 import '../application/player_actions.dart';
-import '../data/audio_player_service.dart';
+import '../domain/playback_output.dart';
 import '../domain/play_mode.dart';
 import 'lyric_controls.dart';
 import 'lyric_scroll_view.dart';
@@ -38,7 +39,7 @@ class DesktopPlayerLayout extends ConsumerStatefulWidget {
   });
 
   final Track item;
-  final AudioPlayerService player;
+  final PlaybackOutput player;
   final PlayMode mode;
   final String artwork;
   final String title;
@@ -157,7 +158,7 @@ class _DesktopPlayerLayoutState extends ConsumerState<DesktopPlayerLayout> {
                     onPressed: () => Navigator.of(context).maybePop(),
                     icon: const Icon(
                       Icons.keyboard_arrow_down_rounded,
-                      color: Colors.white,
+                      color: AppOverlay.onMediaHigh,
                       size: 30,
                     ),
                   ),
@@ -169,8 +170,8 @@ class _DesktopPlayerLayoutState extends ConsumerState<DesktopPlayerLayout> {
                     icon: Icon(
                       Icons.refresh_rounded,
                       color: widget.stage.isBusy
-                          ? Colors.white38
-                          : Colors.white,
+                          ? AppOverlay.onMediaDisabled
+                          : AppOverlay.onMediaHigh,
                       size: 26,
                     ),
                   ),
@@ -208,8 +209,9 @@ class _DesktopPlayerLayoutState extends ConsumerState<DesktopPlayerLayout> {
                                   child: Hero(
                                     tag: playerCoverHeroTag,
                                     child: AnimatedSwitcher(
-                                      duration: const Duration(
-                                        milliseconds: 300,
+                                      duration: AppMotion.of(
+                                        context,
+                                        AppMotion.emphasized,
                                       ),
                                       child: CoverArt(
                                         key: ValueKey(widget.artwork),
@@ -227,7 +229,10 @@ class _DesktopPlayerLayoutState extends ConsumerState<DesktopPlayerLayout> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   AnimatedSwitcher(
-                                    duration: const Duration(milliseconds: 250),
+                                    duration: AppMotion.of(
+                                      context,
+                                      AppMotion.standard,
+                                    ),
                                     layoutBuilder:
                                         (currentChild, previousChildren) =>
                                             Stack(
@@ -245,7 +250,7 @@ class _DesktopPlayerLayoutState extends ConsumerState<DesktopPlayerLayout> {
                                         style: const TextStyle(
                                           fontSize: AppText.displayTitle,
                                           fontWeight: FontWeight.w700,
-                                          color: Colors.white,
+                                          color: AppOverlay.onMediaHigh,
                                         ),
                                       ),
                                     ),
@@ -261,7 +266,7 @@ class _DesktopPlayerLayoutState extends ConsumerState<DesktopPlayerLayout> {
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
                                           fontSize: AppText.rowSubtitle,
-                                          color: Colors.white60,
+                                          color: AppOverlay.onMediaMedium,
                                         ),
                                       ),
                                     ),
@@ -341,7 +346,7 @@ class _DesktopPlayerLayoutState extends ConsumerState<DesktopPlayerLayout> {
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 fontSize: AppText.compact,
-                                color: Colors.white70,
+                                color: AppOverlay.onMediaMedium,
                               ),
                             ),
                           ),
@@ -381,7 +386,7 @@ class _DesktopPlayerLayoutState extends ConsumerState<DesktopPlayerLayout> {
                             ),
                             icon: const Icon(
                               Icons.chat_bubble_outline_rounded,
-                              color: Colors.white,
+                              color: AppOverlay.onMediaHigh,
                               size: 24,
                             ),
                           ),
@@ -401,7 +406,8 @@ class _DesktopPlayerLayoutState extends ConsumerState<DesktopPlayerLayout> {
                       PlayModeButton(mode: widget.mode),
                       IconButton(
                         iconSize: 38,
-                        color: Colors.white,
+                        color: AppOverlay.onMediaHigh,
+                        tooltip: '上一首',
                         onPressed: () =>
                             ref.read(playerActionsProvider).skip(next: false),
                         icon: const Icon(Icons.skip_previous_rounded),
@@ -409,7 +415,8 @@ class _DesktopPlayerLayoutState extends ConsumerState<DesktopPlayerLayout> {
                       PlayPauseButton(player: widget.player),
                       IconButton(
                         iconSize: 38,
-                        color: Colors.white,
+                        color: AppOverlay.onMediaHigh,
+                        tooltip: '下一首',
                         onPressed: () =>
                             ref.read(playerActionsProvider).skip(next: true),
                         icon: const Icon(Icons.skip_next_rounded),
@@ -441,7 +448,7 @@ class _DesktopPlayerLayoutState extends ConsumerState<DesktopPlayerLayout> {
                       children: [
                         IconButton(
                           iconSize: 24,
-                          color: Colors.white70,
+                          color: AppOverlay.onMediaMedium,
                           tooltip: '播放队列',
                           onPressed: () => showPlayQueue(context),
                           icon: const Icon(Icons.queue_music_rounded),
@@ -510,7 +517,9 @@ class _ToolIconButton extends StatelessWidget {
     return IconButton(
       iconSize: 24,
       tooltip: tooltip,
-      color: active ? Theme.of(context).colorScheme.primary : Colors.white70,
+      color: active
+          ? Theme.of(context).colorScheme.primary
+          : AppOverlay.onMediaMedium,
       onPressed: onPressed,
       icon: Icon(icon),
     );
@@ -530,7 +539,7 @@ class _SleepTimerButton extends StatelessWidget {
     return IconButton(
       iconSize: 24,
       tooltip: '定时关闭',
-      color: active ? scheme.primary : Colors.white70,
+      color: active ? scheme.primary : AppOverlay.onMediaMedium,
       onPressed: onPressed,
       icon: Stack(
         clipBehavior: Clip.none,

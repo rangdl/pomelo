@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../shared/ui/tokens.dart';
 import '../runtime/pomelo_plugin_runtime.dart';
 import 'plugin_providers.dart';
 
@@ -142,9 +143,42 @@ class LoginDialogState extends ConsumerState<LoginDialog> {
     }
   }
 
+  /// 字段数量超过 3（或由插件动态给出）时，登录表单改由独立子页面承载。
+  bool get _fieldsNeedPage => _fields.length > 3;
+
+  /// 打开独立登录信息填写页，把结果写回控制器；返回是否已填写。
+  Future<bool> _editFieldsOnPage() async {
+    if (_fields.isEmpty) return true;
+    final initial = <String, String>{
+      for (final f in _fields)
+        if ('${f['key'] ?? ''}'.isNotEmpty)
+          '${f['key']}': _controllers['${f['key']}']?.text ?? '',
+    };
+    final result = await Navigator.of(context).push<Map<String, String>>(
+      MaterialPageRoute(
+        builder: (_) =>
+            PluginLoginFieldsPage(fields: _fields, initialValues: initial),
+      ),
+    );
+    if (!mounted || result == null) return false;
+    for (final entry in result.entries) {
+      final controller = _controllers.putIfAbsent(
+        entry.key,
+        TextEditingController.new,
+      );
+      controller.text = entry.value;
+    }
+    setState(() {});
+    return true;
+  }
+
   Future<void> _submit() async {
     final method = _method;
     if (method == null) return;
+    if (_fieldsNeedPage) {
+      final filled = await _editFieldsOnPage();
+      if (!mounted || !filled) return;
+    }
     if (_session != null && _session!.isNotEmpty) {
       await _action('submit');
     } else {
@@ -380,7 +414,30 @@ class LoginDialogState extends ConsumerState<LoginDialog> {
               onPressed: () => _openUrl('${method['authorizeUrl']}'),
               child: const Text('打开授权页'),
             ),
-          for (final f in _fields) _fieldWidget(f),
+          if (_fieldsNeedPage) ...[
+            // 规范 §6.4 例外约束 3：动态多字段表单交给独立子页面，
+            // 弹层只承载固定步骤。
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                '该登录方式需要填写 ${_fields.length} 项信息，请进入独立页面填写。',
+                style: TextStyle(
+                  fontSize: AppText.rowSubtitle,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FilledButton.tonalIcon(
+                onPressed: _busy ? null : _editFieldsOnPage,
+                icon: const Icon(Icons.edit_rounded, size: 18),
+                label: const Text('填写登录信息'),
+              ),
+            ),
+          ] else
+            for (final f in _fields) _fieldWidget(f),
           const SizedBox(height: 12),
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
@@ -462,5 +519,90 @@ class _QrImage extends StatelessWidget {
         child: Center(child: Text('二维码解析失败')),
       );
     }
+  }
+}
+
+/// 插件登录动态多字段表单（独立子页面）。
+///
+/// 字段由插件声明、数量动态且可能超过 3，按规范 §6.4 例外约束 3 不再塞进
+/// 弹层，改为 `Scaffold + AppBar + ListView` 子页面；点「确定」把填写结果
+/// 返回给登录弹层继续提交。
+class PluginLoginFieldsPage extends StatefulWidget {
+  const PluginLoginFieldsPage({
+    super.key,
+    required this.fields,
+    required this.initialValues,
+    this.title = '填写登录信息',
+  });
+
+  final List<Map<String, dynamic>> fields;
+  final Map<String, String> initialValues;
+  final String title;
+
+  @override
+  State<PluginLoginFieldsPage> createState() => _PluginLoginFieldsPageState();
+}
+
+class _PluginLoginFieldsPageState extends State<PluginLoginFieldsPage> {
+  late final Map<String, TextEditingController> _controllers = {
+    for (final f in widget.fields)
+      if ('${f['key'] ?? ''}'.isNotEmpty)
+        '${f['key']}': TextEditingController(
+          text: widget.initialValues['${f['key']}'] ?? '',
+        ),
+  };
+
+  @override
+  void dispose() {
+    for (final c in _controllers.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  void _submit() {
+    Navigator.pop(context, {
+      for (final entry in _controllers.entries)
+        entry.key: entry.value.text.trim(),
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.title),
+        actions: [TextButton(onPressed: _submit, child: const Text('确定'))],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(AppSpacing.lg),
+        children: [
+          for (final field in widget.fields) ...[
+            _fieldInput(field),
+            const SizedBox(height: AppSpacing.md),
+          ],
+          const SizedBox(height: AppSpacing.sm),
+          FilledButton(onPressed: _submit, child: const Text('确定')),
+        ],
+      ),
+    );
+  }
+
+  Widget _fieldInput(Map<String, dynamic> field) {
+    final key = '${field['key'] ?? ''}';
+    final type = '${field['type'] ?? 'string'}';
+    return TextField(
+      controller: _controllers[key],
+      obscureText: type == 'secret',
+      keyboardType: type == 'number'
+          ? TextInputType.number
+          : (type == 'tel' ? TextInputType.phone : TextInputType.text),
+      decoration: InputDecoration(
+        labelText: '${field['label'] ?? key}',
+        hintText: field['placeholder'] == null
+            ? null
+            : '${field['placeholder']}',
+      ),
+    );
   }
 }

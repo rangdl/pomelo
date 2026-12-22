@@ -2,14 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../shared/layout/window_class.dart';
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/models/media_item.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/paging/paged_controller.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/widgets.dart';
-import '../../playback/application/player_actions.dart';
 import '../application/plugin_content_service.dart';
 import '../compat/media_adapter.dart';
 import '../domain/plugin_record.dart';
@@ -247,7 +246,7 @@ class _ArtistAlbumsState extends ConsumerState<_ArtistAlbums> {
 
   Future<({List<MediaItem> data, bool isEnd})> _loadPage(int page) async {
     final res = await ref
-        .read(playerActionsProvider)
+        .read(pluginContentServiceProvider)
         .fetchArtistWorks(
           widget.plugin,
           widget.artist,
@@ -266,7 +265,7 @@ class _ArtistAlbumsState extends ConsumerState<_ArtistAlbums> {
         title: '暂无专辑',
         message: '换个歌手试试。',
       ),
-      builder: (context, state) => CenteredMaxWidth(
+      builder: (context, state) => ContentFrame(
         child: ListView(
           padding: EdgeInsets.fromLTRB(
             AppSpacing.page,

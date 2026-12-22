@@ -1,4 +1,5 @@
 import '../../../shared/models/media_item.dart';
+import '../../../shared/models/track.dart';
 import 'raw_utils.dart';
 import 'track_adapter.dart' show TrackOrigin;
 
@@ -119,6 +120,124 @@ ArtistItem? artistFromAlbum(AlbumItem album) {
       if (album.raw['platform'] != null) 'platform': album.raw['platform'],
     },
   );
+}
+
+/// 从曲目原始条目里取专辑 id。
+///
+/// 各插件把专辑 id 放在不同位置（网易 `extra.albumId`、酷狗 `extra.album_id`、
+/// QQ `extra.albumMid`，部分 MusicFree 插件放顶层或嵌套 `al`/`album` 对象）。
+/// 取不到时返回 null——宁可不出「查看专辑」入口，也不猜一个 id 去请求详情。
+String? albumIdOfTrack(Track track) {
+  final raw = track.primarySource?.raw;
+  if (raw == null) return null;
+  return _firstRawId(
+    raw,
+    const [
+      'albumId',
+      'album_id',
+      'albumid',
+      'albumMid',
+      'albummid',
+      'album_mid',
+    ],
+    nestedKeys: const ['al', 'album'],
+  );
+}
+
+/// 从曲目原始条目里取歌手 id；只有一位歌手时才返回（多歌手无法确定去哪个）。
+String? artistIdOfTrack(Track track) {
+  final raw = track.primarySource?.raw;
+  if (raw == null) return null;
+  final direct = _firstRawId(
+    raw,
+    const [
+      'artistId',
+      'artist_id',
+      'artistid',
+      'artistMid',
+      'artistmid',
+      'singerId',
+      'singer_id',
+      'singerid',
+    ],
+    nestedKeys: const ['ar', 'artist'],
+  );
+  if (direct != null) return direct;
+  final artists = raw['artists'];
+  if (artists is List && artists.length == 1 && artists.first is Map) {
+    final one = asStringMap(artists.first as Map);
+    final id = firstText(one, const ['id', 'mid', 'artistId', 'singerId']);
+    return id.isEmpty ? null : id;
+  }
+  return null;
+}
+
+/// 由宿主曲目构造可进入专辑详情的 [AlbumItem]（「查看专辑」菜单项）。
+///
+/// 仅在插件确实提供了专辑 id 与专辑名时可用，否则返回 null。
+AlbumItem? albumFromTrack(Track track) {
+  final id = albumIdOfTrack(track);
+  final title = track.album.trim();
+  if (id == null || id.isEmpty || title.isEmpty) return null;
+  final platform = track.primarySource?.raw['platform'];
+  return AlbumItem(
+    id: id,
+    title: title,
+    artwork: track.artwork,
+    description: track.artist,
+    pluginId: track.pluginId,
+    artists: track.artists,
+    raw: {
+      'id': id,
+      'title': title,
+      'name': title,
+      'artists': track.artists,
+      'cover': track.artwork,
+      'platform': ?platform,
+    },
+  );
+}
+
+/// 由宿主曲目构造可进入歌手详情的 [ArtistItem]（「查看歌手」菜单项）。
+ArtistItem? artistFromTrack(Track track) {
+  final id = artistIdOfTrack(track);
+  if (id == null || id.isEmpty) return null;
+  final name = track.artists.isEmpty ? '' : track.artists.first.trim();
+  if (name.isEmpty) return null;
+  final platform = track.primarySource?.raw['platform'];
+  return ArtistItem(
+    id: id,
+    title: name,
+    description: name,
+    pluginId: track.pluginId,
+    raw: {'id': id, 'name': name, 'platform': ?platform},
+  );
+}
+
+String? _firstRawId(
+  Map raw,
+  List<String> keys, {
+  required List<String> nestedKeys,
+}) {
+  String? pick(Map source) {
+    final hit = firstText(source, keys);
+    if (hit.isNotEmpty) return hit;
+    final extra = source['extra'];
+    if (extra is Map) {
+      final fromExtra = firstText(extra, keys);
+      if (fromExtra.isNotEmpty) return fromExtra;
+    }
+    for (final key in nestedKeys) {
+      final nested = source[key];
+      if (nested is Map) {
+        final fromNested = firstText(nested, const ['id', 'mid']);
+        if (fromNested.isNotEmpty) return fromNested;
+      }
+    }
+    return null;
+  }
+
+  return pick(raw);
 }
 
 /// 把推荐歌单的标签对象转成宿主条目。

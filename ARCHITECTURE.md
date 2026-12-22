@@ -59,7 +59,7 @@ lib/
 | 应用层 | `features/*/application` | 跨页面的业务流程(取链、内容获取、安装) | 否 |
 | 数据层 | `features/*/data` | 持久化、网络、原生桥 | 否 |
 | 领域层 | `features/*/domain` | 纯数据模型与规则,不依赖 Flutter | 否 |
-| 页面层 | `features/*/presentation` | 纯内容,各自管理局部重排 | 只许用 `WindowClassBuilder` |
+| 页面层 | `features/*/presentation` | 纯内容,各自管理局部重排 | 只许用 `BandBuilder` / `TierBuilder` / `ResponsiveBuilder`（迁移期允许 `WindowClassBuilder`） |
 | 状态层 | `shared/settings`、各 feature 的 providers | 持久化与业务状态 | 否 |
 
 ### 1.1 分层约束(由测试守护)
@@ -88,31 +88,29 @@ lib/
 
 ## 2. 自适应布局方案
 
-### 2.1 断点(固定,不改)
+### 2.1 响应式两套体系（见 docs/responsive-ui-spec.md v3.2）
 
-采用 **Material 3 / Jetpack Compose `WindowSizeClass`** 标准,数字是行业共识,不是本项目自定:
+响应式拆成两套**正交**体系，禁止混用：
 
-| 分级 | 宽度 | 典型设备 |
-|---|---|---|
-| `compact` | < 600 | 手机竖屏 |
-| `medium` | 600–839 | 手机横屏 / 小平板 |
-| `expanded` | ≥ 840 | 平板横屏 / 桌面窗口 |
+| 体系 | 取值 | 决定什么 | 典型场景 |
+|---|---|---|---|
+| `DeviceTier`（设备分级） | `mobile / tablet / desktop / tv` | **交互模型** | 导航形态、弹层形态、热区、tooltip/悬停、焦点、快捷键 |
+| `WidthBand`（宽度断点） | `xs / sm / md / lg` | **布局粒度** | 网格列数、内容限宽、单/双栏、侧栏折叠、间距 |
 
-对外 API(`window_class.dart`,共 4 个):
-
-- `WindowClass` 枚举
-- `context.windowClass` — 页面局部判断
-- `WindowClassBuilder` — 整块换布局,跨断点才重建
-- `CenteredMaxWidth` — 超宽屏限制内容行宽居中
-
-**规则:判断窗口大小时只允许依赖这几个 API,禁止再出现 `MediaQuery.sizeOf` 裸比较或魔法数字。**
+- 宽度阈值默认 `sm=600 / md=840 / lg=1200`，另有高度兜底 `compactHeight=480`（`height < 480` 一律落为 `xs`，解决手机横屏/矮窗口）；集中在 `ResponsiveConfig`（框架包 `packages/responsive_kit`），页面不得写死。
+- 横屏安全区在应用根部经 `MirroredSideInsets` 镜像左右 inset 为 `max(left, right)`，页面用 `sideInsetOf(context)` 取留边，不自行处理 cutout。
+- 动效统一走 `lib/shared/ui/motion.dart` 的 `AppMotion` 令牌，并经 `AppMotion.of(context, duration)` 响应系统「减少动画」；页面不得写裸动画时长字面量（规范 §7.11，架构测试守卫）。
+- `DeviceTier` 判定：`isTv` → 桌面平台 → 移动平台且最短边 ≥ 600 → `tablet` → 其余 `mobile`；未知平台按宽度回退。
+- `tv` 为预留档位：所有 `switch` 必须覆盖，具体实现列为后期补充（见规范 §13 阶段 3）。
+- 迁移期：现有 `lib/shared/layout/window_class.dart`（`WindowClass` / `WindowClassBuilder` / `CenteredMaxWidth`）逐步迁移到 `packages/responsive_kit`；迁移完成前旧 API 仍可用，新代码按规范使用 `DeviceTier` + `WidthBand`。
+- **规则**：布局判断走 `WidthBand`，交互判断走 `DeviceTier`；禁止 `MediaQuery.sizeOf` 裸断点比较或魔法数字。
 
 ### 2.2 壳层(唯一做布局决策的地方)
 
 `AdaptiveAppShell`:
 
-- **medium / expanded**:左侧 `AppSideNavigation` 自定义侧栏(折叠 76 / 展开 208 逻辑像素)+ 内容
-- **compact**:底部玻璃导航栏(**全应用唯一保留玻璃效果的地方**)
+- **tablet / desktop**:左侧 `AppSideNavigation` 自定义侧栏(宽度档 sm 折叠 76 / md+lg 展开 208 逻辑像素)+ 内容；导航形态按 `DeviceTier` 决定；`ColumnPlan`（`responsive_kit` 纯函数）是后续宽屏多栏/侧栏拖拽的规划基础，当前尚未接入壳层
+- **mobile**:底部玻璃导航栏（玻璃仅限导航胶囊、迷你播放胶囊与播放页背景模糊，见规范 §7.7）
 - 标题栏、背景、导航形态全部收敛在这一层
 
 导航形态在断点跨越时切换,`StatefulShellRoute.indexedStack` 保证各分支内容不重建——拖动窗口、旋转屏幕都不丢滚动位置与表单状态。
@@ -138,7 +136,7 @@ StatefulShellRoute.indexedStack        # 一级导航壳(3 个入口)
 ### 2.4 页面层规则
 
 1. 页面**不带** Scaffold/AppBar(壳提供);二级全屏页(插件/榜单/歌单/专辑/歌手)自带 `Scaffold + AppBar + 返回`;播放页是全屏自定义路由。
-2. 页面内部重排用 `WindowClassBuilder` / `context.windowClass`,不读裸尺寸。
+2. 页面内部重排用 `BandBuilder` / `context.band`（布局）与 `TierBuilder` / `context.tier`（交互），不读裸尺寸；迁移期允许 `WindowClassBuilder` / `context.windowClass`。
 3. 超宽列表页用 `CenteredMaxWidth` 限行宽。
 4. **滚动内容必须避开底部浮层**。迷你播放胶囊与导航胶囊叠在内容之上、不占布局
    高度，页面自己不留白就会把最后一行压住。统一用
@@ -147,7 +145,8 @@ StatefulShellRoute.indexedStack        # 一级导航壳(3 个入口)
    宽屏（medium / expanded）的导航在左侧侧栏、屏幕底部只有播放胶囊，
    该函数内部按窗口分级自动区分，页面不要自己判断断点。
    禁止写死留白常量，`test/architecture/layer_rules_test.dart` 会检查。
-5. **轻提示统一走 `TopToast`**（`lib/shared/widgets/top_toast.dart`，渲染基于
+5. **弹层统一走宿主薄封装**：`showAppModal` / `showAppCustomDialog` / `showAppConfirm` / `showSelectionSheet` / `showAppPanel`（`lib/shared/widgets/`），内部委托框架 `showAdaptive*`；调用方不再自行判断 `tier != mobile`（规范 §6 / §12）。
+6. **轻提示统一走 `TopToast`**（`lib/shared/widgets/top_toast.dart`，渲染基于
    `toastification`）。四个级别 `info` / `success` / `warning` / `error` 显式选择，
    不要用字符串或布尔值拼级别。位置固定在右上角、宽度按内容自适应。
    禁止直接调 `ScaffoldMessenger.showSnackBar`——SnackBar 在底部，会被播放胶囊
@@ -165,7 +164,7 @@ StatefulShellRoute.indexedStack        # 一级导航壳(3 个入口)
 - **加设置项**:在 `settings_screen.dart` 的对应分组加 `SettingsItem`(共享组件,见 UI_DESIGN.md §5.1),必要时新增分组。
 - **加二级全屏页**:顶层加 `GoRoute`,页面自带返回,从设置页 push。**滚动容器记得用
   `pageBottomPadding(context, ref)` 留出底部空间**（漏了会被架构测试拦下）。
-- **新页面要自适应**:内容区套 `WindowClassBuilder` 局部重排,壳不动。
+- **新页面要自适应**:内容区套 `BandBuilder` / `ResponsiveBuilder` 局部重排,壳不动。
 
 ## 4.2 分页列表(`shared/paging/` + `PagedView`)
 
@@ -285,10 +284,10 @@ PM 为自有格式,规范见 [docs/plugin-format.md](docs/plugin-format.md),模�
 ```
 
 ```dart
-// features/playback/application/player_actions.dart
+// features/playback/application/playback_orchestrator.dart
 final url = proxy.registerTrack(cacheKey, item: item, quality: quality);
 unawaited(proxy.prefetchAudio(cacheKey));   // 预热，绝不 await
-await _openSource(item, ResolvedSource(url));  // 只把地址交给引擎
+await _openSource(item, ResolvedSource(url));  // 只把地址交给播放目标
 ```
 
 **取链、兜底、边播边存全部在代理的 HTTP 请求里完成**,播放层不参与。
@@ -304,16 +303,18 @@ await _openSource(item, ResolvedSource(url));  // 只把地址交给引擎
 2. **不许在 open 之后加「确认加载」的等待。** 没有
    `openAndVerify` / `waitForDuration` 这类东西。引擎准备好与否由引擎
    自己的状态表达,播放层不轮询、不重开。
-3. **判断「真的放出来了」只认位置推进。** 强度顺序:
-   `open()` 返回(命令发出去了) < `playing == true`(播放指令下发了)
-   < **位置从 0 推进到非零**(数据真的读到并解码了)。只有最后一条
-   能用来清失败计数,对应 `AudioPlayerService.onPlaybackAdvanced`。
+3. **取链成败只在代理层判定，播放器不参与。** 代理拿到播放链接并把数据流
+   返回给播放器（写入 `.part` 成功或透传首字节已返回）即算取链成功，不等
+   「真的出声」；取链失败计数也完全在代理层，播放层不引用
+   `notePlaybackFailed` / `notePlaybackSucceeded` 这类 API。
+   位置从 0 推进到非零仅用于 UI 阶段与播放统计（`onPlaybackAdvanced`），
+   不再用于取链计数。
 4. **代理不可用时的直连回退路径**是唯一允许「先取链再 open」的地方——
-   它本来就没有代理那一层,取链没法下沉。
+   它本来就没有代理那一层，取链没法下沉。
 
-前三条由 `test/architecture/layer_rules_test.dart` 守护:
-`notePlaybackSucceeded` 在播放层只允许出现一处,且必须位于位置推进回调内。
-新增「成功」出口时先问自己:这处代码真的知道出声了吗?
+前三条由 `test/architecture/layer_rules_test.dart` 守护：播放层与代理对外 API
+均不得出现取链成败计数方法，代理源码必须保留自身的取链成功标记。
+新增「成功」出口时先问自己：这处代码属于播放还是取链？取链成败不归播放器管。
 
 ### 6.6 大文件的拆分原则
 

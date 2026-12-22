@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 ///
 /// 与 UI_DESIGN.md §2–§4 一一对应。新增 UI 只允许使用这里的值;
 /// 需要新数值时先改这里,再改文档,不允许在页面里发明新令牌。
+/// 动效时长与曲线不在这里,统一见 `shared/ui/motion.dart` 的 `AppMotion`。
 abstract final class AppSpacing {
   static const double xs = 4;
   static const double sm = 8;
@@ -20,18 +21,11 @@ abstract final class AppSpacing {
   static const double dividerIndentSettings = 46; // 8 + 28 徽章 + 10
   static const double dividerIndentTrack = 58; // 8 + 40 封面 + 10
 
-  /// 迷你播放胶囊（含顶部进度条与上下内边距）的估算高度。
-  static const double miniPlayerHeight = 62;
-
   /// 导航胶囊与上方迷你播放胶囊之间的间距。
-  static const double floatingStackGap = 8;
-
-  /// 底部浮层的实际总高度：迷你播放胶囊 + 间距 + 导航胶囊。
   ///
-  /// 导航胶囊高度由用户在设置里调整，写死常量会让「调高后列表底部被压住」。
-  /// [navHeight] 传当前生效的胶囊高度（不含安全区）。
-  static double floatingBottomInset(double navHeight) =>
-      miniPlayerHeight + floatingStackGap + navHeight + md;
+  /// 底部留白由 `shared/ui/page_bottom_inset.dart` 的实测高度计算，
+  /// 不再用常量估算迷你播放胶囊高度（原先的 `miniPlayerHeight = 62` 已删除）。
+  static const double floatingStackGap = 8;
 
   /// 页面底部留白统一走 `shared/ui/page_bottom_inset.dart` 的
   /// `pageBottomPadding`：它按「是否有播放胶囊 / 导航胶囊 / 安全区」计算，
@@ -134,6 +128,124 @@ abstract final class AppOverlay {
 
   /// 播放页封面投影。
   static const Color coverShadow = Color(0x66000000);
+
+  /// 沉浸页 / 图片上的主文字。
+  static const Color onMediaHigh = Color(0xFFFFFFFF);
+
+  /// 沉浸页 / 图片上的次级文字。
+  static const Color onMediaMedium = Color(0xB3FFFFFF);
+
+  /// 沉浸页 / 图片上的弱化文字。
+  static const Color onMediaLow = Color(0x8AFFFFFF);
+
+  /// 沉浸页 / 图片上的禁用文字。
+  static const Color onMediaDisabled = Color(0x3DFFFFFF);
+}
+
+/// release 下不依赖 Theme 的错误占位配色（§7.5 登记例外）。
+///
+/// `error_placeholder.dart` 在 `MaterialApp` 之上也可能运行，因此直接使用
+/// 这里的常量，而不是依赖主题或 MediaQuery。
+abstract final class AppErrorPlaceholder {
+  static const Color background = Color(0xFF2A1F1F);
+  static const Color icon = Color(0xFFE8A0A0);
+  static const Color title = Color(0xFFF0E0E0);
+  static const Color message = Color(0xFFB89A9A);
+  static const Color detail = Color(0xFF8C7A7A);
+}
+
+/// 瞬态浮层的统一阴影(弹出菜单、音量/倍速浮层、拖拽代理等)。
+///
+/// 静态卡片/列表一律 `elevation: 0`，靠底色分层；只有浮在内容之上的
+/// 瞬态浮层才允许使用此令牌（规范 §7.6）。
+abstract final class AppElevation {
+  /// 瞬态浮层的投影。
+  static const List<BoxShadow> floating = [
+    BoxShadow(color: Color(0x33000000), blurRadius: 24, offset: Offset(0, 8)),
+  ];
+}
+
+/// 桌面端悬停/按压反馈令牌（规范 §5.1 / §7）。
+///
+/// 只在 `DeviceTier.desktop` 生效；移动端/平板触摸时不会出现悬停态。
+/// 颜色统一从 `onSurface` 取透明度，浅色/深色主题自动适配。
+abstract final class AppInteraction {
+  /// 列表行 / 卡片 / 按钮悬停时的覆盖层透明度。
+  static const double hoverOverlayAlpha = 0.06;
+
+  /// 按压时的覆盖层透明度。
+  static const double pressedOverlayAlpha = 0.12;
+
+  /// 悬停覆盖层颜色。
+  static Color hoverOverlay(ColorScheme scheme) =>
+      scheme.onSurface.withValues(alpha: hoverOverlayAlpha);
+
+  /// 按压覆盖层颜色。
+  static Color pressedOverlay(ColorScheme scheme) =>
+      scheme.onSurface.withValues(alpha: pressedOverlayAlpha);
+
+  /// 桌面端可点击元素的鼠标指针（规范 §5.1）。
+  ///
+  /// Flutter 默认的 `adaptiveClickable` 在桌面端是箭头指针，不是手型；
+  /// 这里统一用 `SystemMouseCursors.click`。
+  static const MouseCursor clickCursor = SystemMouseCursors.click;
+}
+
+/// 桌面端滚动条令牌（规范 §5.1）。
+abstract final class AppScrollbar {
+  /// 常态轨道宽度。
+  static const double thickness = 6;
+
+  /// 悬停/拖动时轨道宽度。
+  static const double thicknessHover = 8;
+
+  /// 最小滑块长度。
+  static const double minThumbLength = 32;
+
+  /// 滚动条与内容边缘的间距。
+  static const double margin = 2;
+
+  /// 滑块颜色。
+  static Color thumb(ColorScheme scheme) =>
+      scheme.onSurfaceVariant.withValues(alpha: 0.55);
+
+  /// 悬停/拖动时的滑块颜色。
+  static Color thumbHover(ColorScheme scheme) =>
+      scheme.onSurfaceVariant.withValues(alpha: 0.85);
+}
+
+/// 结构尺寸令牌(规范 §7.10)。
+///
+/// 页面禁止再写 76/208/400/460/320 等结构数字；确需新值先加这里并登记文档。
+abstract final class AppLayout {
+  /// 展开态左侧栏宽度。
+  static const double sideNavExpanded = 208;
+
+  /// 折叠态左侧栏宽度。
+  static const double sideNavCollapsed = 76;
+
+  /// 桌面端居中对话框内容宽度。
+  static const double modalWidthDesktop = 480;
+
+  /// 桌面端右侧面板宽度。
+  static const double panelWidthDesktop = 420;
+
+  /// 播放页封面最大边长。
+  static const double playerCoverMax = 320;
+
+  /// 状态行高度。
+  static const double statusLineHeight = 16;
+
+  /// 宽屏内容最大宽度。
+  static const double contentMaxWidth = 960;
+
+  /// 平板内容最大宽度。
+  static const double contentMaxWidthTablet = 720;
+
+  /// 移动端列表型弹层（评论等）占可用高度的比例。
+  ///
+  /// 只用于移动端底部 sheet 的 `mobileHeightFactor`；桌面面板铺满高度。
+  static const double mobileListSheetHeightFactor = 0.72;
 }
 
 /// 顶部提示浮层(`TopToast`)的结构尺寸与节奏。

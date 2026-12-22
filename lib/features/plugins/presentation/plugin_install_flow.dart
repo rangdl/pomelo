@@ -7,6 +7,7 @@ import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../../playback/application/player_actions.dart';
+import '../application/plugin_content_service.dart';
 import '../data/plugin_repository.dart';
 import '../domain/plugin_definition.dart';
 import '../domain/plugin_record.dart';
@@ -164,7 +165,6 @@ class PluginInstallFlow {
     final url = await showAppModal<String>(
       context: context,
       title: '导入分享链接',
-      isScrollControlled: true,
       body: (ctx) => SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -208,7 +208,9 @@ class PluginInstallFlow {
     onBusy(true);
     List<Track> tracks;
     try {
-      tracks = await ref.read(playerActionsProvider).importShared(url.trim());
+      tracks = await ref
+          .read(pluginContentServiceProvider)
+          .importShared(url.trim());
     } catch (e) {
       onBusy(false);
       _toast('导入失败: $e', isError: true);
@@ -227,7 +229,6 @@ class PluginInstallFlow {
     return showAppModal<void>(
       context: context,
       title: '已导入 ${tracks.length} 首',
-      isScrollControlled: true,
       body: (_) => SizedBox(
         height: 420,
         child: Column(
@@ -360,7 +361,7 @@ class PluginInstallFlow {
               loaded.warning!,
               style: TextStyle(
                 fontSize: AppText.rowSubtitle,
-                color: Theme.of(ctx).colorScheme.tertiary,
+                color: Theme.of(ctx).colorScheme.error,
               ),
             ),
           ],

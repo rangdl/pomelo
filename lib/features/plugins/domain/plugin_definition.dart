@@ -10,7 +10,7 @@ import 'plugin_source.dart';
 ///
 /// 与宿主 App 版本无关：宿主在同一个 major 内向后兼容，插件声明更高的
 /// minor 时要求升级 App，patch 位宿主忽略。
-const String kPmApiVersion = '2.0.0';
+const String kPmApiVersion = '2.1.0';
 
 /// 权限：插件**向宿主索要**的资源。安装时展示，运行时按声明放行。
 ///
@@ -49,6 +49,15 @@ const Map<String, List<String>> kPmCapabilities = {
     'loginRefresh',
   ],
   'report': ['reportPlay'],
+  // 媒体服务器插件（Plex / Navidrome / Jellyfin / Emby）只读库能力（2.1.0）。
+  // 写操作与行为上报列入未来计划，不在当前版本。
+  'library': [
+    'getLibraryRoots',
+    'getLibraryTracks',
+    'getLibraryAlbumArtwork',
+    'getLibraryPlaylists',
+    'getLibraryPlaylist',
+  ],
 };
 
 /// 所有方法名，即 [kPmCapabilities] 的并集，与规范第 6 节一致。

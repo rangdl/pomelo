@@ -8,6 +8,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../../shared/logging/app_logger.dart';
+import '../../../shared/platform/platform_capabilities.dart';
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
@@ -179,7 +181,7 @@ class _LogsScreenState extends ConsumerState<LogsScreen> {
 
   /// 只有桌面端才有真正的「另存为」对话框。
   bool get _hasSaveDialog =>
-      Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+      ref.read(platformCapabilitiesProvider).hasDesktopWindow;
 
   Future<void> _clear() async {
     final confirmed = await showAppConfirm(
@@ -260,26 +262,28 @@ class _LogsScreenState extends ConsumerState<LogsScreen> {
                     title: '暂无日志',
                     message: '运行中出现错误或重要事件时，会自动记录在这里。',
                   )
-                : SelectionArea(
-                    child: ListView.separated(
-                      padding: EdgeInsets.fromLTRB(
-                        AppSpacing.page,
-                        AppSpacing.xs,
-                        AppSpacing.page,
-                        bottomInset,
-                      ),
-                      itemCount: reversed.length,
-                      separatorBuilder: (_, _) => Divider(
-                        height: 1,
-                        thickness: 0.5,
-                        color: scheme.outlineVariant.withValues(alpha: 0.4),
-                      ),
-                      itemBuilder: (context, index) => _LogTile(
-                        record: reversed[index],
-                        // 点链路标签可一键只显示这条链路。
-                        onTraceTap: (trace) => ref
-                            .read(logFilterProvider.notifier)
-                            .set(filter.copyWith(trace: trace)),
+                : ContentFrame(
+                    child: SelectionArea(
+                      child: ListView.separated(
+                        padding: EdgeInsets.fromLTRB(
+                          AppSpacing.page,
+                          AppSpacing.xs,
+                          AppSpacing.page,
+                          bottomInset,
+                        ),
+                        itemCount: reversed.length,
+                        separatorBuilder: (_, _) => Divider(
+                          height: 1,
+                          thickness: 0.5,
+                          color: scheme.outlineVariant.withValues(alpha: 0.4),
+                        ),
+                        itemBuilder: (context, index) => _LogTile(
+                          record: reversed[index],
+                          // 点链路标签可一键只显示这条链路。
+                          onTraceTap: (trace) => ref
+                              .read(logFilterProvider.notifier)
+                              .set(filter.copyWith(trace: trace)),
+                        ),
                       ),
                     ),
                   ),
@@ -349,7 +353,7 @@ class _FilterBar extends StatelessWidget {
           ),
           const SizedBox(height: AppSpacing.xs),
           SizedBox(
-            height: 34,
+            height: 40,
             child: ListView(
               scrollDirection: Axis.horizontal,
               children: [
@@ -379,6 +383,7 @@ class _FilterBar extends StatelessWidget {
   }
 }
 
+/// 日志模块筛选（纯文字横排，选中 primary + w600；最小热区 ≥ 40）。
 class _Chip extends StatelessWidget {
   const _Chip({
     required this.label,
@@ -393,28 +398,30 @@ class _Chip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.only(right: AppSpacing.sm),
-      child: GestureDetector(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.md,
-            vertical: 6,
-          ),
-          decoration: BoxDecoration(
-            color: selected
-                ? scheme.primaryContainer
-                : scheme.surfaceContainerHighest,
-            borderRadius: AppRadius.badgeBorder,
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: AppText.compact,
-              color: selected
-                  ? scheme.onPrimaryContainer
-                  : scheme.onSurfaceVariant,
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: Padding(
+        padding: const EdgeInsets.only(right: AppSpacing.sm),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 40),
+          child: InkWell(
+            mouseCursor: AppInteraction.clickCursor,
+            borderRadius: BorderRadius.circular(AppRadius.badge),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+              child: Center(
+                widthFactor: 1,
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: AppText.rowTitle,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    color: selected ? scheme.primary : scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
             ),
           ),
         ),
@@ -435,7 +442,7 @@ class _LogTile extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final color = switch (record.level) {
       LogLevel.error => scheme.error,
-      LogLevel.warn => scheme.tertiary,
+      LogLevel.warn => scheme.primary,
       LogLevel.info => scheme.onSurface,
       LogLevel.debug => scheme.onSurfaceVariant,
     };
@@ -450,7 +457,7 @@ class _LogTile extends StatelessWidget {
               Text(
                 formatLogTime(record.time),
                 style: TextStyle(
-                  fontSize: 11,
+                  fontSize: AppText.compact,
                   color: scheme.onSurfaceVariant,
                   fontFamily: 'monospace',
                 ),
@@ -471,8 +478,8 @@ class _LogTile extends StatelessWidget {
                 const SizedBox(width: 4),
                 _Badge(
                   text: '×${record.repeat}',
-                  color: scheme.onTertiaryContainer,
-                  background: scheme.tertiaryContainer,
+                  color: scheme.onPrimaryContainer,
+                  background: scheme.primaryContainer,
                 ),
               ],
               if (record.trace != null) ...[
@@ -489,14 +496,14 @@ class _LogTile extends StatelessWidget {
                       backgroundColor: scheme.primaryContainer,
                       visualDensity: VisualDensity.compact,
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(4),
+                        borderRadius: AppRadius.badgeBorder,
                       ),
                     ),
                     onPressed: () => onTraceTap(record.trace!),
                     child: Text(
                       '链路 ${record.trace}',
                       style: TextStyle(
-                        fontSize: 10.5,
+                        fontSize: AppText.compact,
                         color: scheme.onPrimaryContainer,
                       ),
                     ),
@@ -508,7 +515,11 @@ class _LogTile extends StatelessWidget {
           const SizedBox(height: 2),
           Text(
             record.message,
-            style: TextStyle(fontSize: 13, height: 1.35, color: color),
+            style: TextStyle(
+              fontSize: AppText.rowTitle,
+              height: 1.35,
+              color: color,
+            ),
           ),
           if (record.fields.isNotEmpty)
             Padding(
@@ -518,7 +529,7 @@ class _LogTile extends StatelessWidget {
                     .map((e) => '${e.key}=${e.value}')
                     .join('  '),
                 style: TextStyle(
-                  fontSize: 11.5,
+                  fontSize: AppText.compact,
                   height: 1.3,
                   color: scheme.onSurfaceVariant,
                   fontFamily: 'monospace',
@@ -548,11 +559,11 @@ class _Badge extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
       decoration: BoxDecoration(
         color: background,
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: AppRadius.badgeBorder,
       ),
       child: Text(
         text,
-        style: TextStyle(fontSize: 10.5, color: color, height: 1.4),
+        style: TextStyle(fontSize: AppText.compact, color: color, height: 1.4),
       ),
     );
   }

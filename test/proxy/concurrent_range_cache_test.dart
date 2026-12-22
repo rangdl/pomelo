@@ -117,12 +117,27 @@ void main() {
       expect(fullLen, audioBytes.length, reason: '整段拉应拿到完整内容');
 
       // 关键：缓存文件必须真的落盘，而不是因为并发删除导致 rename 失败。
+      //
+      // 客户端按 Content-Length 读满字节即结束响应，服务端此时可能仍在等
+      // 读租约释放后做 rename（归档在响应 EOF 之后几毫秒落定），因此轮询
+      // 等待归档完成，而不是立刻断言。
       final audioDir = Directory('${tmp.path}/media_cache/audio');
-      final cached = <File>[];
-      if (await audioDir.exists()) {
-        await for (final e in audioDir.list()) {
-          if (e is File && e.path.endsWith('.audio')) cached.add(e);
+      Future<List<File>> findCached() async {
+        final files = <File>[];
+        if (await audioDir.exists()) {
+          await for (final e in audioDir.list()) {
+            if (e is File && e.path.endsWith('.audio')) files.add(e);
+          }
         }
+        return files;
+      }
+
+      var cached = <File>[];
+      final deadline = DateTime.now().add(const Duration(seconds: 2));
+      while (DateTime.now().isBefore(deadline)) {
+        cached = await findCached();
+        if (cached.isNotEmpty) break;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
       }
       expect(cached, hasLength(1), reason: '并发请求不应把正在写的残片删掉，缓存必须成功归档');
       expect(

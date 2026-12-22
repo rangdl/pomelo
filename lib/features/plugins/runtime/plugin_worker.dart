@@ -600,9 +600,7 @@ $source
           level: 'warn',
         );
       }
-      _js.evaluate(
-        'globalThis.__pm_state.pluginId = ${jsonEncode(stableId)}',
-      );
+      _js.evaluate('globalThis.__pm_state.pluginId = ${jsonEncode(stableId)}');
       if (storageDir.isNotEmpty) {
         final root = Directory(storageDir);
         // 旧版本按插件自报 id 存过文件：目标不存在时改名接续。

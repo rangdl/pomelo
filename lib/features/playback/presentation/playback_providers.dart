@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../shared/logging/app_logger.dart';
 import '../../../shared/models/lyric_candidate.dart';
 import '../../../shared/models/track.dart';
+import '../../../shared/models/track_source.dart';
+import '../../../shared/platform/platform_capabilities.dart';
 import '../../../shared/platform/window_host.dart';
 import '../../../shared/settings/equalizer.dart';
 import '../../../shared/settings/lock_screen_lyric.dart';
@@ -15,13 +16,15 @@ import '../../../shared/settings/lyric_offset.dart';
 import '../../plugins/application/plugin_content_service.dart';
 import '../../plugins/presentation/library_providers.dart';
 import '../application/equalizer_controller.dart';
-import '../application/player_actions.dart';
 import '../data/audio_player_service.dart';
 import '../data/lrc_parser.dart';
 import '../data/media_proxy_server.dart';
 import '../data/playback_store.dart';
 import '../domain/play_mode.dart';
 import '../domain/play_queue.dart';
+import '../application/active_playback_output.dart';
+import '../application/playback_orchestrator.dart';
+import '../domain/playback_output.dart';
 import '../domain/playback_position_sampler.dart';
 import '../domain/playback_snapshot.dart';
 
@@ -101,6 +104,42 @@ final playModeProvider = NotifierProvider<PlayModeNotifier, PlayMode>(
 final audioPlayerProvider = Provider<AudioPlayerService>((ref) {
   throw UnimplementedError('audioPlayerProvider 需在 ProviderScope 中 override');
 });
+
+/// 统一播放输出：本地播放委托给 [AudioPlayerService]，投送到远端设备时
+/// 切换到远端目标。UI、快捷键、持久化与统计统一读这个 provider，不关心
+/// 背后是本地引擎还是 DLNA 渲染器。
+final playbackOutputProvider = Provider<PlaybackOutput>((ref) {
+  final output = ActivePlaybackOutput(ref.watch(audioPlayerProvider));
+  ref.onDispose(output.dispose);
+  return output;
+});
+
+/// 远端投送目标工厂（由 `app/` 装配层注入，避免 `playback` 反向依赖 `dlna`）。
+/// 未注入时无法投送远端设备。
+final remoteTargetFactoryProvider = Provider<RemoteTargetFactory?>(
+  (ref) => null,
+);
+
+/// 远端投送媒体规划器（由 `app/` 装配层注入）。
+final remoteMediaPlannerProvider = Provider<RemoteMediaPlanner?>((ref) => null);
+
+/// 打开远端设备选择并投送当前曲目（由 `app/` 装配层注入，避免
+/// `features/playback` 反向依赖 `features/dlna`）。未注入时入口不可用。
+typedef RemoteCastPicker = Future<void> Function(BuildContext context);
+
+final remoteCastPickerProvider = Provider<RemoteCastPicker?>((ref) => null);
+
+/// 播放链接缓存端口（由 `main()` 启动时注入具体实现）。
+///
+/// 业务代码通过这个 provider 读写链接缓存，不再直接读取全局
+/// `MediaLinkCache.instance`；未注入时返回 null（单测/纯逻辑场景）。
+final mediaLinkStoreProvider = Provider<MediaLinkStore?>((ref) => null);
+
+/// 本地媒体代理服务端口（由 `main()` 启动后注入）。
+///
+/// 业务代码通过这个 provider 获取代理实例，不再直接读取全局
+/// `MediaProxyServer.instance`；未注入时返回 null（回退直连远端地址）。
+final mediaProxyServerProvider = Provider<MediaProxyServer?>((ref) => null);
 
 // ---------------------------------------------------------------------------
 // 取链阶段 / 乐观播放态
@@ -274,8 +313,8 @@ class PlaybackIntentNotifier extends Notifier<bool?> {
 
   @override
   bool? build() {
-    final player = ref.read(audioPlayerProvider);
-    _sub = player.playingStream.listen((actual) {
+    final output = ref.read(playbackOutputProvider);
+    _sub = output.playingStream.listen((actual) {
       final intent = state;
       if (intent == null) return;
       // 真实状态已追上意图，交还控制权。
@@ -283,9 +322,17 @@ class PlaybackIntentNotifier extends Notifier<bool?> {
         state = null;
         return;
       }
+      // 投送远端时没有本地 loadedId 可参考，直接以远端真实状态为准。
+      if (output.isRemote) return;
       // 切歌途中会短暂出现 playing=false，此时引擎里仍是旧曲，不能误清；
       // 只有引擎里已无加载媒体（stop）才把乐观态交还。
-      if (!actual && player.loadedId == null) state = null;
+      String? loadedId;
+      try {
+        loadedId = ref.read(audioPlayerProvider).loadedId;
+      } catch (_) {
+        // 单测未注入播放器时按「无加载媒体」处理。
+      }
+      if (!actual && loadedId == null) state = null;
     });
     ref.onDispose(() => _sub?.cancel());
     return null;
@@ -412,7 +459,7 @@ class SleepTimerNotifier extends Notifier<DateTime?> {
   }
 
   void _pauseNow() {
-    ref.read(audioPlayerProvider).pause();
+    ref.read(playbackOutputProvider).pause();
     state = null;
     remaining.value = Duration.zero;
   }
@@ -510,7 +557,7 @@ final playbackPersistenceProvider = Provider<void>((ref) {
   Duration? resolveDuration() {
     final queue = ref.read(playQueueProvider);
     if (queue.isEmpty) return null;
-    final player = ref.read(audioPlayerProvider);
+    final player = ref.read(playbackOutputProvider);
     // 引擎解析出的真实时长优先；拿不到就用条目自带的。
     // 后者可能是空的（酷狗等插件不返回时长），所以必须把前者存下来，
     // 否则冷启动恢复后总时长只能显示 00:00。
@@ -533,12 +580,12 @@ final playbackPersistenceProvider = Provider<void>((ref) {
     lastPositionWrite = DateTime.now();
     trailing?.cancel();
     trailing = null;
-    final player = ref.read(audioPlayerProvider);
+    final player = ref.read(playbackOutputProvider);
     unawaited(
       savePlaybackCursor(
         queueIndex: index,
         // 优先用位置流给出的值：暂停瞬间引擎的 state.position 可能滞后为 0。
-        position: sampler.last ?? player.displayPosition,
+        position: sampler.last ?? player.position,
         duration: resolveDuration(),
         mode: ref.read(playModeProvider),
         database: ref.read(libraryDatabaseProvider),
@@ -584,7 +631,9 @@ final playbackPersistenceProvider = Provider<void>((ref) {
     if (queueDirty) flushQueue();
     if (cursorDirty) writeCursor();
     // 链接缓存的 2s 写盘防抖窗口内的最后一次变更也别丢。
-    unawaited(MediaLinkCache.instance?.flushNow() ?? Future<void>.value());
+    final linkStore =
+        ref.read(mediaLinkStoreProvider) ?? MediaLinkCache.instance;
+    unawaited(linkStore?.flushNow() ?? Future<void>.value());
   }
 
   /// 结构类变化（队列 / 模式 / 切歌）合并 500ms，避免拖动队列时连续落盘。
@@ -629,7 +678,7 @@ final playbackPersistenceProvider = Provider<void>((ref) {
 
   // 播放位置变化不会改任何 provider，必须单独监听：否则暂停在 01:09 时
   // 磁盘上仍是上一次队列变化时的 0，重启后就从 0 开始。
-  final player = ref.read(audioPlayerProvider);
+  final player = ref.read(playbackOutputProvider);
   final posSub = player.positionStream.listen((pos) {
     if (!sampler.accept(pos)) return;
     cursorDirty = true;
@@ -648,10 +697,24 @@ final playbackPersistenceProvider = Provider<void>((ref) {
 /// 队列内容是否一致（按 identity 逐个比较，不比较 Track 对象本身）。
 ///
 /// `jumpTo` 会复制一份列表来触发监听，内容其实没变——那种情况不该重写队列。
+///
+/// 同一 identity 的曲目也可能来源列表变了（例如「边听边存」归档后追加了
+/// 本地来源）：快照里要带上来源，否则重启后队列里缺本地来源，会重新下载。
+/// 因此 identity 相同还要比较来源列表。
 bool _sameTracks(List<Track> a, List<Track> b) {
   if (a.length != b.length) return false;
   for (var i = 0; i < a.length; i++) {
-    if (!identical(a[i], b[i]) && a[i].identity != b[i].identity) return false;
+    if (identical(a[i], b[i])) continue;
+    if (a[i].identity != b[i].identity) return false;
+    if (!_sameSources(a[i].trackSources, b[i].trackSources)) return false;
+  }
+  return true;
+}
+
+bool _sameSources(List<TrackSource> a, List<TrackSource> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i].identity != b[i].identity || a[i].id != b[i].id) return false;
   }
   return true;
 }
@@ -676,9 +739,10 @@ class _PlaybackLifecycleObserver with WidgetsBindingObserver {
 ///
 /// 仅 iOS 有实际效果；其它平台即使开启也不调用底层，避免无谓开销。
 final lockScreenLyricSyncProvider = Provider<void>((ref) {
-  if (!Platform.isIOS) return;
+  if (!ref.read(platformCapabilitiesProvider).isIOS) return;
 
   final player = ref.read(audioPlayerProvider);
+  final output = ref.read(playbackOutputProvider);
   List<LyricLine> lines = const [];
   int lastActive = -1;
   StreamSubscription<Duration>? sub;
@@ -714,7 +778,7 @@ final lockScreenLyricSyncProvider = Provider<void>((ref) {
   void resubscribe() {
     sub?.cancel();
     lastActive = -1;
-    sub = player.positionStream.listen(push);
+    sub = output.positionStream.listen(push);
   }
 
   // 模式变化或切歌：重新评估歌词来源。
@@ -786,7 +850,7 @@ final lyricSourcesProvider = FutureProvider<List<LyricSourceOption>>((
 ) async {
   final item = ref.watch(nowPlayingProvider);
   if (item == null) return const [];
-  return ref.read(playerActionsProvider).listLyricSources(item);
+  return ref.read(pluginContentServiceProvider).listLyricSources(item);
 });
 
 /// 用户在「选择歌词」弹窗里选中的具体歌词版本；null 表示自动匹配。
@@ -821,7 +885,7 @@ final lyricLinesProvider = FutureProvider<List<LyricLine>>((ref) async {
   final preferred = ref.watch(preferredLyricSourceProvider);
   final picked = ref.watch(pickedLyricCandidateProvider);
   final result = await ref
-      .read(playerActionsProvider)
+      .read(pluginContentServiceProvider)
       .fetchLyric(item, preferredSourceId: preferred, pickedCandidate: picked);
   if (result == null || result.content.trim().isEmpty) return const [];
 
@@ -905,7 +969,7 @@ final windowHostSyncProvider = Provider<void>((ref) {
   final host = ref.watch(windowHostProvider);
   if (!host.isSupported) return;
 
-  final player = ref.watch(audioPlayerProvider);
+  final player = ref.watch(playbackOutputProvider);
   var lastBuffering = player.buffering;
   final sub = player.bufferingStream.listen((buffering) {
     if (buffering == lastBuffering) return;

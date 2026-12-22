@@ -57,6 +57,8 @@ void main() {
         'consecutiveFailureLimit',
         'cacheLimitMb',
         'tlsPolicy',
+        'offlineLibraryEnabled',
+        'localLibraryPath',
       ]) {
         expect(resettableSettingsKeys, contains(key), reason: '$key 应该参与还原');
       }

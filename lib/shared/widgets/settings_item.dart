@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../ui/tokens.dart';
+import 'focus_highlight.dart';
 
 /// 分组列表行:28×28 主题色图标徽章 + 14sp 标题 + 11.5sp 副标题 + 尾部 chevron。
 ///
@@ -13,6 +14,7 @@ class SettingsItem extends StatelessWidget {
     this.subtitle,
     this.trailing,
     this.onTap,
+    this.onSecondaryTap,
     this.danger = false,
     this.showChevron,
   });
@@ -24,6 +26,9 @@ class SettingsItem extends StatelessWidget {
   /// 不传且 [onTap] 非空时,默认显示 chevron。
   final Widget? trailing;
   final VoidCallback? onTap;
+
+  /// 桌面右键（长按）菜单入口；菜单项由页面传入。
+  final GestureTapDownCallback? onSecondaryTap;
   final bool danger;
 
   /// 是否显示尾部箭头。默认按 [onTap] 推断;
@@ -38,7 +43,7 @@ class SettingsItem extends StatelessWidget {
         : AppIconBadge.background(scheme);
     final badgeFg = danger ? scheme.error : AppIconBadge.foreground(scheme);
 
-    return ListTile(
+    final tile = ListTile(
       onTap: onTap,
       leading: Container(
         width: AppIconBadge.size,
@@ -78,6 +83,16 @@ class SettingsItem extends StatelessWidget {
                   color: scheme.onSurfaceVariant,
                 )
               : null),
+    );
+    final highlighted = AppFocusHighlight(
+      borderRadius: AppRadius.badge,
+      child: tile,
+    );
+    if (onSecondaryTap == null) return highlighted;
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onSecondaryTapDown: onSecondaryTap,
+      child: highlighted,
     );
   }
 }

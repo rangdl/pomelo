@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
+import '../ui/tokens.dart';
 import '../settings/nav_animation.dart';
 import '../settings/nav_bar_style.dart';
 
@@ -161,6 +162,7 @@ class _NavBarCapsuleState extends ConsumerState<NavBarCapsule>
                                 metrics: metrics,
                                 color: accent,
                                 idleColor: scheme.onSurfaceVariant,
+                                selected: tween.index.round() == i,
                                 onTap: widget.onTap == null
                                     ? null
                                     : () => widget.onTap!(i),
@@ -247,6 +249,7 @@ class _NavItem extends StatelessWidget {
     required this.color,
     required this.idleColor,
     required this.onTap,
+    this.selected = false,
   });
 
   final IconData icon;
@@ -256,37 +259,49 @@ class _NavItem extends StatelessWidget {
   final Color color;
   final Color idleColor;
   final VoidCallback? onTap;
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
     final fg = Color.lerp(idleColor, color, emphasis)!;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      // 预览时 onTap 为 null，不拦截点击。
-      onTap: onTap,
-      child: Padding(
-        padding: EdgeInsets.only(top: metrics.iconTopPadding),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Transform.scale(
-              scale: lerpDouble(0.92, 1.0, emphasis),
-              child: Icon(icon, size: metrics.iconSize, color: fg),
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      excludeSemantics: true,
+      child: MouseRegion(
+        cursor: onTap == null ? MouseCursor.defer : AppInteraction.clickCursor,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          // 预览时 onTap 为 null，不拦截点击。
+          onTap: onTap,
+          child: Padding(
+            padding: EdgeInsets.only(top: metrics.iconTopPadding),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Transform.scale(
+                  scale: lerpDouble(0.92, 1.0, emphasis),
+                  child: Icon(icon, size: metrics.iconSize, color: fg),
+                ),
+                SizedBox(height: metrics.iconTextGap),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: metrics.fontSize,
+                    // 字重不能连续插值，过半程再切到加粗。
+                    fontWeight: emphasis > 0.5
+                        ? FontWeight.w600
+                        : FontWeight.w400,
+                    color: fg,
+                  ),
+                ),
+              ],
             ),
-            SizedBox(height: metrics.iconTextGap),
-            Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: metrics.fontSize,
-                // 字重不能连续插值，过半程再切到加粗。
-                fontWeight: emphasis > 0.5 ? FontWeight.w600 : FontWeight.w400,
-                color: fg,
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );

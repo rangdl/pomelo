@@ -10,9 +10,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/media/media_contract.dart';
+import '../../../shared/models/local_source.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/models/track_source.dart';
 import '../../../shared/ui/duration_fmt.dart';
+import '../../../shared/ui/motion.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/adaptive_dialog.dart';
 import '../../../shared/widgets/selection_sheet.dart';
@@ -20,7 +22,7 @@ import '../../../shared/widgets/top_toast.dart';
 import '../../plugins/presentation/library_providers.dart';
 import '../../plugins/presentation/plugin_providers.dart';
 import '../application/player_actions.dart';
-import '../data/audio_player_service.dart';
+import '../domain/playback_output.dart';
 import '../domain/play_mode.dart';
 import 'playback_providers.dart';
 
@@ -37,7 +39,7 @@ class PlayModeButton extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return IconButton(
       iconSize: 24,
-      color: Colors.white70,
+      color: AppOverlay.onMediaMedium,
       tooltip: mode.label,
       onPressed: () => ref.read(playModeProvider.notifier).cycle(),
       icon: Icon(switch (mode) {
@@ -58,7 +60,7 @@ class PlayModeButton extends ConsumerWidget {
 class PlayPauseButton extends ConsumerWidget {
   const PlayPauseButton({super.key, required this.player});
 
-  final AudioPlayerService player;
+  final PlaybackOutput player;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -78,7 +80,8 @@ class PlayPauseButton extends ConsumerWidget {
             final playing = intent ?? (snap.data ?? false);
             return IconButton(
               iconSize: 60,
-              color: Colors.white,
+              color: AppOverlay.onMediaHigh,
+              tooltip: playing ? '暂停' : '播放',
               onPressed: () => ref.read(playerActionsProvider).togglePlay(),
               // 加载中：显示与图标同尺寸的环形进度，既不跳动也说明「正在忙」。
               icon: loading
@@ -91,14 +94,16 @@ class PlayPauseButton extends ConsumerWidget {
                           height: 28,
                           child: CircularProgressIndicator(
                             strokeWidth: 2.4,
-                            valueColor: AlwaysStoppedAnimation(Colors.white),
+                            valueColor: AlwaysStoppedAnimation(
+                              AppOverlay.onMediaHigh,
+                            ),
                           ),
                         ),
                       ),
                     )
                   // 播放/暂停切换时缩放过渡,替代生硬跳变。
                   : AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 200),
+                      duration: AppMotion.of(context, AppMotion.quick),
                       transitionBuilder: (child, animation) =>
                           ScaleTransition(scale: animation, child: child),
                       child: Icon(
@@ -128,11 +133,12 @@ class FavoriteButton extends ConsumerWidget {
     final isFav =
         favorites.value != null &&
         ref.read(favoritesProvider.notifier).contains(item);
+    final scheme = Theme.of(context).colorScheme;
     return IconButton(
       tooltip: isFav ? '取消收藏' : '收藏',
       icon: Icon(
         isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-        color: isFav ? Colors.redAccent : Colors.white,
+        color: isFav ? scheme.primary : AppOverlay.onMediaHigh,
         size: 26,
       ),
       onPressed: () async {
@@ -200,13 +206,20 @@ class _CoverPlaceholder extends StatelessWidget {
         ),
       ),
       child: const Center(
-        child: Icon(Icons.music_note_rounded, color: Colors.white24, size: 64),
+        child: Icon(
+          Icons.music_note_rounded,
+          color: AppOverlay.onMediaDisabled,
+          size: 64,
+        ),
       ),
     );
   }
 }
 
 /// 背景:封面放大 + 强模糊 + 暗化。
+///
+/// 播放页背景模糊是规范 §7.7 登记的固定例外，必须且只能通过这个共享组件
+/// 使用（页面不得自行 `ImageFiltered` / `BackdropFilter`）。
 class BlurredBackdrop extends StatelessWidget {
   const BlurredBackdrop({super.key, required this.artwork});
 
@@ -302,10 +315,10 @@ class PlayerProgressBar extends StatelessWidget {
                     overlayShape: const RoundSliderOverlayShape(
                       overlayRadius: 14,
                     ),
-                    thumbColor: Colors.white,
-                    activeTrackColor: Colors.white,
-                    inactiveTrackColor: Colors.white24,
-                    overlayColor: Colors.white24,
+                    thumbColor: AppOverlay.onMediaHigh,
+                    activeTrackColor: AppOverlay.onMediaHigh,
+                    inactiveTrackColor: AppOverlay.onMediaDisabled,
+                    overlayColor: AppOverlay.onMediaDisabled,
                   ),
                   child: Slider(
                     value: value,
@@ -327,7 +340,7 @@ class PlayerProgressBar extends StatelessWidget {
                         formatDuration(current),
                         style: const TextStyle(
                           fontSize: AppText.compact,
-                          color: Colors.white70,
+                          color: AppOverlay.onMediaMedium,
                         ),
                       ),
                       Expanded(
@@ -336,7 +349,7 @@ class PlayerProgressBar extends StatelessWidget {
                           textAlign: TextAlign.center,
                           style: const TextStyle(
                             fontSize: AppText.compact,
-                            color: Colors.white54,
+                            color: AppOverlay.onMediaLow,
                           ),
                         ),
                       ),
@@ -344,7 +357,7 @@ class PlayerProgressBar extends StatelessWidget {
                         formatDuration(duration),
                         style: const TextStyle(
                           fontSize: AppText.compact,
-                          color: Colors.white70,
+                          color: AppOverlay.onMediaMedium,
                         ),
                       ),
                     ],
@@ -372,11 +385,20 @@ bool canShowComments(WidgetRef ref, Track item) {
 /// 没有 key 时退回插件 id。
 String _sourceLabel(TrackSource? source) {
   if (source == null) return '未知来源';
+  if (source.pluginId == kLocalPluginId) return '本地音乐库';
+  if (source.isFileSource) return '文件源';
   final key = source.sourceKey;
   if (key != null && key.isNotEmpty) return key;
   final plugin = source.pluginId;
   return (plugin == null || plugin.isEmpty) ? '未知来源' : plugin;
 }
+
+/// 可切换的远端播放来源：本地音乐库与文件源来源不是「另一个音源」，不能
+/// 拿来切换首选来源（会把本地路径置顶并改变 `Track.identity`），这里排除。
+List<TrackSource> _switchableSources(Track track) => [
+  for (final source in track.trackSources)
+    if (source.pluginId != kLocalPluginId && !source.isFileSource) source,
+];
 
 /// 右上角「更多」：从底部弹出的操作面板。
 ///
@@ -384,7 +406,7 @@ String _sourceLabel(TrackSource? source) {
 void showMoreSheet(
   BuildContext context,
   WidgetRef ref, {
-  required AudioPlayerService player,
+  required PlaybackOutput player,
   required PlaybackStage stage,
   Track? nowPlaying,
 }) {
@@ -409,6 +431,27 @@ void showMoreSheet(
                   ref.read(playerActionsProvider).refreshCurrent();
                 },
         ),
+        if (ref.read(remoteCastPickerProvider) != null)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.cast_rounded),
+            title: Text(player.isRemote ? '停止投送' : '投送到设备'),
+            subtitle: Text(
+              player.isRemote
+                  ? '正在 ${player.remoteName ?? '远端设备'} 播放'
+                  : '投送到局域网内的 DLNA 音箱或电视',
+            ),
+            onTap: () async {
+              final picker = ref.read(remoteCastPickerProvider);
+              if (player.isRemote) {
+                Navigator.pop(ctx);
+                await ref.read(playerActionsProvider).stopRemoteCast();
+                return;
+              }
+              Navigator.pop(ctx);
+              if (picker != null) await picker(context);
+            },
+          ),
         ListTile(
           contentPadding: EdgeInsets.zero,
           leading: const Icon(Icons.volume_up_rounded),
@@ -423,8 +466,8 @@ void showMoreSheet(
             showVolumeSheet(context, player);
           },
         ),
-        // 同一首歌有多个来源时才出现。来源由本地媒体库记录，切换会重播。
-        if (current != null && current.trackSources.length > 1)
+        // 同一首歌有多个远端来源时才出现。来源由本地媒体库记录，切换会重播。
+        if (current != null && _switchableSources(current).length > 1)
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.swap_horiz_rounded),
@@ -438,7 +481,7 @@ void showMoreSheet(
                 title: '播放来源',
                 current: track.identity,
                 options: [
-                  for (final source in track.trackSources)
+                  for (final source in _switchableSources(track))
                     SelectionOption(
                       value: source.identity,
                       label: _sourceLabel(source),
@@ -458,7 +501,7 @@ void showMoreSheet(
 }
 
 /// 音量弹层。
-void showVolumeSheet(BuildContext context, AudioPlayerService player) {
+void showVolumeSheet(BuildContext context, PlaybackOutput player) {
   final volumeStream = player.volumeStream;
   // 弹层背景走主题(跟随亮/暗模式),不写死深色。
   showAppModal<void>(

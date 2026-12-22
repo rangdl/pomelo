@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/settings/playback_resilience.dart';
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
@@ -349,224 +350,195 @@ class _ChainViewState extends ConsumerState<_ChainView> {
       }
     }
 
-    return ListView(
-      padding: EdgeInsets.fromLTRB(
-        AppSpacing.page,
-        AppSpacing.sm,
-        AppSpacing.page,
-        pageBottomPadding(context, ref),
-      ),
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  key == kDefaultChainKey
-                      ? '未单独配置的音源都会回落到这条链。'
-                      : '「${sourceKeyLabel(key)}」取链失败时按此顺序尝试。',
-                  style: TextStyle(
-                    fontSize: AppText.rowSubtitle,
-                    color: scheme.onSurfaceVariant,
+    return ContentFrame(
+      child: ListView(
+        padding: EdgeInsets.fromLTRB(
+          AppSpacing.page,
+          AppSpacing.sm,
+          AppSpacing.page,
+          pageBottomPadding(context, ref),
+        ),
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    key == kDefaultChainKey
+                        ? '未单独配置的音源都会回落到这条链。'
+                        : '「${sourceKeyLabel(key)}」取链失败时按此顺序尝试。',
+                    style: TextStyle(
+                      fontSize: AppText.rowSubtitle,
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
                 ),
-              ),
-              if (widget.onRename != null)
-                TextButton(
-                  onPressed: widget.onRename,
-                  child: const Text('重命名'),
-                ),
-              if (widget.onRemoveChain != null)
-                TextButton(
-                  onPressed: widget.onRemoveChain,
-                  child: Text('删除', style: TextStyle(color: scheme.error)),
-                ),
-            ],
+                if (widget.onRename != null)
+                  TextButton(
+                    onPressed: widget.onRename,
+                    child: const Text('重命名'),
+                  ),
+                if (widget.onRemoveChain != null)
+                  TextButton(
+                    onPressed: widget.onRemoveChain,
+                    child: Text('删除', style: TextStyle(color: scheme.error)),
+                  ),
+              ],
+            ),
           ),
-        ),
-        const SizedBox(height: AppSpacing.sm),
-        const SectionHeader('已加入的插件'),
-        if (selected.isEmpty)
-          GroupCard(
-            children: const [
-              SettingsItem(
-                icon: Icons.inbox_rounded,
-                title: '还没有插件',
-                subtitle: '在下方候选列表勾选即可加入',
-                showChevron: false,
-              ),
-            ],
-          )
-        else
-          GroupCard(
-            dividerIndent: 0,
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(AppSpacing.sm),
-                child: ReorderableListView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  buildDefaultDragHandles: false,
-                  itemCount: selected.length,
-                  onReorderItem: (from, to) {
-                    final next = selected.map((p) => p.id).toList();
-                    final item = next.removeAt(from);
-                    next.insert(to, item);
-                    ref
-                        .read(fallbackChainsProvider.notifier)
-                        .setChain(key, next);
-                  },
-                  itemBuilder: (context, i) {
-                    final p = selected[i];
-                    // 已加入但不再符合兜底条件：标红提示，它实际不会被尝试。
-                    final inactive = !eligible(p);
-                    final reason = !p.enabled
-                        ? '插件已停用'
-                        : !p.allowFallback
-                        ? '未开启「允许兜底取链」'
-                        : '已关闭「插件自行解析链接」';
-                    return ListTile(
-                      key: ValueKey(p.id),
-                      shape: inactive
-                          ? RoundedRectangleBorder(
-                              borderRadius: AppRadius.cardBorder,
-                              side: BorderSide(color: scheme.error, width: 1.5),
-                            )
-                          : null,
-                      leading: Text(
-                        '${i + 1}',
-                        style: inactive ? TextStyle(color: scheme.error) : null,
-                      ),
-                      title: Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              p.displayName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: inactive
-                                  ? TextStyle(color: scheme.error)
-                                  : null,
-                            ),
-                          ),
-                          if (inactive) ...[
-                            const SizedBox(width: AppSpacing.xs),
-                            Icon(
-                              Icons.warning_amber_rounded,
-                              size: 16,
-                              color: scheme.error,
-                            ),
-                          ],
-                        ],
-                      ),
-                      subtitle: Text(
-                        inactive
+          const SizedBox(height: AppSpacing.sm),
+          const SectionHeader('已加入的插件'),
+          if (selected.isEmpty)
+            GroupCard(
+              children: const [
+                SettingsItem(
+                  icon: Icons.inbox_rounded,
+                  title: '还没有插件',
+                  subtitle: '在下方候选列表勾选即可加入',
+                  showChevron: false,
+                ),
+              ],
+            )
+          else
+            GroupCard(
+              dividerIndent: 0,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(AppSpacing.sm),
+                  child: ReorderableListView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    buildDefaultDragHandles: false,
+                    itemCount: selected.length,
+                    onReorderItem: (from, to) {
+                      final next = selected.map((p) => p.id).toList();
+                      final item = next.removeAt(from);
+                      next.insert(to, item);
+                      ref
+                          .read(fallbackChainsProvider.notifier)
+                          .setChain(key, next);
+                    },
+                    itemBuilder: (context, i) {
+                      final p = selected[i];
+                      // 已加入但不再符合兜底条件：标红提示，它实际不会被尝试。
+                      final inactive = !eligible(p);
+                      final reason = !p.enabled
+                          ? '插件已停用'
+                          : !p.allowFallback
+                          ? '未开启「允许兜底取链」'
+                          : '已关闭「插件自行解析链接」';
+                      return SettingsItem(
+                        key: ValueKey(p.id),
+                        icon: Icons.extension_rounded,
+                        title:
+                            '${i + 1}. ${p.displayName}'
+                            '${inactive ? '（已失效）' : ''}',
+                        subtitle: inactive
                             ? '已不在兜底链中：$reason'
                             : '${p.displayOrigin.label} · '
                                   '${effectiveSourceKeys(p).join(' / ')}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: inactive ? TextStyle(color: scheme.error) : null,
-                      ),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            tooltip: '移出此链',
-                            icon: const Icon(
-                              Icons.remove_circle_outline_rounded,
+                        danger: inactive,
+                        showChevron: false,
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              tooltip: '移出此链',
+                              icon: const Icon(
+                                Icons.remove_circle_outline_rounded,
+                              ),
+                              onPressed: () => toggle(p, false),
                             ),
-                            onPressed: () => toggle(p, false),
-                          ),
-                          ReorderableDragStartListener(
-                            index: i,
-                            child: const Icon(Icons.drag_handle_rounded),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
+                            ReorderableDragStartListener(
+                              index: i,
+                              child: const Icon(Icons.drag_handle_rounded),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
                 ),
-              ),
-            ],
-          ),
-        const SizedBox(height: AppSpacing.xl),
-        const SectionHeader('候选插件'),
-        GroupCard(
-          dividerIndent: 0,
-          children: [
-            if (matched.isEmpty && unmatched.isEmpty)
-              const SettingsItem(
-                icon: Icons.inbox_rounded,
-                title: '没有可用的兜底插件',
-                subtitle: '需要插件启用、允许兜底且能取链',
-                showChevron: false,
-              ),
-            for (final p in matched)
-              _CandidateRow(
-                plugin: p,
-                checked: selectedIds.contains(p.id),
-                onChanged: (v) => toggle(p, v),
-              ),
-            if (unmatched.isNotEmpty)
-              SettingsItem(
-                icon: _showOthers
-                    ? Icons.expand_less_rounded
-                    : Icons.expand_more_rounded,
-                title: '其它插件 (${unmatched.length})',
-                subtitle: '不声明该音源的插件，仍可手动加入',
-                showChevron: false,
-                onTap: () => setState(() => _showOthers = !_showOthers),
-              ),
-            if (_showOthers)
-              for (final p in unmatched)
+              ],
+            ),
+          const SizedBox(height: AppSpacing.xl),
+          const SectionHeader('候选插件'),
+          GroupCard(
+            dividerIndent: 0,
+            children: [
+              if (matched.isEmpty && unmatched.isEmpty)
+                const SettingsItem(
+                  icon: Icons.inbox_rounded,
+                  title: '没有可用的兜底插件',
+                  subtitle: '需要插件启用、允许兜底且能取链',
+                  showChevron: false,
+                ),
+              for (final p in matched)
                 _CandidateRow(
                   plugin: p,
                   checked: selectedIds.contains(p.id),
                   onChanged: (v) => toggle(p, v),
                 ),
-          ],
-        ),
-        const SizedBox(height: AppSpacing.xl),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.page,
-            AppSpacing.sm,
-            AppSpacing.page,
-            0,
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '熔断',
-                  style: TextStyle(
-                    fontSize: AppText.sectionHeader,
-                    color: scheme.onSurfaceVariant,
-                  ),
+              if (unmatched.isNotEmpty)
+                SettingsItem(
+                  icon: _showOthers
+                      ? Icons.expand_less_rounded
+                      : Icons.expand_more_rounded,
+                  title: '其它插件 (${unmatched.length})',
+                  subtitle: '不声明该音源的插件，仍可手动加入',
+                  showChevron: false,
+                  onTap: () => setState(() => _showOthers = !_showOthers),
                 ),
-              ),
-              TextButton(
-                onPressed: () => setState(() => _showBreaker = !_showBreaker),
-                child: Text(_showBreaker ? '收起' : '展开设置'),
-              ),
+              if (_showOthers)
+                for (final p in unmatched)
+                  _CandidateRow(
+                    plugin: p,
+                    checked: selectedIds.contains(p.id),
+                    onChanged: (v) => toggle(p, v),
+                  ),
             ],
           ),
-        ),
-        if (_showBreaker) _BreakerConfig(),
-        const SizedBox(height: AppSpacing.md),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-          child: Text(
-            '主插件取链失败后，按已加入的顺序依次尝试；未加入的插件不参与。',
-            style: TextStyle(
-              fontSize: AppText.rowSubtitle,
-              color: scheme.onSurfaceVariant,
+          const SizedBox(height: AppSpacing.xl),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.page,
+              AppSpacing.sm,
+              AppSpacing.page,
+              0,
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '熔断',
+                    style: TextStyle(
+                      fontSize: AppText.sectionHeader,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => setState(() => _showBreaker = !_showBreaker),
+                  child: Text(_showBreaker ? '收起' : '展开设置'),
+                ),
+              ],
             ),
           ),
-        ),
-      ],
+          if (_showBreaker) _BreakerConfig(),
+          const SizedBox(height: AppSpacing.md),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+            child: Text(
+              '主插件取链失败后，按已加入的顺序依次尝试；未加入的插件不参与。',
+              style: TextStyle(
+                fontSize: AppText.rowSubtitle,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -585,22 +557,18 @@ class _CandidateRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return CheckboxListTile(
-      value: checked,
-      onChanged: (v) => onChanged(v ?? false),
-      controlAffinity: ListTileControlAffinity.leading,
-      title: Text(
-        plugin.displayName,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
+    return SettingsItem(
+      icon: Icons.extension_rounded,
+      title: plugin.displayName,
+      subtitle:
+          '${plugin.displayOrigin.label} · '
+          '${effectiveSourceKeys(plugin).join(' / ')}',
+      showChevron: false,
+      onTap: () => onChanged(!checked),
+      trailing: Checkbox(
+        value: checked,
+        onChanged: (v) => onChanged(v ?? false),
       ),
-      subtitle: Text(
-        '${plugin.displayOrigin.label} · '
-        '${effectiveSourceKeys(plugin).join(' / ')}',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
-      dense: true,
     );
   }
 }
@@ -712,6 +680,7 @@ class _StepperRow extends StatelessWidget {
             ),
           ),
           IconButton(
+            tooltip: '减少$title',
             icon: const Icon(Icons.remove_circle_outline_rounded),
             onPressed: value <= min ? null : () => onChanged(value - 1),
           ),
@@ -727,6 +696,7 @@ class _StepperRow extends StatelessWidget {
             ),
           ),
           IconButton(
+            tooltip: '增加$title',
             icon: const Icon(Icons.add_circle_outline_rounded),
             onPressed: value >= max ? null : () => onChanged(value + 1),
           ),

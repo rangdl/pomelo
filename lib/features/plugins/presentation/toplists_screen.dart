@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../shared/layout/window_class.dart';
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/models/media_item.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
@@ -73,6 +73,7 @@ class _TopListsScreenState extends ConsumerState<TopListsScreen> {
         leading: _selected == null
             ? null
             : IconButton(
+                tooltip: '返回',
                 icon: const Icon(Icons.arrow_back_rounded),
                 onPressed: () => setState(() {
                   _selected = null;
@@ -113,22 +114,7 @@ class _TopListsScreenState extends ConsumerState<TopListsScreen> {
           if (items.isEmpty) continue;
           final title = group.title.trim();
           if (title.isNotEmpty) {
-            sections.add(
-              Padding(
-                padding: const EdgeInsets.only(
-                  left: AppSpacing.xs,
-                  top: AppSpacing.sm,
-                  bottom: AppSpacing.xs,
-                ),
-                child: Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: AppText.rowSubtitle,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            );
+            sections.add(SectionHeader(title));
           }
           sections.add(
             GroupCard(
@@ -153,7 +139,7 @@ class _TopListsScreenState extends ConsumerState<TopListsScreen> {
             message: '插件未返回榜单数据。',
           );
         }
-        return CenteredMaxWidth(
+        return ContentFrame(
           child: ListView(
             padding: EdgeInsets.fromLTRB(
               AppSpacing.page,
@@ -197,7 +183,7 @@ class _TopListsScreenState extends ConsumerState<TopListsScreen> {
         message: '换个榜单或稍后再试。',
       );
     }
-    return CenteredMaxWidth(
+    return ContentFrame(
       child: ListView(
         padding: EdgeInsets.fromLTRB(
           AppSpacing.page,

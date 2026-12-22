@@ -3,8 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'nav_bar_capsule.dart';
+import '../ui/motion.dart';
+import '../ui/page_bottom_inset.dart';
 import '../ui/tokens.dart';
-import 'window_class.dart';
+import '../responsive/app_responsive.dart';
 
 /// 导航目标（首页 / 曲库 / 设置）。详情页复用时保持同一份定义。
 const List<(IconData, String)> appNavDestinations = [
@@ -32,9 +34,11 @@ final activeBranchProvider = NotifierProvider<ActiveBranchNotifier, int>(
 
 /// 应用外壳:标题栏与导航集中在这唯一一层,页面组件只提供内容。
 ///
-/// - medium/expanded:左侧导航(图标在左、文字在右,贯穿整个窗口高度);
-/// - compact:底部玻璃导航栏。
+/// - tablet/desktop:左侧导航(图标在左、文字在右,贯穿整个窗口高度),
+///   折叠/展开按 `WidthBand`（sm 折叠 76，md/lg 展开 208）；
+/// - mobile:底部玻璃导航栏。
 ///
+/// 导航形态按 `DeviceTier` 决定，宽度折叠按 `WidthBand` 决定（规范 §3）。
 /// 断点切换只换导航形态,[StatefulNavigationShell] 的 IndexedStack
 /// 不重建,各分支的滚动位置与表单状态在拖动窗口大小时保留。
 ///
@@ -78,11 +82,10 @@ class AdaptiveAppShell extends ConsumerWidget {
       }
     });
 
-    return WindowClassBuilder(
-      builder: (context, windowClass) {
-        final wide = windowClass != WindowClass.compact;
-        final expanded = windowClass == WindowClass.expanded;
-        final collapsed = windowClass == WindowClass.medium;
+    return ResponsiveBuilder(
+      builder: (context, tier, band) {
+        final wide = tier != DeviceTier.mobile;
+        final collapsed = band == WidthBand.sm;
 
         // 首页标题栏:左侧插件切换,右侧搜索入口。
         // 首页标题栏自管三段布局（含右侧搜索入口），因此 title 占满整条
@@ -99,13 +102,22 @@ class AdaptiveAppShell extends ConsumerWidget {
         );
 
         if (wide) {
+          // 宽屏没有底部导航胶囊：把实测高度清零，避免切回窄屏前残留旧值。
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!context.mounted) return;
+            if (ref.read(floatingInsetsProvider).navHeight != 0) {
+              ref.read(floatingInsetsProvider.notifier).setNavHeight(0);
+            }
+          });
           // 桌面/平板：左侧导航贯穿整个窗口高度，右侧是标题栏 + 内容区。
           return Scaffold(
             body: Row(
               children: [
                 AppSideNavigation(
                   currentIndex: index.clamp(0, appNavDestinations.length - 1),
-                  width: expanded ? 208 : (collapsed ? 76 : 176),
+                  width: collapsed
+                      ? AppLayout.sideNavCollapsed
+                      : AppLayout.sideNavExpanded,
                   collapsed: collapsed,
                   onTap: (i) => _goBranch(ref, i),
                 ),
@@ -312,7 +324,7 @@ class _SideNavItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    const duration = Duration(milliseconds: 220);
+    final duration = AppMotion.of(context, AppMotion.quick);
     final iconColor = selected ? scheme.primary : scheme.onSurfaceVariant;
     // AnimatedDefaultTextStyle 会替换整棵子树的默认样式，不继承主题字体，
     // 必须从 bodyMedium 派生，否则中文回退到系统字体。
@@ -322,11 +334,12 @@ class _SideNavItem extends StatelessWidget {
     final content = Material(
       color: Colors.transparent,
       child: InkWell(
+        mouseCursor: AppInteraction.clickCursor,
         borderRadius: AppRadius.cardBorder,
         onTap: onTap,
         child: AnimatedContainer(
           duration: duration,
-          curve: Curves.easeOutCubic,
+          curve: AppMotion.standardCurve,
           padding: EdgeInsets.symmetric(
             horizontal: collapsed ? 0 : AppSpacing.md,
             vertical: collapsed ? 12 : 10,
@@ -345,7 +358,7 @@ class _SideNavItem extends StatelessWidget {
                     TweenAnimationBuilder<double>(
                       tween: Tween(begin: 0, end: selected ? 1.0 : 0.0),
                       duration: duration,
-                      curve: Curves.easeOutCubic,
+                      curve: AppMotion.standardCurve,
                       builder: (context, t, child) => Icon(
                         icon,
                         size: 20,
@@ -360,7 +373,7 @@ class _SideNavItem extends StatelessWidget {
                     Expanded(
                       child: AnimatedDefaultTextStyle(
                         duration: duration,
-                        curve: Curves.easeOutCubic,
+                        curve: AppMotion.standardCurve,
                         style: baseTextStyle.copyWith(
                           fontSize: AppText.rowTitle,
                           fontWeight: selected
@@ -427,10 +440,15 @@ class _GlassBottomNavigation extends ConsumerWidget {
             constraints: const BoxConstraints(
               maxWidth: AppSpacing.floatingMaxWidth,
             ),
-            child: NavBarCapsule(
-              destinations: destinations,
-              currentIndex: currentIndex,
-              onTap: onTap,
+            child: FloatingHeightReporter(
+              onHeightChanged: (height) {
+                ref.read(floatingInsetsProvider.notifier).setNavHeight(height);
+              },
+              child: NavBarCapsule(
+                destinations: destinations,
+                currentIndex: currentIndex,
+                onTap: onTap,
+              ),
             ),
           ),
         ),

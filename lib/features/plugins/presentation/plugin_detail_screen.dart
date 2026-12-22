@@ -6,7 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../shared/layout/window_class.dart';
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
@@ -169,10 +169,11 @@ class _PluginDetailScreenState extends ConsumerState<PluginDetailScreen> {
     // 先确认运行时可用（失败直接提示，不进弹窗）。
     await ref.read(pluginRuntimeProvider(plugin.id).future);
     if (!mounted) return;
-    // 例外说明：登录弹层不是「≤3 个输入框的简单表单」，而是带扫码轮询与
-    // 多步骤状态的专用对话框（内部以 provider 自持运行时）。它的布局不随
-    // 输入框数量变化，套 showAppModal 反而会破坏内部对 context 的假设，
-    // 故这里保留 showDialog，并显式加宽以适配桌面。
+    // 例外说明（docs/responsive-ui-spec.md §6.4 例外清单）：插件登录弹层是
+    // 带扫码轮询、多步骤状态与动态字段的专用状态机，内部自己订阅 runtime
+    // provider；约束为始终居中对话框、内容可滚动，字段数量动态且可能 > 3 时
+    // 登录表单改为独立子页面（见 plugin_login_dialog.dart）。因此这里保留
+    // showDialog，交互不变。
     final outcome = await showDialog<LoginOutcome>(
       context: context,
       barrierDismissible: false,
@@ -234,7 +235,7 @@ class _PluginDetailScreenState extends ConsumerState<PluginDetailScreen> {
 
     return Scaffold(
       appBar: AppBar(title: Text(plugin.displayName)),
-      body: CenteredMaxWidth(
+      body: ContentFrame(
         child: ListView(
           padding: EdgeInsets.fromLTRB(
             AppSpacing.page,
@@ -437,7 +438,7 @@ class _BreakerRow extends StatelessWidget {
       trailing: open
           ? Icon(Icons.block_rounded, color: scheme.error)
           : (state.failures > 0
-                ? Icon(Icons.warning_amber_rounded, color: scheme.tertiary)
+                ? Icon(Icons.warning_amber_rounded, color: scheme.error)
                 : null),
     );
   }

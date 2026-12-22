@@ -15,6 +15,9 @@ import '../features/plugins/presentation/sheets_browse_screen.dart';
 import '../features/plugins/presentation/toplists_screen.dart';
 import '../features/plugins/presentation/toplist_detail_screen.dart';
 import '../features/backup/presentation/backup_settings_screen.dart';
+import '../features/dlna/presentation/dlna_screen.dart';
+import '../features/filesource/presentation/file_sources_screen.dart';
+import '../features/library/data/database.dart';
 import '../features/search/presentation/search_screen.dart';
 import '../features/settings/presentation/appearance_settings_screen.dart';
 import '../features/settings/presentation/license_screen.dart';
@@ -106,6 +109,21 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             const ShellDetailScaffold(child: StorageSettingsScreen()),
       ),
       GoRoute(
+        path: '/settings/file-sources',
+        builder: (context, state) =>
+            const ShellDetailScaffold(child: FileSourcesScreen()),
+      ),
+      GoRoute(
+        path: '/settings/file-sources/edit',
+        builder: (context, state) => ShellDetailScaffold(
+          child: FileSourceEditScreen(
+            existing: state.extra is FileSourceRow
+                ? state.extra as FileSourceRow
+                : null,
+          ),
+        ),
+      ),
+      GoRoute(
         path: '/settings/backup',
         builder: (context, state) =>
             const ShellDetailScaffold(child: BackupSettingsScreen()),
@@ -114,6 +132,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/settings/stats',
         builder: (context, state) =>
             const ShellDetailScaffold(child: ListeningStatsScreen()),
+      ),
+      GoRoute(
+        path: '/settings/dlna',
+        builder: (context, state) =>
+            const ShellDetailScaffold(child: DlnaScreen()),
       ),
       GoRoute(
         path: '/plugins',

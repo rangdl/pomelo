@@ -72,7 +72,7 @@ class PlayerShortcuts extends ConsumerWidget {
   }
 
   void _run(WidgetRef ref, PlayerIntent intent) {
-    final player = ref.read(audioPlayerProvider);
+    final player = ref.read(playbackOutputProvider);
     final actions = ref.read(playerActionsProvider);
     // 导航一律走 appRouterProvider：PlayerShortcuts 挂在 MaterialApp.builder
     // 里，位于 Navigator 上方，context.go/push 找不到 InheritedGoRouter。

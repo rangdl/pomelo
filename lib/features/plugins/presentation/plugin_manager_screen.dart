@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../../shared/layout/window_class.dart';
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
@@ -282,7 +282,7 @@ class _PluginManagerScreenState extends ConsumerState<PluginManagerScreen> {
                 ),
               ],
             )
-          : CenteredMaxWidth(
+          : ContentFrame(
               child: Column(
                 children: [
                   if (_busy) const LinearProgressIndicator(minHeight: 2),
@@ -322,9 +322,16 @@ class _PluginManagerScreenState extends ConsumerState<PluginManagerScreen> {
                             onReorderItem: _reorder,
                             proxyDecorator: (child, index, animation) =>
                                 Material(
-                                  color: cardColor,
-                                  elevation: 6,
-                                  borderRadius: AppRadius.cardBorder,
+                                  color: scheme.surfaceContainerHigh,
+                                  elevation: 0,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: AppRadius.cardBorder,
+                                    side: BorderSide(
+                                      color: scheme.primary,
+                                      width: 1.5,
+                                    ),
+                                  ),
+                                  clipBehavior: Clip.antiAlias,
                                   child: child,
                                 ),
                             itemBuilder: (context, index) {

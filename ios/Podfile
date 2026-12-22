@@ -1,0 +1,113 @@
+# Pomelo 自定义 Podfile（基于 Flutter 3.47.9 的 Podfile-ios 模板）。
+#
+# 与模板的唯一差异：在 pod install 前预先准备 audiotags 的预编译 xcframework。
+# audiotags 1.4.5 的 ios/audiotags.podspec 顶层脚本有语法错误
+# （`if [ ! -d ios.zip ]d`），导致 ios.zip 从未下载解压，
+# `vendored_frameworks` 匹配不到任何框架，Xcode 链接时缺
+# `wire_read` / `store_dart_post_cobject` 等 flutter_rust_bridge 符号。
+# 这里在 Flutter 生成 .symlinks 之前，直接把 ios.zip 解压到插件真实目录的
+# `ios/Frameworks/audiotags.xcframework`，podspec 就能正确找到它。
+# 升级 audiotags 后若上游已修复，可删掉这段钩子并恢复模板 Podfile。
+
+audiotags_ios_dir = nil
+# 用 pub 缓存里实际解析到的路径（.flutter-plugins-dependencies 里有真实路径）。
+plugins_deps = File.expand_path('../.flutter-plugins-dependencies', __dir__)
+if File.exist?(plugins_deps)
+  begin
+    require 'json'
+    deps = JSON.parse(File.read(plugins_deps))
+    (deps.dig('plugins', 'ios') || []).each do |p|
+      if p['name'] == 'audiotags' && p['path']
+        audiotags_ios_dir = File.expand_path('ios', p['path'])
+        break
+      end
+    end
+  rescue StandardError
+    # 解析失败时忽略，下面用默认缓存路径兜底
+  end
+end
+audiotags_ios_dir ||= File.expand_path('~/.pub-cache/hosted/pub.dev/audiotags-1.4.5/ios')
+
+if File.directory?(audiotags_ios_dir)
+  frameworks_dir = File.join(audiotags_ios_dir, 'Frameworks')
+  xcframework_dir = File.join(frameworks_dir, 'audiotags.xcframework')
+  unless File.directory?(xcframework_dir)
+    require 'fileutils'
+    FileUtils.mkdir_p(frameworks_dir)
+    archive = File.join(frameworks_dir, 'ios.zip')
+    unless File.exist?(archive)
+      system('curl', '-fsSL',
+             'https://github.com/erikas-taroza/audiotags/releases/download/v1.4.5/ios.zip',
+             '-o', archive) || raise('下载 audiotags ios.zip 失败')
+    end
+    FileUtils.mkdir_p(xcframework_dir)
+    system('unzip', '-q', '-o', archive, '-d', xcframework_dir) ||
+      raise('解压 audiotags ios.zip 失败')
+  end
+
+  # 另一个上游遗留问题：包里的 ios/Classes/bridge_generated.h 是旧版 FRB 生成的头，
+  # 而预编译 libaudiotags.a 是 FRB 2.7 新版（符号为 frb_pde_ffi_dispatcher_* 等）。
+  # AudiotagsPlugin.m / SwiftAudiotagsPlugin.swift 还引用旧头文件里的
+  # dummy_method_to_enforce_bundling()（引用已不存在的 wire_read、drop_dart_object 等），
+  # Xcode 链接时报一堆 Undefined symbol。上游 main 已修复（commit 2a19cb9
+  # “Remove old FRB files from ios/macos”，但未发版），这里等效地去掉两处旧引用。
+  # 升级 audiotags 后若上游已修复，可删掉这段与前面的 xcframework 下载钩子。
+  m_file = File.join(audiotags_ios_dir, 'Classes', 'AudiotagsPlugin.m')
+  if File.exist?(m_file)
+    content = File.read(m_file)
+    patched = content.sub(%r{^#import "\.\./Runner/bridge_generated\.h"\n}, '')
+                      .sub(/^\s*dummy_method_to_enforce_bundling\(\);\n/, '')
+    File.write(m_file, patched) if patched != content
+  end
+  swift_file = File.join(audiotags_ios_dir, 'Classes', 'SwiftAudiotagsPlugin.swift')
+  if File.exist?(swift_file)
+    content = File.read(swift_file)
+    patched = content.sub(/^\s*let _ = dummy\(\)\n/, '')
+                      .sub(/\n\s*public static func dummy\(\) -> Int64\n\s*\{ return dummy_method_to_enforce_bundling\(\) \}\n/, "\n")
+    File.write(swift_file, patched) if patched != content
+  end
+end
+
+# Uncomment this line to define a global platform for your project
+# platform :ios, '15.0'
+
+# CocoaPods analytics sends network stats synchronously affecting flutter build latency.
+ENV['COCOAPODS_DISABLE_STATS'] = 'true'
+
+project 'Runner', {
+  'Debug' => :debug,
+  'Profile' => :release,
+  'Release' => :release,
+}
+
+def flutter_root
+  generated_xcode_build_settings_path = File.expand_path(File.join('..', 'Flutter', 'Generated.xcconfig'), __FILE__)
+  unless File.exist?(generated_xcode_build_settings_path)
+    raise "#{generated_xcode_build_settings_path} must exist. If you're running pod install manually, make sure flutter pub get is executed first"
+  end
+
+  File.foreach(generated_xcode_build_settings_path) do |line|
+    matches = line.match(/FLUTTER_ROOT\=(.*)/)
+    return matches[1].strip if matches
+  end
+  raise "FLUTTER_ROOT not found in #{generated_xcode_build_settings_path}. Try deleting Generated.xcconfig, then run flutter pub get"
+end
+
+require File.expand_path(File.join('packages', 'flutter_tools', 'bin', 'podhelper'), flutter_root)
+
+flutter_ios_podfile_setup
+
+target 'Runner' do
+  use_frameworks!
+
+  flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
+  target 'RunnerTests' do
+    inherit! :search_paths
+  end
+end
+
+post_install do |installer|
+  installer.pods_project.targets.each do |target|
+    flutter_additional_ios_build_settings(target)
+  end
+end

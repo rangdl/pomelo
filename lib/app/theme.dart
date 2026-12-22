@@ -56,6 +56,33 @@ ThemeData pomeloTheme(
     fontFamily: fontFamily,
     scaffoldBackgroundColor: scaffoldBg,
 
+    // 交互反馈：悬停/按压覆盖层统一走 AppInteraction 令牌，桌面端才出现
+    // 悬停态；`ListTile` / `InkWell` 未显式传色时都会回落到这里。
+    hoverColor: AppInteraction.hoverOverlay(scheme),
+    highlightColor: AppInteraction.pressedOverlay(scheme),
+    splashColor: AppInteraction.pressedOverlay(scheme),
+
+    // 桌面滚动条：按 DeviceTier 在 PomeloScrollBehavior 里挂载，这里只定样式。
+    scrollbarTheme: ScrollbarThemeData(
+      thickness: WidgetStateProperty.resolveWith(
+        (states) =>
+            states.contains(WidgetState.hovered) ||
+                states.contains(WidgetState.dragged)
+            ? AppScrollbar.thicknessHover
+            : AppScrollbar.thickness,
+      ),
+      radius: const Radius.circular(AppRadius.badge),
+      thumbColor: WidgetStateProperty.resolveWith(
+        (states) =>
+            states.contains(WidgetState.hovered) ||
+                states.contains(WidgetState.dragged)
+            ? AppScrollbar.thumbHover(scheme)
+            : AppScrollbar.thumb(scheme),
+      ),
+      trackVisibility: const WidgetStatePropertyAll(false),
+      interactive: true,
+    ),
+
     // 顶栏:与页面背景融为一体,标题字号收敛(参照图二「设置」的小标题)。
     appBarTheme: AppBarTheme(
       centerTitle: true,
@@ -102,6 +129,7 @@ ThemeData pomeloTheme(
       dense: true,
       horizontalTitleGap: 10,
       minLeadingWidth: AppIconBadge.size,
+      mouseCursor: WidgetStatePropertyAll(AppInteraction.clickCursor),
     ),
 
     // 输入框:iOS 搜索框风格,填充色圆角无边框。

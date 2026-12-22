@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../shared/layout/window_class.dart';
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/settings/listening_stats_range.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
@@ -47,7 +47,7 @@ class _ListeningStatsScreenState extends ConsumerState<ListeningStatsScreen> {
         title: const Text('听歌统计'),
         actions: [TextButton(onPressed: _clear, child: const Text('清空'))],
       ),
-      body: CenteredMaxWidth(
+      body: ContentFrame(
         child: async.when(
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (e, _) => EmptyState(
@@ -81,10 +81,10 @@ class _ListeningStatsScreenState extends ConsumerState<ListeningStatsScreen> {
                       runSpacing: AppSpacing.sm,
                       children: [
                         for (final option in kStatsRangeDaysOptions)
-                          ChoiceChip(
-                            label: Text('最近 $option 天'),
+                          TextFilterButton(
+                            label: '最近 $option 天',
                             selected: option == days,
-                            onSelected: (_) => ref
+                            onTap: () => ref
                                 .read(listeningStatsRangeProvider.notifier)
                                 .set(option),
                           ),

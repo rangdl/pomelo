@@ -1,7 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pomelo/features/library/data/database.dart';
 import 'package:pomelo/features/playback/application/source_resolver.dart';
+import 'package:pomelo/features/plugins/data/plugin_repository.dart';
 import 'package:pomelo/features/plugins/runtime/plugin_worker.dart';
+import 'package:pomelo/shared/models/local_source.dart';
 import 'package:pomelo/shared/models/track.dart';
 import 'package:pomelo/shared/models/track_source.dart';
 import 'package:pomelo/shared/settings/audio_quality.dart';
@@ -166,6 +171,46 @@ void main() {
     });
   });
 
+  group('本地音乐库来源', () {
+    test('文件存在：直接返回本地路径，不走插件与链接缓存', () async {
+      final dir = await Directory.systemTemp.createTemp('pomelo_resolver_');
+      addTearDown(() async {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      });
+      final file = File('${dir.path}/song.mp3');
+      await file.writeAsBytes([1, 2, 3]);
+
+      final item = Track(
+        title: '本地歌',
+        trackSources: [
+          const TrackSource(id: 'abc', pluginId: 'pm.kugou', sourceKey: 'kg'),
+          TrackSource(id: file.path, pluginId: kLocalPluginId),
+        ],
+      );
+      final resolved = await resolver.resolve(await _emptyRepo(), item);
+      expect(resolved.url, file.path);
+      expect(resolved.sourceIdentity, '$kLocalIdentityPrefix${file.path}');
+    });
+
+    test('文件缺失：跳过本地来源，按其余来源回退', () async {
+      final item = Track(
+        title: '本地歌',
+        trackSources: [
+          const TrackSource(id: 'abc', pluginId: 'pm.kugou', sourceKey: 'kg'),
+          TrackSource(
+            id: '/definitely/not/exists/song.mp3',
+            pluginId: kLocalPluginId,
+          ),
+        ],
+      );
+      // 无插件仓库时所有远端来源都不可用，最终抛错而不是返回不存在的本地路径。
+      await expectLater(
+        resolver.resolve(await _emptyRepo(), item),
+        throwsA(isA<StateError>()),
+      );
+    });
+  });
+
   group('skipFallback', () {
     test('认证类错误不再跨插件重试', () {
       expect(
@@ -199,4 +244,13 @@ void main() {
       expect(SourceResolver.skipFallback(StateError('任意错误')), isFalse);
     });
   });
+}
+
+Future<PluginRepository> _emptyRepo() async {
+  final db = LibraryDatabase.memory();
+  PluginRepository.attachDatabase(db);
+  PluginRepository.resetInstance();
+  final repo = await PluginRepository.open();
+  PluginRepository.resetInstance();
+  return repo;
 }

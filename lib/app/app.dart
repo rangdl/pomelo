@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../shared/app_keys.dart';
+import '../shared/responsive/app_responsive.dart';
 import '../shared/widgets/top_toast.dart';
 import 'player_shortcuts.dart';
 import 'scroll_behavior.dart';
@@ -49,8 +50,12 @@ class PomeloApp extends ConsumerWidget {
       builder: (context, child) => MediaQuery.withClampedTextScaling(
         minScaleFactor: 1.0,
         maxScaleFactor: 1.3,
-        child: TopToastHost(
-          child: PlayerShortcuts(child: child ?? const SizedBox.shrink()),
+        child: MirroredSideInsets(
+          child: AppResponsiveScope(
+            child: TopToastHost(
+              child: PlayerShortcuts(child: child ?? const SizedBox.shrink()),
+            ),
+          ),
         ),
       ),
     );

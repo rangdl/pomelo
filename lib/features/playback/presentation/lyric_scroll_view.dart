@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../shared/settings/lyric_alignment.dart';
 import '../../../shared/settings/lyric_display_intent.dart';
 import '../../../shared/settings/lyric_offset.dart';
+import '../../../shared/ui/motion.dart';
+import '../../../shared/ui/tokens.dart';
 import '../data/lrc_parser.dart';
 import '../domain/lyric_wrap_plan.dart';
 import 'lyric_sweep_line.dart';
@@ -91,6 +93,9 @@ class LyricScrollViewState extends ConsumerState<LyricScrollView> {
     // 首次定位无条件执行：之前在 hasClients 之前调用时被丢弃的定位要补上。
     if (!first && _autoPaused) return;
     _lastActive = active;
+    // 在 build 阶段读取系统「减少动画」设置；开启时时长归零，
+    // 直接在回调里跳到目标行（零时长滚动会触发 DrivenScrollActivity 断言）。
+    final duration = AppMotion.of(context, AppMotion.emphasized);
     // 等本次布局完成后再滚动，否则拿不到正确的滚动范围。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -107,15 +112,15 @@ class LyricScrollViewState extends ConsumerState<LyricScrollView> {
             paddingTop: _paddingFor(viewportHeight),
           )
           .clamp(0.0, _controller.position.maxScrollExtent);
-      if (first) {
+      if (first || duration == Duration.zero) {
         // 进入页面直接落位到当前行，不要从头滚一遍。
         _controller.jumpTo(target);
         return;
       }
       _controller.animateTo(
         target,
-        duration: const Duration(milliseconds: 360),
-        curve: Curves.easeOutCubic,
+        duration: duration,
+        curve: AppMotion.standardCurve,
       );
     });
   }
@@ -148,12 +153,18 @@ class LyricScrollViewState extends ConsumerState<LyricScrollView> {
       // 比什么都不显示更打断注意力，而且通常几百毫秒就过去了。
       loading: () => const SizedBox.shrink(),
       error: (e, s) => const Center(
-        child: Text('歌词加载失败', style: TextStyle(color: Colors.white38)),
+        child: Text(
+          '歌词加载失败',
+          style: TextStyle(color: AppOverlay.onMediaDisabled),
+        ),
       ),
       data: (lines) {
         if (lines.isEmpty) {
           return const Center(
-            child: Text('暂无歌词', style: TextStyle(color: Colors.white38)),
+            child: Text(
+              '暂无歌词',
+              style: TextStyle(color: AppOverlay.onMediaDisabled),
+            ),
           );
         }
         return StreamBuilder<Duration>(
@@ -345,7 +356,7 @@ class _LyricRow extends StatelessWidget {
               ? LyricScrollViewState._activeFontSize
               : LyricScrollViewState._idleFontSize,
           fontWeight: active ? FontWeight.w700 : FontWeight.w400,
-          color: active ? Colors.white : Colors.white54,
+          color: active ? AppOverlay.onMediaHigh : AppOverlay.onMediaLow,
           height: 1.3,
         );
 
@@ -361,8 +372,8 @@ class _LyricRow extends StatelessWidget {
           crossAxisAlignment: crossAxis,
           children: [
             AnimatedDefaultTextStyle(
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOutCubic,
+              duration: AppMotion.of(context, AppMotion.quick),
+              curve: AppMotion.standardCurve,
               style: style,
               child: _LyricText(
                 line: line,
@@ -398,12 +409,15 @@ class _LyricRow extends StatelessWidget {
         softWrap: true,
         textAlign: align.textAlign,
         style: TextStyle(
-          fontSize: 13,
+          // 译文/音译 13：歌词例外（登记于 UI_DESIGN.md §3）。
+          fontSize: AppText.cardTitle,
           fontWeight: FontWeight.w400,
           height: 1.3,
           color: romanized
-              ? (active ? Colors.white54 : Colors.white30)
-              : (active ? Colors.white70 : Colors.white38),
+              ? (active ? AppOverlay.onMediaLow : AppOverlay.onMediaDisabled)
+              : (active
+                    ? AppOverlay.onMediaMedium
+                    : AppOverlay.onMediaDisabled),
         ),
       ),
     );
@@ -434,14 +448,14 @@ class _LyricText extends StatelessWidget {
   final TextAlign textAlign;
 
   /// 已唱字的高亮色。
-  static const Color _sungColor = Colors.white;
+  static const Color _sungColor = AppOverlay.onMediaHigh;
 
   /// 未唱字的颜色。
   ///
-  /// 必须显式指定，不能靠继承外层样式：外层给当前行的是 [Colors.white]，
+  /// 必须显式指定，不能靠继承外层样式：外层给当前行的是 [AppOverlay.onMediaHigh]，
   /// 与 [_sungColor] 一模一样，逐字高亮会在视觉上完全看不出来——表现为
   /// 「明明有逐字数据，看起来还是整行一起亮」。
-  static const Color _unsungColor = Colors.white38;
+  static const Color _unsungColor = AppOverlay.onMediaDisabled;
 
   @override
   Widget build(BuildContext context) {

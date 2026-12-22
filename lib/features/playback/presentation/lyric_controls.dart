@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/settings/lyric_display_intent.dart';
+import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/widgets.dart';
 import 'lyric_picker_dialog.dart';
 import 'playback_providers.dart';
@@ -32,7 +33,8 @@ class LyricDisplayModeButton extends ConsumerWidget {
     return Tooltip(
       message: '歌词显示：${mode.label}',
       child: InkWell(
-        borderRadius: BorderRadius.circular(18),
+        mouseCursor: AppInteraction.clickCursor,
+        borderRadius: BorderRadius.circular(AppRadius.floating),
         onTap: () => ref.read(lyricDisplayIntentProvider.notifier).cycle(),
         onLongPress: () => _pickMode(context, ref, availability),
         child: Padding(
@@ -44,17 +46,17 @@ class LyricDisplayModeButton extends ConsumerWidget {
                 _iconOf(mode),
                 size: 18,
                 color: mode == LyricDisplayMode.original
-                    ? Colors.white54
-                    : Colors.white,
+                    ? AppOverlay.onMediaLow
+                    : AppOverlay.onMediaHigh,
               ),
               const SizedBox(width: 4),
               Text(
                 mode.label,
                 style: TextStyle(
-                  fontSize: 12,
+                  fontSize: AppText.compact,
                   color: mode == LyricDisplayMode.original
-                      ? Colors.white54
-                      : Colors.white,
+                      ? AppOverlay.onMediaLow
+                      : AppOverlay.onMediaHigh,
                 ),
               ),
             ],
@@ -141,7 +143,8 @@ class LyricSourceButton extends ConsumerWidget {
     return Tooltip(
       message: '选择歌词（当前：$label）',
       child: InkWell(
-        borderRadius: BorderRadius.circular(18),
+        mouseCursor: AppInteraction.clickCursor,
+        borderRadius: BorderRadius.circular(AppRadius.floating),
         onTap: () => showLyricPicker(context, track: track),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
@@ -151,14 +154,18 @@ class LyricSourceButton extends ConsumerWidget {
               Icon(
                 Icons.source_rounded,
                 size: 18,
-                color: highlighted ? Colors.white : Colors.white54,
+                color: highlighted
+                    ? AppOverlay.onMediaHigh
+                    : AppOverlay.onMediaLow,
               ),
               const SizedBox(width: 4),
               Text(
                 label,
                 style: TextStyle(
-                  fontSize: 12,
-                  color: highlighted ? Colors.white : Colors.white54,
+                  fontSize: AppText.compact,
+                  color: highlighted
+                      ? AppOverlay.onMediaHigh
+                      : AppOverlay.onMediaLow,
                 ),
               ),
             ],
