@@ -31,23 +31,18 @@ extension ArchiveBridgeExt on MediaProxyServer {
     if (!claimed) _archiveClaimed.remove(cacheId);
   }
 
-  /// 把 `/stream/<token>` 对应的缓存条目改指向归档后的本地文件。
+  /// 把原曲目代理地址对应的缓存条目改指向归档后的本地文件。
   ///
   /// 归档会把缓存文件移进本地音乐库；正在播放的播放器后续 seek 仍会请求
-  /// 原来那条 `/stream/<token>` 地址，若不改指向就会 404。改指向后同一
-  /// token 继续由本地归档文件提供 Range 服务。
+  /// 原来那条 `/media?type=track|library&...` 地址，若不改指向就会 404。
+  /// 改指向后同一地址继续由本地归档文件提供 Range 服务；进程重启后由
+  /// 曲目的本地来源（`type=local`）接替，不影响重新点播。
   void switchToLocalFile(String cacheKey, String localPath) {
-    final token = _hash(cacheKey);
-    final existing = _entries[token];
-    if (existing == null) return;
-    _entries[token] = RemoteEntry(
-      url: '',
-      cacheId: existing.cacheId,
-      contentType: existing.contentType,
-      localOnly: true,
-      cacheKey: cacheKey,
-      localPath: localPath,
-    );
+    _localOverrides.remove(cacheKey);
+    _localOverrides[cacheKey] = localPath;
+    while (_localOverrides.length > MediaProxyServer._maxLocalOverrides) {
+      _localOverrides.remove(_localOverrides.keys.first);
+    }
   }
 
   /// 延迟删除已归档的音频缓存副本（「边听边存」用）。
@@ -108,6 +103,9 @@ extension ArchiveBridgeExt on MediaProxyServer {
     }
   }
 
-  /// 按缓存键取代理登记时的曲目（归档入库用）。
+  /// 按缓存键取当前曲目（归档入库用）。
+  ///
+  /// 请求处理时已按 URL 里的音乐信息还原曲目并写入运行期上下文，因此
+  /// 长时间后台 / 条目被挤出 / 进程重启后仍能拿到曲目。
   Track? trackForCacheKey(String cacheKey) => _tracks[cacheKey]?.item;
 }

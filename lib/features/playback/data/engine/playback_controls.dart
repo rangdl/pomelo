@@ -54,6 +54,7 @@ extension PlaybackControlsExt on AudioPlayerService {
   Future<void> _play() async {
     _userPaused = false;
     _interrupted = false;
+    onBeforePlay?.call();
     await _requestFocus();
     await _player.play();
   }

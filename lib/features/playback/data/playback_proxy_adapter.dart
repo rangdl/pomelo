@@ -69,14 +69,20 @@ class MediaProxyAdapter implements PlaybackProxy {
   bool get lanListening => _server.lanListening;
 
   @override
-  String? lanStreamUrl(String cacheKey) => _server.lanStreamUrl(cacheKey);
+  String? lanStreamUrl(
+    String cacheKey, {
+    Track? item,
+    String? quality,
+    bool auto = false,
+  }) =>
+      _server.lanStreamUrl(cacheKey, item: item, quality: quality, auto: auto);
 
   @override
   String? lanLocalFileUrl(String path) => _server.lanLocalFileUrl(path);
 
   @override
-  String? lanFileSourceUrl(String cacheKey) =>
-      _server.lanFileSourceUrl(cacheKey);
+  String? lanFileSourceUrl(String cacheKey, {Track? item}) =>
+      _server.lanFileSourceUrl(cacheKey, item: item);
 
   @override
   String? lanCoverUrl(String remoteUrl) => _server.lanCoverUrl(remoteUrl);

@@ -343,9 +343,13 @@ void main() {
     );
     final lanBase = proxy.lanBaseUrl!;
     expect(setUri.body, contains(lanBase));
-    expect(setUri.body, contains('/stream/'));
+    expect(setUri.body, contains('/media?type=track'));
     expect(setUri.body, contains('晴天'));
-    expect(setUri.body, contains('/cover/'), reason: '封面应转成局域网代理地址');
+    expect(
+      setUri.body,
+      contains('/media?type=cover'),
+      reason: '封面应转成局域网代理地址',
+    );
     expect(
       renderer.requests.any((r) => r.action == 'Play'),
       isTrue,

@@ -188,6 +188,10 @@ class PlaybackOrchestrator {
         host.hasLoaded(currentId) &&
         (host.playing || host.duration > Duration.zero);
     if (engineReady) {
+      // 长时间后台后代理里的条目可能已过期/被淘汰；恢复播放前同步刷新
+      // 登记，避免 mpv 重新请求原代理地址时拿到 404。这里只构造地址，
+      // 不 await 取链、不重开（遵守 ARCHITECTURE.md §6.5）。
+      _refreshProxyRegistration(target);
       await host.play();
       return;
     }
@@ -205,6 +209,86 @@ class PlaybackOrchestrator {
       await host.seek(resumeAt);
       host.clearResumeState();
     }
+  }
+
+  /// 供引擎层在系统媒体控制 / 打断恢复触发 `play()` 前刷新代理上下文。
+  void refreshCurrentProxyRegistration() {
+    final target =
+        ref.read(playQueueProvider.notifier).current ??
+        ref.read(nowPlayingProvider);
+    if (target != null) _refreshProxyRegistration(target);
+  }
+
+  /// 引擎已加载当前曲、直接从暂停续播前刷新代理上下文与封面预取。
+  ///
+  /// 代理地址由音乐信息自描述、不依赖登记表，因此这里不再需要重新登记；
+  /// 只补充运行期曲目上下文并触发一次封面预取，方便长时间后台后恢复。
+  void _refreshProxyRegistration(Track item) {
+    final p = proxy;
+    if (p == null) return;
+    if (item.artwork.isNotEmpty) unawaited(p.prefetchCover(item.artwork));
+    if (item.sourceOfPlugin(kLocalPluginId) != null) return;
+    final hasFileSource = item.trackSources.any(
+      (s) => s.isFileSource && s.pluginId != kLocalPluginId,
+    );
+    if (hasFileSource) return;
+    if (!_planner.canProxyTrack(item)) return;
+    final cacheKey = resolver.mediaKey(item);
+    p.registerTrack(
+      cacheKey,
+      item: item,
+      quality: ref.read(audioQualityProvider).musicFreeValue,
+    );
+    unawaited(p.prefetchAudio(cacheKey));
+  }
+
+  /// 按 URL 里的音乐信息还原曲目（代理服务端调用）。
+  ///
+  /// 已入库曲目按 `id` 查媒体库；未入库曲目按 `identity` 在当前播放队列
+  /// 与当前曲目中查找；仍找不到时按 `cacheKey` 匹配当前曲目。查不到返回
+  /// null，由代理返回 404。
+  Future<Track?> lookupTrackForProxy({
+    required String cacheKey,
+    String? identity,
+    int? trackId,
+  }) async {
+    if (trackId != null) {
+      try {
+        final repo = await ref.read(trackLibraryRepositoryProvider.future);
+        final loaded = await repo.loadTrack(trackId);
+        if (loaded != null) return loaded;
+      } catch (e) {
+        AppLogger.instance.warn(
+          LogModule.proxy,
+          '按媒体库 id 还原曲目失败',
+          fields: {'trackId': '$trackId', 'kind': describeError(e)},
+        );
+      }
+    }
+    final inMemory = <Track>[
+      ?ref.read(nowPlayingProvider),
+      ...ref.read(playQueueProvider),
+    ];
+    if (identity != null && identity.isNotEmpty) {
+      for (final item in inMemory) {
+        if (item.identity == identity) return item;
+        if (item.trackSources.any((s) => s.identity == identity)) return item;
+      }
+      try {
+        final repo = await ref.read(trackLibraryRepositoryProvider.future);
+        final id = repo.lookupIdentity(identity);
+        if (id != null) {
+          final loaded = await repo.loadTrack(id);
+          if (loaded != null) return loaded;
+        }
+      } catch (_) {
+        // 查库失败按未入库处理。
+      }
+    }
+    for (final item in inMemory) {
+      if (resolver.mediaKey(item) == cacheKey) return item;
+    }
+    return null;
   }
 
   /// 上一首 / 下一首。[auto] 表示由「播放完成」触发，需遵守播放模式。

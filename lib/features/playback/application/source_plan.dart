@@ -85,7 +85,7 @@ class SourcePlanner {
   /// 把解析结果整理成交给播放目标的 [PlaybackMedia]。
   ///
   /// 播放器永远只连 127.0.0.1：本地归档与文件源走代理，远端直链在代理
-  /// 可用时也登记成虚拟路径；只有代理不可用/非 http 地址才直连远端。
+  /// 可用时也生成虚拟路径；只有代理不可用/非 http 地址才直连远端。
   PlaybackMedia buildMedia(
     Track item,
     ResolvedSource source,
@@ -153,8 +153,8 @@ class SourcePlanner {
   /// 构造局域网投送用的媒体请求（DLNA 渲染器拉流）。
   ///
   /// 与本地播放同样三选一，只是地址换成局域网前缀：本地归档 → 文件源 →
-  /// 代理登记曲目。调用前需先 `proxy.enableLan()`。所有分支都先登记条目，
-  /// 再取 LAN 地址——局域网请求与本地播放共用同一份缓存 / 取链 / Range 逻辑。
+  /// 代理曲目。调用前需先 `proxy.enableLan()`。所有地址都由音乐信息直接
+  /// 生成，不依赖内存登记表。
   ///
   /// 局域网投送必须经过本地代理（渲染器需要 HTTP 源），代理不可用或曲目
   /// 没有任何可代理来源时返回 null（调用方负责提示并清理 LAN 监听）。
@@ -177,12 +177,12 @@ class SourcePlanner {
     if (streamUrl == null) {
       final fileSource = fileSourceResolved(item, proxy);
       if (fileSource != null) {
-        streamUrl = proxy.lanFileSourceUrl(key);
+        streamUrl = proxy.lanFileSourceUrl(key, item: item);
       }
     }
     if (streamUrl == null && canProxyTrack(item)) {
       proxy.registerTrack(key, item: item, quality: quality);
-      streamUrl = proxy.lanStreamUrl(key);
+      streamUrl = proxy.lanStreamUrl(key, item: item, quality: quality);
     }
     if (streamUrl == null) return null;
 

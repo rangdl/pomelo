@@ -207,11 +207,12 @@ void main() {
       return;
     }
     expect(proxy.lanListening, isTrue);
-    final lanUrl = proxy.lanStreamUrl('key-lan');
+    // 地址由曲目信息直接生成；登记运行期上下文供代理取链。
+    proxy.registerTrack('key-lan', item: track(), quality: 'standard');
+    final lanUrl = proxy.lanStreamUrl('key-lan', item: track());
     expect(lanUrl, isNotNull);
     expect(lanUrl!, startsWith(base));
 
-    proxy.registerTrack('key-lan', item: track(), quality: 'standard');
     final client = HttpClient();
     try {
       final req = await client.getUrl(Uri.parse(lanUrl));

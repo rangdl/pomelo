@@ -197,6 +197,7 @@ class _FakeProxy implements PlaybackProxy {
   Map<String, String>? lastStreamHeaders;
   final List<String> evicted = [];
   int prefetchAudioCount = 0;
+  final List<String> prefetchedCovers = [];
 
   @override
   String get baseUrl => 'http://127.0.0.1:1';
@@ -251,7 +252,9 @@ class _FakeProxy implements PlaybackProxy {
   }
 
   @override
-  Future<void> prefetchCover(String remoteUrl) async {}
+  Future<void> prefetchCover(String remoteUrl) async {
+    prefetchedCovers.add(remoteUrl);
+  }
 
   @override
   Future<void> evictAudio(String cacheKey) async => evicted.add(cacheKey);
@@ -290,7 +293,12 @@ class _FakeProxy implements PlaybackProxy {
   bool get lanListening => lanListeningValue;
 
   @override
-  String? lanStreamUrl(String cacheKey) {
+  String? lanStreamUrl(
+    String cacheKey, {
+    Track? item,
+    String? quality,
+    bool auto = false,
+  }) {
     calls.add('lanStreamUrl');
     return lanStreamUrlResult ?? '${lanBaseUrlResult!}/stream/$cacheKey';
   }
@@ -302,7 +310,7 @@ class _FakeProxy implements PlaybackProxy {
   }
 
   @override
-  String? lanFileSourceUrl(String cacheKey) {
+  String? lanFileSourceUrl(String cacheKey, {Track? item}) {
     calls.add('lanFileSourceUrl');
     return lanFileSourceUrlResult ?? '${lanBaseUrlResult!}/filesrc/$cacheKey';
   }
@@ -699,6 +707,40 @@ void main() {
       await orchestrator.togglePlay();
 
       expect(host.calls.last, 'pause');
+    });
+
+    test('长时间后台后恢复播放会刷新代理曲目上下文并刷新封面预取', () async {
+      final item = track();
+      container.read(playQueueProvider.notifier).setAll([item]);
+      await orchestrator.playItem(item);
+      // 模拟引擎里已加载当前曲且已有可播时长。
+      host.loadedId = item.identity;
+      host.playing = false;
+      host.duration = const Duration(seconds: 200);
+      host.calls.clear();
+      proxy.calls.clear();
+      proxy.prefetchedCovers.clear();
+
+      // 模拟后台时运行期上下文被清：恢复前应重新登记曲目并预取封面。
+      container.read(playbackIntentProvider.notifier).setOptimistic(false);
+      await orchestrator.togglePlay();
+
+      expect(proxy.calls, contains('registerTrack'));
+      expect(proxy.prefetchedCovers, contains(item.artwork));
+      expect(host.calls, contains('play'));
+    });
+
+    test('系统媒体控制触发播放前也会刷新代理登记', () async {
+      final item = track();
+      container.read(playQueueProvider.notifier).setAll([item]);
+      container.read(nowPlayingProvider.notifier).set(item);
+      proxy.calls.clear();
+      proxy.prefetchedCovers.clear();
+
+      orchestrator.refreshCurrentProxyRegistration();
+
+      expect(proxy.calls, contains('registerTrack'));
+      expect(proxy.prefetchedCovers, contains(item.artwork));
     });
   });
 

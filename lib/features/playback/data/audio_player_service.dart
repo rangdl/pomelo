@@ -223,6 +223,12 @@ class AudioPlayerService extends BaseAudioHandler
   /// 本曲确实出声了：位置推进到了非零值。
   void Function()? onPlaybackAdvanced;
 
+  /// 即将执行播放（含通知栏/锁屏/媒体键与打断恢复）前调用。
+  ///
+  /// 长时间后台后代理条目可能已过期；系统媒体控制直接走 `play()` 不经过
+  /// 编排层的 `togglePlay()`，需要这个同步回调刷新代理登记。
+  void Function()? onBeforePlay;
+
   /// 收到播放完成事件（用于自动下一首）。保留旧接口以兼容调用点。
   void onCompleted(void Function() callback) =>
       onPlaybackCompleted = (_) => callback();

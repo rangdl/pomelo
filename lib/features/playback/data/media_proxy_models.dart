@@ -20,7 +20,10 @@ typedef FileSourceStatHandler = Future<FileEntry?> Function(
   String path,
 );
 
-/// 一个登记在本地服务里的远端资源。
+/// 一次代理请求解析出的资源描述。
+///
+/// 由 URL 里的音乐信息 / 文件路径当场构造，不再保存在全局登记表里：
+/// URL 稳定，长时间后台或重启后按同样的音乐信息仍能得到同一条地址。
 class RemoteEntry {
   RemoteEntry({
     required this.url,
@@ -34,7 +37,8 @@ class RemoteEntry {
     this.filePath,
     this.startMs = 0,
     this.endMs,
-  }) : lastUsed = DateTime.now();
+    this.track,
+  });
 
   final String url;
 
@@ -71,8 +75,8 @@ class RemoteEntry {
   /// 是否文件源来源。
   bool get isFileSource => fileSourceId != null && (filePath ?? '').isNotEmpty;
 
-  /// 最近一次被请求的时间（LRU 淘汰用）。
-  DateTime lastUsed;
+  /// 本次请求对应的曲目（取链、声明时长、归档认领用）；纯直链 / 封面可为空。
+  final TrackRef? track;
 }
 
 /// 代理端反查到的曲目：只带取链需要的最小信息。
@@ -123,6 +127,17 @@ enum MediaCacheHit {
   /// 命中播放链接缓存，正在向上游请求。
   link,
 }
+
+/// 按 URL 里的音乐信息还原曲目（由上层注入）。
+///
+/// 已入库曲目优先用 [trackId] 查库；未入库曲目用 [identity] 查当前播放
+/// 上下文，最后可按 [cacheKey] 在当前队列里匹配。返回 null 表示找不到，
+/// 代理会回退到自己的运行期曲目上下文。
+typedef MediaTrackLookup = Future<Track?> Function({
+  required String cacheKey,
+  String? identity,
+  int? trackId,
+});
 
 /// 代理取链解析器：把「取链 + 兜底」下沉到代理层时由上层注入。
 ///

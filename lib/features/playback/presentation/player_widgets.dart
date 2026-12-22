@@ -17,6 +17,7 @@ import '../../../shared/ui/duration_fmt.dart';
 import '../../../shared/ui/motion.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/adaptive_dialog.dart';
+import '../../../shared/widgets/retryable_network_image.dart';
 import '../../../shared/widgets/selection_sheet.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../plugins/presentation/library_providers.dart';
@@ -175,8 +176,8 @@ class CoverArt extends StatelessWidget {
         borderRadius: radius,
         child: !isRemoteHttpUrl(artwork)
             ? const _CoverPlaceholder()
-            : Image.network(
-                cachedArtworkUrl(artwork),
+            : RetryableNetworkImage(
+                url: artwork,
                 fit: BoxFit.cover,
                 errorBuilder: (context, error, stack) =>
                     const _CoverPlaceholder(),
@@ -244,8 +245,8 @@ class BlurredBackdrop extends StatelessWidget {
         else
           ImageFiltered(
             imageFilter: ImageFilter.blur(sigmaX: 40, sigmaY: 40),
-            child: Image.network(
-              cachedArtworkUrl(artwork),
+            child: RetryableNetworkImage(
+              url: artwork,
               fit: BoxFit.cover,
               // 背景被 40px 模糊，没必要按原图解码。
               cacheWidth: 240,

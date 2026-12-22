@@ -9,13 +9,23 @@ extension CoverProxyExt on MediaProxyServer {
     }
     final waiter = Completer<void>();
     _coverWaiters.add(waiter);
-    await waiter.future;
+    try {
+      // 后台冻结或上游半死连接可能让前面的请求长期不释放槽位；
+      // 这里加超时，超时后直接放弃本次封面请求，避免整页封面永久排队。
+      await waiter.future.timeout(MediaProxyServer._coverSlotTimeout);
+    } on TimeoutException {
+      // 若等待者已被 _releaseCoverSlot 移出并把名额交给本次请求，超时放弃时
+      // 必须把名额还回去，否则并发名额会永久少一个。
+      if (!_coverWaiters.remove(waiter)) _releaseCoverSlot();
+      rethrow;
+    }
   }
 
   void _releaseCoverSlot() {
     if (_coverWaiters.isNotEmpty) {
       // 直接把名额交给下一个等待者，避免「先减再加」被插队。
-      _coverWaiters.removeAt(0).complete();
+      final waiter = _coverWaiters.removeAt(0);
+      if (!waiter.isCompleted) waiter.complete();
       return;
     }
     if (_coverInFlight > 0) _coverInFlight--;
@@ -26,13 +36,30 @@ extension CoverProxyExt on MediaProxyServer {
   /// 只处理 http(s)：插件可能返回 `data:` 内联图片或本地路径，无法预取。
   Future<void> prefetchCover(String remoteUrl) async {
     if (!isRemoteHttpUrl(remoteUrl)) return;
-    final file = coverFile(_root, _hash('cover:$remoteUrl'));
+    final token = _hash('cover:$remoteUrl');
+    // 明确重新预取时清掉瞬时失败负缓存（网络抖动/槽位超时），
+    // 长期失败（证书、返回非图片）仍保留，遵守 pitfalls §4 的负缓存要求。
+    if (_coverTransientFailures.remove(token) != null) {
+      _coverFailures.remove(token);
+    }
+    final file = coverFile(_root, token);
     if (await hasContent(file)) return;
     // 与 _serveCover 共用并发池：预取和列表请求会同时打向同一批 CDN。
-    await _acquireCoverSlot();
+    try {
+      await _acquireCoverSlot();
+    } on TimeoutException {
+      AppLogger.instance.debug(
+        LogModule.proxy,
+        '预取封面失败',
+        fields: {'host': hostOf(remoteUrl), 'kind': '并发槽等待超时'},
+      );
+      return;
+    }
     final client = _newHttpClient(timeoutSeconds: 10);
     try {
-      final request = await client.getUrl(Uri.parse(remoteUrl));
+      final request = await client
+          .getUrl(Uri.parse(remoteUrl))
+          .timeout(MediaProxyServer._readTimeout);
       applyHeaders(request, null);
       // 建连超时不够：半死的 CDN 连接会让读取永久挂起，这里对关闭与读字节
       // 各加读超时，超时即断开，避免预取协程与句柄长期占用。
@@ -97,11 +124,36 @@ extension CoverProxyExt on MediaProxyServer {
     }
 
     final client = _newHttpClient();
-    await _acquireCoverSlot();
     try {
-      final upstreamRequest = await client.getUrl(Uri.parse(entry.url));
+      await _acquireCoverSlot();
+    } catch (_) {
+      // 等不到并发槽位：按瞬时失败处理并返回 404，让 Image 的后续重试
+      // 在槽位释放后自然恢复，而不是把请求永久挂起。
+      _coverFailures[entry.cacheId] = DateTime.now();
+      _coverTransientFailures[entry.cacheId] = DateTime.now();
+      AppLogger.instance.warn(
+        LogModule.proxy,
+        '封面下载异常',
+        fields: {
+          'host': _hostOf(entry.url),
+          'kind': '并发槽等待超时',
+          'url': _short(entry.url),
+        },
+      );
+      respondNotFound(request);
+      client.close(force: true);
+      return;
+    }
+    try {
+      final upstreamRequest = await client
+          .getUrl(Uri.parse(entry.url))
+          .timeout(MediaProxyServer._readTimeout);
       applyHeaders(upstreamRequest, entry.headers);
-      final upstream = await upstreamRequest.close();
+      // 与 prefetchCover 保持一致：半死 CDN 连接会让 close() 永久挂起，
+      // 占住并发槽和请求连接，必须加读超时。
+      final upstream = await upstreamRequest.close().timeout(
+        MediaProxyServer._readTimeout,
+      );
       if (upstream.statusCode != HttpStatus.ok) {
         _coverFailures[entry.cacheId] = DateTime.now();
         // 带上「哪个地址、哪个主机、什么状态」——没有这些信息，用户报

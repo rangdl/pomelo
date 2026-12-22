@@ -162,28 +162,12 @@ extension CacheManagerExt on MediaProxyServer {
     }
   }
 
-  /// 清理过期 / 超量的登记条目（Map 按插入顺序，头部即最久未用）。
-  void _pruneEntries() {
-    if (_entries.isEmpty) return;
+  /// 清理运行期状态里的过期记录（封面失败负缓存）。
+  ///
+  /// 代理地址不再依赖登记表，曲目上下文由 [_rememberTrack] 单独限容；
+  /// 这里只负责不让负缓存 Map 长时间运行后无限增长。
+  void _pruneRuntimeState() {
     final now = DateTime.now();
-    _entries.removeWhere(
-      (_, entry) => now.difference(entry.lastUsed) > MediaProxyServer._entryTtl,
-    );
-    while (_entries.length > MediaProxyServer._maxEntries) {
-      _entries.remove(_entries.keys.first);
-    }
-    // 反查表与曲目登记随 entry 一并清理，避免长时间运行下无界增长。
-    // token 由 _hash(cacheKey) 得出；local 路径用 _hash('local:$cacheKey')。
-    _tokenToKey.removeWhere(
-      (token, key) =>
-          !_entries.containsKey(token) && !_entries.containsKey(_hash(key)),
-    );
-    _tracks.removeWhere((key, _) {
-      final hasStream = _entries.containsKey(_hash(key));
-      final hasLocal = _entries.containsKey(_hash('local:$key'));
-      return !hasStream && !hasLocal;
-    });
-    // 封面失败负缓存：只保留仍在 TTL 窗口内的记录。
     _coverFailures.removeWhere(
       (_, at) => now.difference(at) > MediaProxyServer._coverFailureTtl * 2,
     );

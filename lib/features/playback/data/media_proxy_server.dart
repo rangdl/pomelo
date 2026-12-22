@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../../shared/logging/app_logger.dart';
 import '../../../shared/media/media_contract.dart';
+import '../../../shared/models/local_source.dart';
 import '../../../shared/models/track.dart';
 import '../../filesource/domain/file_source.dart';
 import 'audio_cache_task.dart';
@@ -77,14 +78,6 @@ class MediaProxyServer {
 
   final Directory _root;
 
-  final Map<String, RemoteEntry> _entries = {};
-
-  /// 登记条目的存活时间：超过后不再复用，避免长时间运行后无限增长。
-  static const Duration _entryTtl = Duration(hours: 6);
-
-  /// 内存里最多保留的登记条目数。
-  static const int _maxEntries = 256;
-
   /// 边播边存少于该字节数视为不可用（避免把错误页落盘当音频）。
   static const int _minAudioBytes = 1024;
 
@@ -92,6 +85,17 @@ class MediaProxyServer {
 
   /// 上游「多久没数据」算超时，避免连接挂在半死不活的 CDN 上。
   static const Duration _readTimeout = Duration(seconds: 20);
+
+  /// 等待封面并发槽位的最长时间。超时说明前面的封面请求已被半死连接
+  /// 或后台冻结卡住，继续等会让整页封面永久空白。
+  static const Duration _coverSlotTimeout = Duration(seconds: 20);
+
+  /// 缓存任务等待上游响应头的最长时间。
+  ///
+  /// 建连成功但上游迟迟不返回响应头时，请求会永远挂在 `waitForHeaders`，
+  /// 播放器看到的只是 404/超时；超过这个时间按取链失败处理，让恢复逻辑
+  /// 能重新取链，而不是一直占着同一个 cacheId。
+  static const Duration _headersTimeout = Duration(seconds: 45);
 
   String get baseUrl => 'http://127.0.0.1:${_server.port}';
 
@@ -121,8 +125,8 @@ class MediaProxyServer {
 
   /// 上游判定「播放链接已过期」时的回调。
   ///
-  /// [cacheKey] 是曲目的稳定缓存键（[registerTrack] 登记的曲目才有，
-  /// [streamUrl] 路径为 null）；[cacheId] 是磁盘缓存文件名。
+  /// [cacheKey] 是曲目的稳定缓存键（曲目代理地址 / [streamUrl] 生成的
+  /// 地址都会带；只有无法还原曲目的请求为 null）；[cacheId] 是磁盘缓存文件名。
   /// 调用方必须用 [cacheKey] 定位曲目，不能拿「当前正在播放的曲目」代替——
   /// 旧曲迟到的回调会把新曲的缓存误删。
   void Function(String? cacheKey, String cacheId)? onLinkExpired;
@@ -190,13 +194,38 @@ class MediaProxyServer {
     }
   }
 
-  /// 待解析的曲目信息（由 [registerTrack] 登记，取链时反查）。
+  /// 运行期曲目上下文：cacheKey → 最近一次解析到的曲目信息。
+  ///
+  /// 仅用于「取链、声明时长、归档认领」这类运行期协作，**不是代理地址的
+  /// 登记表**：地址本身由音乐信息自描述，条目被挤出或进程重启后，已入库
+  /// 曲目仍可通过 [trackLookup] 查库还原，未入库曲目按当前播放上下文还原。
   final Map<String, TrackRef> _tracks = {};
 
-  /// token → cacheKey，供 `/stream/<token>` 反查曲目。
-  final Map<String, String> _tokenToKey = {};
+  /// 运行期曲目上下文上限（按最近使用淘汰，防止长时间运行无界增长）。
+  static const int _maxTrackContext = 256;
 
-  String? _keyOf(String token) => _tokenToKey[token];
+  /// 归档后原 `/media?type=track` 地址改指向本地归档文件（cacheKey → 路径）。
+  ///
+  /// 正在播放的播放器后续 seek 仍请求原地址；进程重启后不会命中这里，
+  /// 重新点播会走曲目的本地来源（`type=local`）。
+  final Map<String, String> _localOverrides = {};
+
+  /// 本地归档覆盖表上限（按插入顺序淘汰，防止长时间运行无界增长）。
+  static const int _maxLocalOverrides = 256;
+
+  /// 按 URL 里的音乐信息还原曲目（已入库按 id 查库、未入库按 identity
+  /// 查当前播放上下文），由上层注入。
+  MediaTrackLookup? trackLookup;
+
+  /// 把曲目放进运行期上下文（有界，最近使用的在队尾）。
+  void _rememberTrack(String cacheKey, TrackRef track) {
+    if (cacheKey.isEmpty) return;
+    _tracks.remove(cacheKey);
+    _tracks[cacheKey] = track;
+    while (_tracks.length > _maxTrackContext) {
+      _tracks.remove(_tracks.keys.first);
+    }
+  }
 
   /// 取链解析器：由上层注入（复用插件的取链与兜底逻辑）。
   MediaTrackResolver? trackResolver;
@@ -411,28 +440,91 @@ class MediaProxyServer {
     }
   }
 
-  /// 登记音频源，返回本地播放地址。
+  /// 构造统一的本地代理地址：`/<secret>/media?type=...&...`。
   ///
-  /// [cacheKey] 需按「曲目 + 音质」稳定，保证换一次签名地址仍命中同一份缓存。
+  /// 所有资源都走同一个入口，由 `type` 区分（track / library / local /
+  /// filesrc / direct / cover）。参数用 [Uri] 自动编码，地址只由资源信息
+  /// 决定，可长期复算，不依赖内存登记表。
+  String _mediaUrl(Map<String, String> params, {String? base}) {
+    final root = base ?? baseUrl;
+    return Uri.parse('$root/$_secret/media')
+        .replace(queryParameters: params)
+        .toString();
+  }
+
+  /// 构造局域网前缀下的同一地址（路径与参数与本地地址完全一致）。
+  String? _lanMediaUrl(Map<String, String> params) {
+    final base = lanBaseUrl;
+    if (base == null) return null;
+    return _mediaUrl(params, base: base);
+  }
+
+  /// 把请求头编码成 URL 安全的 base64（直链回退路径用）。
+  static String _encodeHeaders(Map<String, String>? headers) {
+    if (headers == null || headers.isEmpty) return '';
+    final bytes = utf8.encode(jsonEncode(headers));
+    return base64Url.encode(bytes).replaceAll('=', '');
+  }
+
+  /// 解码直链回退路径里的请求头；损坏时按无头处理。
+  static Map<String, String>? _decodeHeaders(String? encoded) {
+    if (encoded == null || encoded.isEmpty) return null;
+    try {
+      final padded = encoded.padRight(
+        encoded.length + (4 - encoded.length % 4) % 4,
+        '=',
+      );
+      final decoded = jsonDecode(utf8.decode(base64Url.decode(padded)));
+      if (decoded is! Map) return null;
+      return <String, String>{
+        for (final entry in decoded.entries) '${entry.key}': '${entry.value}',
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 曲目 URL 的公共参数：已入库带库 id，未入库带来源 identity。
+  Map<String, String> _trackParams(
+    String cacheKey, {
+    required Track item,
+    required String quality,
+    bool auto = false,
+  }) {
+    final params = <String, String>{
+      'type': item.id != null ? 'library' : 'track',
+      'k': cacheKey,
+      'q': quality,
+      if (auto) 'auto': '1',
+    };
+    if (item.id != null) params['id'] = '${item.id}';
+    final identity = item.identity;
+    if (identity.isNotEmpty) params['identity'] = identity;
+    return params;
+  }
+
+  /// 生成远端直链的代理地址（地址与请求头都编码在 URL 里）。
   String streamUrl(
     String cacheKey,
     String remoteUrl,
     Map<String, String>? headers,
   ) {
-    final token = _hash(cacheKey);
-    _entries[token] = RemoteEntry(
-      url: remoteUrl,
-      headers: headers,
-      cacheId: _hash('audio:$cacheKey'),
-    );
-    _pruneEntries();
-    return '$baseUrl/$_secret/stream/$token';
+    final encodedHeaders = _encodeHeaders(headers);
+    return _mediaUrl({
+      'type': 'direct',
+      'k': cacheKey,
+      'u': remoteUrl,
+      if (encodedHeaders.isNotEmpty) 'h': encodedHeaders,
+    });
   }
 
-  /// 登记一首歌，返回稳定的本地播放地址。
+  /// 生成一首歌的稳定本地播放地址。
   ///
-  /// 地址只由 cacheKey 决定，与远端 URL 无关：播放器拿到的永远是一条
-  /// 虚拟路径，真正的「查缓存 → 查链接 → 取链 → 兜底」都在代理内部完成，
+  /// 地址由曲目身份（已入库用媒体库 id、未入库用来源 identity）、音质、
+  /// 是否自动切歌决定，不依赖任何内存登记表：长时间后台、条目被挤出或
+  /// 进程重启后，按同一首音乐信息仍会得到同一条地址。
+  ///
+  /// 真正的「查缓存 → 查链接 → 取链 → 兜底」都在代理收到请求后完成，
   /// 由 [trackResolver] 负责。
   ///
   /// [auto] 标记本次是「顺序播放自动切歌」引出的：连续取链失败计数只统计
@@ -444,45 +536,31 @@ class MediaProxyServer {
     required String quality,
     bool auto = false,
   }) {
-    _tracks[cacheKey] = TrackRef(item: item, quality: quality, auto: auto);
-    final token = _hash(cacheKey);
-    _tokenToKey[token] = cacheKey;
-    final cacheId = _hash('audio:$cacheKey');
-    // 已完整落盘就立刻登记成「纯本地」，连链接都不用查。
-    _entries[token] = RemoteEntry(
-      url: '',
-      cacheId: cacheId,
-      localOnly: _hasContentSync(_audioFile(cacheId)),
-      cacheKey: cacheKey,
+    _rememberTrack(
+      cacheKey,
+      TrackRef(item: item, quality: quality, auto: auto),
     );
-    _pruneEntries();
-    return '$baseUrl/$_secret/stream/$token';
+    return _mediaUrl(
+      _trackParams(cacheKey, item: item, quality: quality, auto: auto),
+    );
   }
 
-  /// 为本地音乐库里的音频文件登记一个代理地址。
+  /// 为本地音乐库里的音频文件生成代理地址。
   ///
-  /// 返回 null 表示文件不存在或代理不可用。同一路径复用同一个 token，
-  /// 播放器重播时地址稳定。
+  /// 返回 null 表示文件不存在或代理不可用。地址只由文件路径决定，可长期
+  /// 复算。
   String? localFileUrl(String path) {
     if (path.isEmpty) return null;
     final file = File(path);
     if (!_hasContentSync(file)) return null;
-    final token = _hash('localfile:$path');
-    _entries[token] = RemoteEntry(
-      url: '',
-      cacheId: token,
-      contentType: null,
-      localOnly: true,
-      localPath: path,
-    );
-    _pruneEntries();
-    return '$baseUrl/$_secret/local/$token';
+    return _mediaUrl({'type': 'local', 'path': path});
   }
 
-  /// 为文件源来源登记一个本地 HTTP 地址（Range 由代理调用
+  /// 为文件源来源生成一个本地 HTTP 地址（Range 由代理调用
   /// `FileSource.openRead` 转发）。
   ///
-  /// 返回 null 表示文件源不存在或不可用。同一 `cacheKey` 复用同一 token。
+  /// 返回 null 表示文件源不存在或不可用。文件源 id、路径、CUE 区间都在
+  /// URL 里，不依赖内存登记表。
   String? fileSourceUrl(
     String cacheKey, {
     required int fileSourceId,
@@ -491,18 +569,14 @@ class MediaProxyServer {
     int? endMs,
   }) {
     if (path.isEmpty) return null;
-    final token = _hash('filesrc:$cacheKey');
-    _entries[token] = RemoteEntry(
-      url: '',
-      cacheId: token,
-      cacheKey: cacheKey,
-      fileSourceId: fileSourceId,
-      filePath: path,
-      startMs: startMs,
-      endMs: endMs,
-    );
-    _pruneEntries();
-    return '$baseUrl/$_secret/filesrc/$token';
+    return _mediaUrl({
+      'type': 'filesrc',
+      'k': cacheKey,
+      'src': '$fileSourceId',
+      'path': path,
+      if (startMs > 0) 'start': '$startMs',
+      if (endMs != null) 'end': '$endMs',
+    });
   }
 
   /// 本地命中时判定内容类型：**以缓存文件的实际内容为准**。
@@ -592,11 +666,10 @@ class MediaProxyServer {
     return null;
   }
 
-  /// 登记封面并返回本地地址（同一远端地址复用同一缓存文件）。
+  /// 生成封面代理地址（同一远端地址复用同一缓存文件）。
+  ///
+  /// 远端地址编码在 URL 里，不再写内存登记表；长时间后台后地址仍有效。
   String coverUrl(String remoteUrl) {
-    final token = _hash('cover:$remoteUrl');
-    _entries[token] = RemoteEntry(url: remoteUrl, cacheId: token);
-    _pruneEntries();
-    return '$baseUrl/$_secret/cover/$token';
+    return _mediaUrl({'type': 'cover', 'url': remoteUrl});
   }
 }

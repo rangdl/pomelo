@@ -46,7 +46,7 @@ abstract interface class PlaybackProxy {
   /// 本机回环地址前缀（用于判断地址是否已由代理托管）。
   String get baseUrl;
 
-  /// 登记曲目并返回本地虚拟播放地址。
+  /// 生成曲目的本地虚拟播放地址（只构造地址，不等待取链）。
   String registerTrack(
     String cacheKey, {
     required Track item,
@@ -98,16 +98,21 @@ abstract interface class PlaybackProxy {
   /// 是否已开启局域网监听。
   bool get lanListening;
 
-  /// 已登记曲目的局域网播放地址；需先 [enableLan]。
-  String? lanStreamUrl(String cacheKey);
+  /// 生成曲目的局域网播放地址；需先 [enableLan]。
+  String? lanStreamUrl(
+    String cacheKey, {
+    Track? item,
+    String? quality,
+    bool auto = false,
+  });
 
-  /// 本地音乐库归档文件的局域网地址；需先 [enableLan]。
+  /// 生成本地音乐库归档文件的局域网地址；需先 [enableLan]。
   String? lanLocalFileUrl(String path);
 
-  /// 文件源来源的局域网地址；需先 [enableLan]。
-  String? lanFileSourceUrl(String cacheKey);
+  /// 生成文件源来源的局域网地址；需先 [enableLan]。
+  String? lanFileSourceUrl(String cacheKey, {Track? item});
 
-  /// 封面的局域网代理地址（同时登记封面条目）；需先 [enableLan]。
+  /// 生成封面的局域网代理地址；需先 [enableLan]。
   String? lanCoverUrl(String remoteUrl);
 
   /// 读取曲目缓存的容器时长（毫秒级 Duration）；未知时返回 null。

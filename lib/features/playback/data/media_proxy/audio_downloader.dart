@@ -42,7 +42,10 @@ extension AudioDownloaderExt on MediaProxyServer {
           fields: {'cacheKey': cacheKey},
         );
         final resolveWatch = Stopwatch()..start();
-        final resolved = await _resolveRemote(cacheKey);
+        final resolved = await _resolveRemote(
+          cacheKey,
+          track: task.entry.track,
+        );
         AppLogger.instance.info(
           LogModule.proxy,
           resolved == null ? '取链失败' : '取链完成',
@@ -86,10 +89,14 @@ extension AudioDownloaderExt on MediaProxyServer {
       HttpClientResponse? upstream;
       for (var attempt = 0; attempt < 2; attempt++) {
         if (task.cancelled) return;
-        final upstreamRequest = await client.getUrl(Uri.parse(url));
+        final upstreamRequest = await client
+            .getUrl(Uri.parse(url))
+            .timeout(MediaProxyServer._readTimeout);
         applyHeaders(upstreamRequest, headers);
         final upstreamWatch = Stopwatch()..start();
-        final candidate = await upstreamRequest.close();
+        final candidate = await upstreamRequest.close().timeout(
+          MediaProxyServer._readTimeout,
+        );
         AppLogger.instance.info(
           LogModule.proxy,
           '上游已响应',
@@ -116,7 +123,10 @@ extension AudioDownloaderExt on MediaProxyServer {
             );
             _linkStore?.remove(task.cacheKey!);
             if (attempt == 0) {
-              final retried = await _resolveRemote(task.cacheKey);
+              final retried = await _resolveRemote(
+                task.cacheKey,
+                track: task.entry.track,
+              );
               if (retried != null) {
                 url = retried.url;
                 headers = retried.headers;
@@ -150,7 +160,7 @@ extension AudioDownloaderExt on MediaProxyServer {
         task.fallbackUrl = url;
         task.fallbackHeaders = headers;
         // 上游有响应、只是不可缓存：透传也算取链成功（拿到链接 + 数据流）。
-        _markResolveSucceeded(task.cacheKey);
+        _markResolveSucceeded(task.cacheKey, track: task.entry.track);
         AppLogger.instance.info(
           LogModule.proxy,
           '上游响应不可缓存，回退直通',
@@ -174,7 +184,7 @@ extension AudioDownloaderExt on MediaProxyServer {
           upstream.headers.contentType?.toString() ?? guessAudioType(url);
       task.headersReady = true;
       // 上游返回了可读音频流并已落到 `.part`：取链成功，连续失败计数清零。
-      _markResolveSucceeded(task.cacheKey);
+      _markResolveSucceeded(task.cacheKey, track: task.entry.track);
       task.notify();
 
       var resumeAttempts = 0;
@@ -215,7 +225,9 @@ extension AudioDownloaderExt on MediaProxyServer {
           );
           if (task.cancelled) break;
           try {
-            final resumeRequest = await client.getUrl(Uri.parse(url));
+            final resumeRequest = await client
+                .getUrl(Uri.parse(url))
+                .timeout(MediaProxyServer._readTimeout);
             applyHeaders(resumeRequest, headers);
             resumeRequest.headers.set(
               HttpHeaders.rangeHeader,
@@ -291,9 +303,11 @@ extension AudioDownloaderExt on MediaProxyServer {
         length: length,
         received: received,
       );
-      final duration = task.cacheKey == null
-          ? null
-          : _tracks[task.cacheKey!]?.item.duration;
+      final duration =
+          task.entry.track?.item.duration ??
+          (task.cacheKey == null
+              ? null
+              : _tracks[task.cacheKey!]?.item.duration);
       final suspectedTrial =
           finished &&
           MediaProxyServer.looksLikeShortTrial(

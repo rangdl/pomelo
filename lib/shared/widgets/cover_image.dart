@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../media/media_contract.dart';
 import '../ui/motion.dart';
+import 'retryable_network_image.dart';
 
 /// 统一网络封面：按显示尺寸解码 + 首帧淡入 + 内置占位。
 ///
@@ -84,8 +85,8 @@ class CoverImage extends StatelessWidget {
       fit: StackFit.expand,
       children: [
         background,
-        Image.network(
-          cachedArtworkUrl(target),
+        RetryableNetworkImage(
+          url: target,
           fit: BoxFit.cover,
           // 上限取 2 倍：避免高分屏下按原始大图解码。
           cacheWidth: (decodeWidth * dpr).round().clamp(1, 1024),

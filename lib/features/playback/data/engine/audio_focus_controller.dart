@@ -52,6 +52,7 @@ extension AudioFocusControllerExt on AudioPlayerService {
             playing: _player.state.playing,
           )) {
             _interrupted = false;
+            onBeforePlay?.call();
             _player.play();
           }
           return;

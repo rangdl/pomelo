@@ -94,8 +94,9 @@ class AudioCacheTask {
     return completer.future;
   }
 
-  Future<void> waitForHeaders() => waitUntil(
+  Future<void> waitForHeaders({Duration? timeout}) => waitUntil(
     () => headersReady || downloadDone || resolveFailed || linkExpired,
+    timeout: timeout,
   );
 
   Future<bool> waitForBytes(int needed, {Duration? timeout}) => waitUntil(

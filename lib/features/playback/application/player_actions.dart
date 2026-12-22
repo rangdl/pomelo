@@ -67,6 +67,19 @@ class PlayerActions {
 
   void onPlaybackAdvanced() => _orchestrator.onPlaybackAdvanced();
 
+  void refreshCurrentProxyRegistration() =>
+      _orchestrator.refreshCurrentProxyRegistration();
+
+  Future<Track?> lookupTrackForProxy({
+    required String cacheKey,
+    String? identity,
+    int? trackId,
+  }) => _orchestrator.lookupTrackForProxy(
+    cacheKey: cacheKey,
+    identity: identity,
+    trackId: trackId,
+  );
+
   void onPlaybackCompleted(PlaybackCompleted event) =>
       _orchestrator.onPlaybackCompleted(event);
 
@@ -116,11 +129,13 @@ final playerActionsProvider = Provider<PlayerActions>((ref) {
     orchestrator.skip(next: next);
   };
   player.onPlaybackAdvanced = orchestrator.onPlaybackAdvanced;
+  player.onBeforePlay = orchestrator.refreshCurrentProxyRegistration;
 
   // 把「取链 + 兜底」注入本地代理：播放器只拿虚拟路径，代理自己决定
   // 用本地缓存、链接缓存还是现取链。
   if (server != null) {
     server.trackResolver = orchestrator.resolveForProxy;
+    server.trackLookup = orchestrator.lookupTrackForProxy;
     server.onResolveProgress = orchestrator.reportResolveProgress;
     server.onLinkExpired = orchestrator.handleLinkExpired;
     server.consecutiveFailureLimit = ref

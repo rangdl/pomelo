@@ -39,13 +39,15 @@ extension AudioStreamHandlerExt on MediaProxyServer {
   }
 
   /// 取某个缓存条目的音频时长：缓存索引解析值优先，其次内存补探测缓存，
-  /// 最后用登记曲目的声明时长兜底。
+  /// 最后用请求携带 / 运行期上下文里的声明时长兜底。
   Duration? _durationForCache(RemoteEntry entry, String? cacheKey) {
     final indexed = _cacheIndex?.durationOf(entry.cacheId);
     if (indexed != null) return indexed;
     final memo = _probedDurations[entry.cacheId];
     if (memo != null) return memo;
-    return _durationForKey(cacheKey);
+    final declared = entry.track?.item.duration ?? _durationForKey(cacheKey);
+    if (declared != null && declared > Duration.zero) return declared;
+    return null;
   }
 
   /// 按 cacheKey 取时长：缓存索引（`audio:<cacheKey>`）→ 补探测缓存 → 声明时长。
@@ -110,66 +112,50 @@ extension AudioStreamHandlerExt on MediaProxyServer {
         return;
       }
       final segments = request.uri.pathSegments;
-      // 首段必须是随机口令，否则视为未授权访问（用 404 不泄露服务存在）。
-      if (segments.length < 3 || segments[0] != _secret) {
+      // 统一入口：`/<secret>/media?type=...`。首段必须是随机口令，
+      // 否则视为未授权访问（用 404 不泄露服务存在）。
+      if (segments.length < 2 ||
+          segments[0] != _secret ||
+          segments[1] != 'media') {
         respondNotFound(request);
         return;
       }
-      final token = segments[2];
-      final entry = _entries[token];
-      if (entry == null) {
-        // 这条路径原来静默 404，是「冷启动点播放失败」最难定位的一环：
-        // 播放器只会报 “Failed to open http://127.0.0.1…”，看不出是代理
-        // 没登记、口令不对还是条目被清理。至少把是哪一种记下来。
-        AppLogger.instance.warn(
-          LogModule.proxy,
-          '代理请求的条目不存在，返回 404',
-          fields: {
-            'kind': segments[1],
-            'token': token,
-            'entries': '${_entries.length}',
-            'knownToken': '${_tokenToKey.containsKey(token)}',
-          },
-        );
-        respondNotFound(request);
-        return;
-      }
-      // 命中即更新最近使用时间，并挪到 Map 末尾（LRU 顺序）。
-      entry.lastUsed = DateTime.now();
-      _entries.remove(token);
-      _entries[token] = entry;
-      // 音频请求单独记一条：播放器只会报一句 “Failed to open
-      // http://127.0.0.1…”，看不出它到底要了哪一段、代理最慢卡在哪一步。
-      // 这条与 _serveAudio 内的分支日志配合，能直接定位是「本地缓存 /
-      // 链接缓存 / 现取链」中的哪条、Range 头是什么、总共耗时多久。
-      final kind = segments[1];
-      final isAudio = kind == 'stream' || kind == 'local' || kind == 'filesrc';
+      _pruneRuntimeState();
+      final params = request.uri.queryParameters;
+      final type = params['type'] ?? '';
       final rangeHeader = request.headers.value(HttpHeaders.rangeHeader);
       final watch = Stopwatch()..start();
+      final entry = await _resolveEntry(params, type, request);
+      if (entry == null) return;
+      final cacheKey = entry.cacheKey;
+      final isAudio =
+          type == 'track' ||
+          type == 'library' ||
+          type == 'direct' ||
+          type == 'local' ||
+          type == 'filesrc';
       if (isAudio) {
         AppLogger.instance.info(
           LogModule.proxy,
           '收到音频请求',
           fields: {
-            'kind': kind,
+            'type': type,
             'range': rangeHeader ?? '无',
-            'cacheKey': _keyOf(token) ?? '',
+            'cacheKey': cacheKey ?? '',
             'localOnly': '${entry.localOnly}',
           },
         );
       }
       try {
-        if (kind == 'stream') {
-          await _serveAudio(request, entry, cacheKey: _keyOf(token));
-        } else if (kind == 'local') {
-          // 纯本地命中：远端地址已失效也不影响，直接读磁盘。
-          await _serveAudio(request, entry, localOnly: true);
-        } else if (kind == 'filesrc') {
-          await _serveAudio(request, entry, cacheKey: _keyOf(token));
-        } else if (kind == 'cover') {
+        if (type == 'cover') {
           await _serveCover(request, entry);
         } else {
-          respondNotFound(request);
+          await _serveAudio(
+            request,
+            entry,
+            localOnly: entry.localOnly,
+            cacheKey: cacheKey,
+          );
         }
       } finally {
         if (isAudio) {
@@ -177,7 +163,7 @@ extension AudioStreamHandlerExt on MediaProxyServer {
             LogModule.proxy,
             '音频请求处理结束',
             fields: {
-              'kind': kind,
+              'type': type,
               'range': rangeHeader ?? '无',
               'status': '${request.response.statusCode}',
               'elapsedMs': '${watch.elapsedMilliseconds}',
@@ -198,6 +184,163 @@ extension AudioStreamHandlerExt on MediaProxyServer {
       } catch (_) {
         // 客户端已断开，忽略。
       }
+    }
+  }
+
+  /// 按 URL 里的资源信息当场构造条目；参数不合法或曲目无法还原时直接 404。
+  ///
+  /// 不再依赖内存登记表：已入库曲目按 `id` 查库，未入库按 `identity`
+  /// 查当前播放上下文，封面 / 本地文件 / 文件源 / 直链都完全由 URL 决定。
+  Future<RemoteEntry?> _resolveEntry(
+    Map<String, String> params,
+    String type,
+    HttpRequest request,
+  ) async {
+    final cacheKeyParam = params['k'] ?? '';
+    switch (type) {
+      case 'track':
+      case 'library':
+        final cacheKey = cacheKeyParam.isNotEmpty
+            ? cacheKeyParam
+            : (params['id'] != null
+                  ? '#${params['id']}'
+                  : (params['identity'] ?? ''));
+        if (cacheKey.isEmpty) {
+          respondNotFound(request);
+          return null;
+        }
+        final quality = params['q'] ?? 'standard';
+        final auto = params['auto'] == '1';
+        final track =
+            _tracks[cacheKey]?.item ??
+            await _lookupTrack(
+              cacheKey: cacheKey,
+              identity: params['identity'],
+              trackId: int.tryParse(params['id'] ?? ''),
+            );
+        if (track != null) {
+          _rememberTrack(
+            cacheKey,
+            TrackRef(item: track, quality: quality, auto: auto),
+          );
+        }
+        final cacheId = _hash('audio:$cacheKey');
+        // 覆盖指向的本地文件可能已被用户删除：失效即移除，回退到缓存 / 取链。
+        final overridePath = _localOverrides[cacheKey];
+        final localPath =
+            overridePath != null &&
+                overridePath.isNotEmpty &&
+                _hasContentSync(File(overridePath))
+            ? overridePath
+            : null;
+        if (overridePath != null && localPath == null) {
+          _localOverrides.remove(cacheKey);
+        }
+        final hasCache = _hasContentSync(_audioFile(cacheId));
+        if (track == null && localPath == null && !hasCache) {
+          AppLogger.instance.warn(
+            LogModule.proxy,
+            '代理请求无法还原曲目，返回 404',
+            fields: {
+              'type': type,
+              'cacheKey': cacheKey,
+              'identity': params['identity'] ?? '',
+              'trackId': params['id'] ?? '',
+            },
+          );
+          respondNotFound(request);
+          return null;
+        }
+        return RemoteEntry(
+          url: '',
+          cacheId: cacheId,
+          localOnly: localPath != null || track == null,
+          cacheKey: cacheKey,
+          localPath: localPath,
+          track: _tracks[cacheKey],
+        );
+      case 'direct':
+        final url = params['u'] ?? '';
+        if (url.isEmpty) {
+          respondNotFound(request);
+          return null;
+        }
+        final cacheKey = cacheKeyParam.isNotEmpty ? cacheKeyParam : null;
+        final cacheId = _hash('audio:${cacheKey ?? url}');
+        return RemoteEntry(
+          url: url,
+          headers: MediaProxyServer._decodeHeaders(params['h']),
+          cacheId: cacheId,
+          cacheKey: cacheKey,
+          // 直链有远端地址可回源，缓存被淘汰后应重新下载，不能按纯本地条目 404。
+          localOnly: false,
+          track: cacheKey == null ? null : _tracks[cacheKey],
+        );
+      case 'local':
+        final path = params['path'] ?? '';
+        if (path.isEmpty) {
+          respondNotFound(request);
+          return null;
+        }
+        return RemoteEntry(
+          url: '',
+          cacheId: _hash('localfile:$path'),
+          localOnly: true,
+          localPath: path,
+        );
+      case 'filesrc':
+        final fileSourceId = int.tryParse(params['src'] ?? '');
+        final path = params['path'] ?? '';
+        if (fileSourceId == null || path.isEmpty) {
+          respondNotFound(request);
+          return null;
+        }
+        final cacheKey = cacheKeyParam.isNotEmpty ? cacheKeyParam : null;
+        return RemoteEntry(
+          url: '',
+          cacheId: _hash('filesrc:${cacheKey ?? '$fileSourceId:$path'}'),
+          cacheKey: cacheKey,
+          fileSourceId: fileSourceId,
+          filePath: path,
+          startMs: int.tryParse(params['start'] ?? '') ?? 0,
+          endMs: int.tryParse(params['end'] ?? ''),
+          track: cacheKey == null ? null : _tracks[cacheKey],
+        );
+      case 'cover':
+        final url = params['url'] ?? '';
+        if (url.isEmpty) {
+          respondNotFound(request);
+          return null;
+        }
+        return RemoteEntry(url: url, cacheId: _hash('cover:$url'));
+      default:
+        respondNotFound(request);
+        return null;
+    }
+  }
+
+  /// 按音乐信息还原曲目：优先上层注入的查询（查库 / 当前播放上下文）。
+  Future<Track?> _lookupTrack({
+    required String cacheKey,
+    String? identity,
+    int? trackId,
+  }) async {
+    final lookup = trackLookup;
+    if (lookup == null) return null;
+    try {
+      return await lookup(
+        cacheKey: cacheKey,
+        identity: (identity ?? '').isEmpty ? null : identity,
+        trackId: trackId,
+      );
+    } catch (e) {
+      AppLogger.instance.warn(
+        LogModule.proxy,
+        '按音乐信息还原曲目失败',
+        fields: {'cacheKey': cacheKey, 'kind': describeError(e)},
+        exception: e,
+      );
+      return null;
     }
   }
 
@@ -259,7 +402,7 @@ extension AudioStreamHandlerExt on MediaProxyServer {
     final wholeFile =
         rawRange == null || rawRange.isEmpty || rawRange == 'bytes=0-';
 
-    await task.waitForHeaders();
+    await task.waitForHeaders(timeout: MediaProxyServer._headersTimeout);
     // 任务可能已经完成并归档，优先读正式缓存。
     if (await hasContent(file, minBytes: MediaProxyServer._minAudioBytes)) {
       await _serveCachedFile(request, entry, file, cacheKey);
@@ -726,16 +869,17 @@ extension AudioStreamHandlerExt on MediaProxyServer {
   }) async {
     final client = _newHttpClient();
     try {
-      final upstreamRequest = await client.openUrl(
-        request.method,
-        Uri.parse(url),
-      );
+      final upstreamRequest = await client
+          .openUrl(request.method, Uri.parse(url))
+          .timeout(MediaProxyServer._readTimeout);
       applyHeaders(upstreamRequest, headers);
       final raw = rawRange?.trim();
       if (raw != null && raw.isNotEmpty && raw != 'bytes=0-') {
         upstreamRequest.headers.set(HttpHeaders.rangeHeader, raw);
       }
-      final upstream = await upstreamRequest.close();
+      final upstream = await upstreamRequest.close().timeout(
+        MediaProxyServer._readTimeout,
+      );
       if (MediaProxyServer._isLinkExpired(upstream.statusCode)) {
         await upstream.drain<void>().catchError((_) {});
         respondNotFound(request);
