@@ -1,10 +1,3 @@
-import 'dart:convert';
-
-import 'package:html/parser.dart';
-import 'package:quickjs_engine/quickjs_engine.dart';
-
-import 'lx_crypto.dart';
-
 /// MusicFree 插件兼容层。
 ///
 /// MusicFree 插件普遍依赖 `require("axios")` / `require("he")`，而本项目的
@@ -17,33 +10,6 @@ import 'lx_crypto.dart';
 /// 再执行 [bootstrap] 注册模块，最后才执行插件源码。
 class MusicfreeCompat {
   const MusicfreeCompat._();
-
-  /// 注册 Dart 侧同步桥（必须在脚本执行前调用）。
-  ///
-  /// `he.decode` 交给 `package:html` 的 HTML5 tokenizer 处理，覆盖全部命名
-  /// 实体与数字实体；无 `&` 的普通文本直接返回，不进入解析。
-  static void installBridges(JavascriptRuntime js) {
-    js.onMessage('mfHeDecode', (dynamic args) {
-      final input = '${args is List && args.isNotEmpty ? args.first : args}';
-      if (!input.contains('&')) return input;
-      // 真实尖括号先转义，避免被当作标签解析掉；已有实体不受影响。
-      final escaped = input.replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-      return parseFragment(escaped).text ?? '';
-    });
-
-    // crypto-js 的 MD5 垫片：插件常用 `CryptoJS.MD5(x).toString()` 生成签名，
-    // 走 Dart 侧 md5（与 LX 一致）。入参为 JSON：{text} 纯文本或 {data} base64 字节。
-    js.onMessage('mfMd5', (dynamic args) {
-      final payload = args is Map
-          ? Map<String, dynamic>.from(args)
-          : <String, dynamic>{};
-      final data = payload['data'];
-      if (data is String) return LxCrypto.md5Bytes(base64.decode(data));
-      final text = payload['text'];
-      if (text is String) return LxCrypto.md5Hex(text);
-      return LxCrypto.md5Hex('$args');
-    });
-  }
 
   /// 注册 `axios` / `he` 模块；必须在 prelude 之后、插件源码之前执行。
   static const String bootstrap = r'''
@@ -305,7 +271,7 @@ class MusicfreeCompat {
   var he = {
     decode: function (input) {
       if (input === undefined || input === null) return '';
-      return sendMessage('mfHeDecode', JSON.stringify([String(input)]));
+      return __pomelo_call_data('crypto', 'heDecode', { input: String(input) });
     },
     encode: function (input) {
       return String(input === undefined || input === null ? '' : input)
@@ -334,8 +300,7 @@ class MusicfreeCompat {
   var CryptoJS = {
     MD5: function (input) {
       var s = String(input === undefined || input === null ? '' : input);
-      // sendMessage 的第二参数若是裸字符串会被引擎当作 JSON 解析，必须传 JSON。
-      var hex = sendMessage('mfMd5', JSON.stringify({ text: s }));
+      var hex = __pomelo_call_data('crypto', 'md5', { text: s });
       return __pmMd5Result(hex);
     },
     enc: { Hex: { stringify: function (w) { return '' + w; } } }

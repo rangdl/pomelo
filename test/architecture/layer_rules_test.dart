@@ -171,6 +171,31 @@ void main() {
       );
     });
 
+    test('回调服务 isolate 不得调用阻塞 invoke（死锁守卫 R1/R3）', () {
+      // 引擎线程在同步 call 上等回调服务回复；回调服务若同步调 invoke，
+      // 两边互等直接死锁。这里用文本规则把它钉死。
+      final file = File(
+        'lib/features/plugins/runtime/engine/bridge_isolate.dart',
+      );
+      expect(file.existsSync(), isTrue, reason: '回调服务 isolate 文件不存在');
+      final source = file.readAsStringSync();
+      expect(
+        source.contains('PomeloEngine.invoke('),
+        isFalse,
+        reason: '回调服务 isolate 不得调用阻塞的 PomeloEngine.invoke。',
+      );
+      expect(
+        source.contains('PomeloEngine.create('),
+        isFalse,
+        reason: '回调服务 isolate 不得创建引擎（只做非阻塞回复）。',
+      );
+      expect(
+        source.contains('native_js_runtime.dart'),
+        isFalse,
+        reason: '回调服务 isolate 不得依赖调用方运行时。',
+      );
+    });
+
     test('filesource 的 data/domain 不得依赖 plugins/（文件源是宿主内置层）', () {
       expectNoDependency(
         from: 'features/filesource/data/',

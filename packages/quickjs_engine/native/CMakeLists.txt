@@ -17,11 +17,16 @@ set(QJS_SOURCES
 
 set(BRIDGE_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/cxx/libfastdev_quickjs_runtime.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/cxx/pomelo_engine_host.cpp
 )
 
 set(BRIDGE_NAME quickjs_c_bridge_plugin)
 
+find_package(Threads REQUIRED)
+
 add_library(${BRIDGE_NAME} SHARED ${BRIDGE_SOURCES} ${QJS_SOURCES})
+
+target_link_libraries(${BRIDGE_NAME} PRIVATE Threads::Threads)
 
 target_include_directories(${BRIDGE_NAME} PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/cxx

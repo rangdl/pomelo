@@ -15,6 +15,7 @@ export './extensions/handle_promises.dart';
 
 export './quickjs/quickjs_runtime.dart';
 export './quickjs/quickjs_runtime2.dart';
+export './quickjs/pomelo_engine.dart';
 export 'javascript_runtime.dart';
 export 'js_eval_result.dart';
 export 'quickjs-sync-server/quickjs_oasis_jsbridge.dart';

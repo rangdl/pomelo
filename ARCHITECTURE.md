@@ -204,14 +204,18 @@ StatefulShellRoute.indexedStack        # 一级导航壳(3 个入口)
 
 ## 6. 插件运行时(隔离执行)
 
-插件是第三方 JS,必须假设它会死循环、无限递归或卡住 Promise,因此**每个插件独占一个 Isolate**:
+插件是第三方 JS,必须假设它会死循环、无限递归或卡住 Promise,因此**每个插件独占一个引擎实例**:
 
+- QuickJS 跑在 **C++ 原生大栈线程**(默认 16MB,Windows `CreateThread` 带
+  `STACK_SIZE_PARAM_IS_A_RESERVATION`,POSIX `pthread_attr_setstacksize`),
+  不再与 Dart isolate 共用栈——见 [docs/quickjs-engine-host.md](docs/quickjs-engine-host.md)。
 - 主 isolate 只保留门面 `PomeloPluginRuntime`(`features/plugins/runtime/pomelo_plugin_runtime.dart`),通过 `SendPort` 发送 `{id, method, args}`。
-- worker isolate 里跑 QuickJS(`plugin_worker.dart` 的 `_WorkerEngine`),同一时刻只处理一个请求,结果以 `{id, ok, data|error}` 回传;全局结果位因此不会被并发调用互相覆盖。
-- 主 isolate 侧调用带超时;超时后先发 dispose 并最多等 2 秒让 worker 释放原生内存,再 `Isolate.kill(immediate)` 止损,UI 不会跟着卡死。
+- worker isolate(`plugin_worker.dart` 的 `_WorkerEngine`)只做协议转发与阻塞 FFI `pomelo_invoke`,不再直接执行 JS;同一时刻只处理一个请求,结果以 `{id, ok, data|error}` 回传。
+- 主 isolate 侧调用带超时;超时用 `pomelo_interrupt` 打断 JS(不可捕获的 interrupted 错误),再走 dispose 释放原生内存,超时兜底仍会销毁引擎并 `Isolate.kill(immediate)`。
+- JS → Dart 的宿主能力(HTTP / 加密 / zlib / 存储)统一走 `call({target, op, args})` / `callAsync(...)` / `push(type, payload)`,由单例**回调服务 isolate**(`runtime/engine/bridge_isolate.dart`)分发;回调服务只做非阻塞 FFI 回复,绝不调用阻塞 invoke(死锁守卫见架构测试)。
 - fetch polyfill 依赖 `rootBundle`,只能在主 isolate 读取,启动时作为参数传给 worker。
 - 插件实例闲置 10 分钟自动回收(`plugin_providers.dart`),避免用过的插件常驻一份引擎。例外:当前选中的搜索插件常驻,不挂回收计时器。
-- 插件内 `sendMessage('pluginLog' / 'lxLog')` 走独立日志通道,不占用调用结果。
+- 插件内日志走 `push('log', ...)` 单向通道,不占用调用结果。
 - PM 插件由 `pm_compat.dart` 注入全局 `pm` 并登记声明,worker 以 `fn(ctx, params)` 调用;声明解析与校验在 `PomeloDefinition`(`features/plugins/domain/plugin_definition.dart`)。
 - LX 脚本由兼容层(`lx_compat.dart`)包装成与自有格式同形的 `getMediaSource` 导出,宿主不区分插件出身。
 

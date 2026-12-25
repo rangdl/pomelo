@@ -174,6 +174,9 @@ final DynamicLibrary _qjsLib = Platform.environment['FLUTTER_TEST'] == 'true'
                 ? DynamicLibrary.open('libquickjs_c_bridge_plugin.so')
                 : DynamicLibrary.process())));
 
+/// Pomelo 原生引擎宿主共用同一个桥接动态库。
+DynamicLibrary get quickjsBridgeLibrary => _qjsLib;
+
 /// DLLEXPORT JSValue *jsThrow(JSContext *ctx, JSValue *obj)
 final Pointer<JSValue> Function(
   Pointer<JSContext> ctx,
@@ -268,18 +271,6 @@ final void Function(
               IntPtr,
             )>>('jsSetMaxStackSize')
     .asFunction();
-
-/// Pomelo: Windows 上读当前线程的 OS 栈边界（自动推导 JS 栈预算用）。
-final void Function(Pointer<UintPtr>, Pointer<UintPtr>)?
-getCurrentThreadStackLimits = Platform.isWindows
-    ? DynamicLibrary.open('kernel32.dll')
-          .lookup<
-              NativeFunction<
-                  Void Function(Pointer<UintPtr>, Pointer<UintPtr>)>>(
-            'GetCurrentThreadStackLimits',
-          )
-          .asFunction()
-    : null;
 
 /// DLLEXPORT void jsSetMemoryLimit(JSRuntime *rt, size_t limit);
 final void Function(

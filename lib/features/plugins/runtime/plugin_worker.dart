@@ -2,13 +2,15 @@ import '../../../shared/logging/app_logger.dart';
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Directory, gzip, zlib;
+import 'dart:ffi' show NativePort;
+import 'dart:io' show Directory;
 import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:quickjs_engine/extensions/xhr.dart';
 import 'package:quickjs_engine/quickjs_engine.dart';
 
+import 'engine/native_js_runtime.dart';
 import 'lx_compat.dart';
 import 'musicfree_compat.dart';
 import 'plugin_call_exception.dart';
@@ -17,10 +19,11 @@ import 'plugin_storage.dart';
 export 'plugin_call_exception.dart';
 import 'pm_compat.dart';
 
-/// 插件 worker 进程内运行的 JS 引擎句柄（主 isolate 侧）。
+/// 插件 worker 句柄（主 isolate 侧）。
 ///
-/// 每个插件跑在独立 Isolate 里：插件脚本死循环/疯狂递归只会卡住该 Isolate，
-/// UI isolate 依然流畅；超时后直接 kill 掉 Isolate 即可彻底止损。
+/// 每个插件一个 worker Isolate + 一个原生大栈引擎线程：worker 只做协议转发，
+/// JS 执行与超时中断都在原生引擎线程上；超时先 interrupt 再优雅关闭，
+/// 拿不到回执时才强杀 Isolate 并兜底销毁引擎。
 class PluginHost {
   PluginHost._(this._isolate, this._commands, this._inbox);
 
@@ -35,6 +38,9 @@ class PluginHost {
   int _nextId = 1;
   bool _closed = false;
 
+  /// 原生引擎 id（worker 创建后回传，用于主 isolate 侧超时中断/销毁）。
+  int? _engineId;
+
   /// dispose 握手用的 Completer（worker 释放完 native 内存后 complete）。
   Completer<void>? _disposeAck;
 
@@ -48,8 +54,9 @@ class PluginHost {
   /// 启动 worker 并完成握手。
   static Future<PluginHost> spawn({
     required String fetchPolyfill,
-    // 默认值与 PomeloPluginRuntime.create 一致：-1 = 按当前线程实际可用栈
-    // 自动推导预算（安全由 quickjs.c 的 update_stack_limit 钳制兜底）。
+    required SendPort bridgeControl,
+    required int bridgePort,
+    // <=0 表示使用原生引擎默认大栈（16MB）。
     int stackSize = -1,
     int? memoryLimit,
     String appVersion = '',
@@ -60,6 +67,7 @@ class PluginHost {
     final inbox = ReceivePort();
     final ready = Completer<SendPort>();
     PluginHost? host;
+    int? pendingEngineId;
 
     void handleMessage(dynamic message) {
       if (message is SendPort) {
@@ -87,6 +95,14 @@ class PluginHost {
       }
       if (message is! Map) return;
       final map = message.cast<dynamic, dynamic>();
+      if (map['type'] == 'engine') {
+        final eid = map['engineId'];
+        if (eid is int) {
+          pendingEngineId = eid;
+          host?._engineId = eid;
+        }
+        return;
+      }
       if (map['type'] == 'log') {
         final level = map['level'] is String ? map['level'] as String : 'info';
         host?.onLog?.call('${map['tag']}', '${map['message']}', level: level);
@@ -96,6 +112,7 @@ class PluginHost {
       if (id is! int) return;
       // dispose 握手回执（保留 id -1）：worker 已释放 native 内存，唤醒 close()。
       if (id == _disposeAckId) {
+        host?._disposeAcked = true;
         final ack = host?._disposeAck;
         if (ack != null && !ack.isCompleted) ack.complete();
         return;
@@ -121,6 +138,8 @@ class PluginHost {
       pluginWorkerMain,
       <String, dynamic>{
         'reply': inbox.sendPort,
+        'bridgeControl': bridgeControl,
+        'bridgePort': bridgePort,
         'fetchPolyfill': fetchPolyfill,
         'stackSize': stackSize,
         'memoryLimit': memoryLimit,
@@ -147,10 +166,14 @@ class PluginHost {
       rethrow;
     }
     host = PluginHost._(isolate, commands, inbox);
+    host._engineId = pendingEngineId;
     return host;
   }
 
   bool get closed => _closed;
+
+  /// dispose 握手是否已完成（worker 已销毁原生引擎）。
+  bool _disposeAcked = false;
 
   /// 让所有在途调用立即失败（isolate 异常退出时调用）。
   ///
@@ -172,6 +195,15 @@ class PluginHost {
   ///
   /// worker 已经退出时再 kill 是幂等的，不必区分「正常关闭」与「异常退出」。
   void _teardown() {
+    // 若 worker 没来得及销毁原生引擎（超时/异常退出），由主 isolate 兜底销毁。
+    final eid = _engineId;
+    if (eid != null && !_disposeAcked) {
+      try {
+        PomeloEngine.destroy(eid);
+      } catch (_) {
+        // 引擎可能已随 worker 释放，忽略。
+      }
+    }
     try {
       _inbox.close();
     } catch (_) {
@@ -202,6 +234,15 @@ class PluginHost {
       return await completer.future.timeout(timeout);
     } on TimeoutException {
       _pending.remove(id);
+      // 用中断打断引擎线程上的 JS 死循环，再走优雅关闭。
+      final eid = _engineId;
+      if (eid != null) {
+        try {
+          PomeloEngine.interrupt(eid);
+        } catch (_) {
+          // 忽略。
+        }
+      }
       await close();
       throw StateError('插件执行超时，已终止该插件运行时');
     }
@@ -209,10 +250,10 @@ class PluginHost {
 
   /// 关闭运行时：先优雅释放 native 内存，限时等不到再强行结束 Isolate。
   ///
-  /// QuickJS 的 JSRuntime/JSContext 是 FFI malloc 出来的 native 内存；
-  /// `isolate.kill` 只终止 Dart isolate、不会回收它。必须先让 worker 执行
-  /// `dispose`（走 `_js.dispose()` → `jsFreeRuntime`），否则每次闲置回收、
-  /// 安装探测、加载失败都会泄漏一个引擎实例（上限 64MB）。
+  /// QuickJS 的 JSRuntime/JSContext 是原生线程持有的内存；`isolate.kill`
+  /// 只终止 Dart isolate、不会回收它。必须先让 worker 执行 `dispose`
+  /// （`_js.dispose()` → `pomelo_engine_destroy` 释放并 join 引擎线程），
+  /// 否则每次闲置回收、安装探测、加载失败都会泄漏一个引擎实例。
   ///
   /// [grace] 是等待 worker 回执的上限；超时（worker 卡死/已死）则直接 kill。
   Future<void> close({Duration grace = const Duration(seconds: 2)}) async {
@@ -263,11 +304,13 @@ class PluginHost {
 Future<void> pluginWorkerMain(Map<String, dynamic> message) async {
   final reply = message['reply'] as SendPort;
   final commands = ReceivePort();
-  // 先回传命令端口，主 isolate 收到后才算握手完成。
-  reply.send(commands.sendPort);
+  final pushInbox = ReceivePort();
 
   final engine = _WorkerEngine(
     reply: reply,
+    bridgeControl: message['bridgeControl'] as SendPort,
+    bridgePort: message['bridgePort'] as int,
+    pushPort: pushInbox.sendPort.nativePort,
     fetchPolyfill: '${message['fetchPolyfill'] ?? ''}',
     stackSize: message['stackSize'] as int? ?? -1,
     memoryLimit: message['memoryLimit'] as int?,
@@ -276,6 +319,11 @@ Future<void> pluginWorkerMain(Map<String, dynamic> message) async {
     storageDir: '${message['storageDir'] ?? ''}',
     storageOwnerId: '${message['storageOwnerId'] ?? ''}',
   );
+  await engine.initBridge();
+  pushInbox.listen(engine.handlePush);
+  reply.send({'type': 'engine', 'engineId': engine.engineId});
+  // 引擎就绪后再回传命令端口，主 isolate 收到后才算握手完成。
+  reply.send(commands.sendPort);
 
   await for (final dynamic raw in commands) {
     if (raw is! Map) continue;
@@ -285,6 +333,8 @@ Future<void> pluginWorkerMain(Map<String, dynamic> message) async {
     final args = (raw['args'] as List?) ?? const [];
     try {
       final data = await engine.handle(method, args);
+      // 让 pushInbox 里排队的日志/推送先处理完，再回传调用结果。
+      await Future<void>.delayed(Duration.zero);
       reply.send({'id': id, 'ok': true, 'data': data});
     } on PluginCallException catch (e) {
       reply.send({
@@ -304,6 +354,9 @@ Future<void> pluginWorkerMain(Map<String, dynamic> message) async {
 class _WorkerEngine {
   _WorkerEngine({
     required this.reply,
+    required this.bridgeControl,
+    required int bridgePort,
+    required int pushPort,
     required String fetchPolyfill,
     required int stackSize,
     int? memoryLimit,
@@ -311,23 +364,83 @@ class _WorkerEngine {
     this.os = 'android',
     this.storageDir = '',
     this.storageOwnerId = '',
-  }) : _js = QuickJsRuntime2(stackSize: stackSize, memoryLimit: memoryLimit) {
-    _js.onMessage('pluginLog', (dynamic args) => _log('plugin', args));
-    _js.onMessage('lxLog', (dynamic args) => _log('lx', args));
-    _js.onMessage('pmStorage', _handleStorage);
-    _js.enableXhr();
+  }) : _js = NativeJsRuntime(
+         pluginId: 'pomelo-${DateTime.now().microsecondsSinceEpoch}',
+         bridgePort: bridgePort,
+         pushPort: pushPort,
+         stackSize: stackSize > 0 ? stackSize : 16 * 1024 * 1024,
+         memoryLimit: memoryLimit,
+       ) {
     if (fetchPolyfill.isNotEmpty) {
-      _js.evaluate(fetchPolyfill);
+      _evalChecked(fetchPolyfill, what: 'fetch.polyfill');
     }
-    _js.enableHandlePromises();
-    LxCompat.installBridges(_js);
-    MusicfreeCompat.installBridges(_js);
-    // LX 的 HTTP 请求已统一走 XHR（见 quickjs_engine 的 xhr 扩展），仅保留 zlib 桥。
-    _js.onMessage('LxZlib', (dynamic args) => _lxZlib(args));
+    _evalChecked(xhrBridgeJsCode, what: 'xhr.bridge');
+    _evalChecked(xhrJsCode, what: 'xhr.class');
   }
 
   final SendPort reply;
-  final QuickJsRuntime2 _js;
+  final SendPort bridgeControl;
+  final NativeJsRuntime _js;
+
+  int get engineId => _js.engineId;
+
+  Future<void> initBridge() async {
+    await _sendBridgeCommand({
+      'cmd': 'register',
+      'engineId': _js.engineId,
+      'storageDir': storageDir,
+      'storageOwnerId': storageOwnerId,
+    });
+  }
+
+  Future<void> _sendBridgeCommand(Map<String, dynamic> message) async {
+    final port = ReceivePort();
+    bridgeControl.send({...message, 'reply': port.sendPort});
+    try {
+      await port.first.timeout(const Duration(seconds: 5));
+    } catch (_) {
+      // 回调服务不可用时继续运行，后续桥调用会得到明确错误。
+    } finally {
+      port.close();
+    }
+  }
+
+  Future<void> _updateBridgeStorage(String ownerId) => _sendBridgeCommand({
+    'cmd': 'updateStorage',
+    'engineId': _js.engineId,
+    'storageOwnerId': ownerId,
+  });
+
+  /// 处理 native 推送的单向消息（日志 / 未处理 Promise 拒绝）。
+  void handlePush(dynamic raw) {
+    if (raw is! String) return;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return;
+      final type = '${decoded['type'] ?? ''}';
+      final payload = decoded['payload'];
+      if (type == 'log') {
+        final map = payload is Map
+            ? payload.cast<dynamic, dynamic>()
+            : const {};
+        final tag = '${map['tag'] ?? 'plugin'}';
+        final message = '${map['message'] ?? ''}';
+        final level = map['level'] is String ? map['level'] as String : 'info';
+        _log(tag, message, level: level);
+      } else if (type == 'promiseRejection') {
+        final map = payload is Map
+            ? payload.cast<dynamic, dynamic>()
+            : const {};
+        _log(
+          'plugin',
+          '未处理的 Promise 拒绝: ${map['message'] ?? ''}',
+          level: 'error',
+        );
+      }
+    } catch (_) {
+      // 忽略非法推送。
+    }
+  }
 
   /// 调用代数计数器：防止超时仍在跑的旧调用「迟到完成」污染新调用结果。
   int _invokeGen = 0;
@@ -344,9 +457,6 @@ class _WorkerEngine {
   /// 存储文件名、缓存前缀都用它，而不是插件自己声明的 id 或显示名：
   /// 规范已不再允许插件声明 id，卸载清理也按这个 id 找文件。
   final String storageOwnerId;
-
-  /// PM 插件加载成功后才创建；LX/MusicFree 插件保持 null。
-  PluginStorage? _storage;
 
   final Map<String, dynamic> sources = {};
   Map<String, List<String>> qualitys = const {};
@@ -367,70 +477,6 @@ class _WorkerEngine {
     if (kDebugMode) debugPrint('[$tag] $args');
     reply.send({'type': 'log', 'tag': tag, 'message': '$args', 'level': level});
   }
-
-  /// `ctx.storage` 的同步桥：入参可能已被引擎解析为 Map，返回 `{ok, value}` 信封。
-  String _handleStorage(dynamic args) {
-    dynamic payload;
-    if (args is Map) {
-      payload = args;
-    } else if (args is List && args.isNotEmpty && args.first is Map) {
-      payload = args.first;
-    } else {
-      try {
-        payload = jsonDecode('$args');
-      } catch (_) {
-        return _storageError('存储桥参数不是合法 JSON');
-      }
-    }
-    if (payload is! Map) return _storageError('存储桥参数必须是对象');
-    try {
-      final storage = _storage;
-      if (storage == null) {
-        throw const PluginStorageException('当前插件未启用持久化存储');
-      }
-      final op = '${payload['op']}';
-      switch (op) {
-        case 'get':
-          final key = _storageKey(payload);
-          if (!storage.has(key)) return '{"ok":true}';
-          return jsonEncode({'ok': true, 'value': storage.get(key)});
-        case 'set':
-          final key = _storageKey(payload);
-          if (!payload.containsKey('value')) {
-            throw const PluginStorageException('value 必须是 JSON 可序列化值');
-          }
-          storage.set(key, payload['value']);
-          return '{"ok":true}';
-        case 'remove':
-          return jsonEncode({
-            'ok': true,
-            'value': storage.remove(_storageKey(payload)),
-          });
-        case 'keys':
-          return jsonEncode({'ok': true, 'value': storage.keys()});
-        case 'clear':
-          storage.clear();
-          return '{"ok":true}';
-        default:
-          throw PluginStorageException('未知存储操作：$op');
-      }
-    } on PluginStorageException catch (e) {
-      return _storageError(e.message);
-    } catch (e) {
-      return _storageError('存储操作失败：$e');
-    }
-  }
-
-  String _storageKey(Map payload) {
-    final key = payload['key'];
-    if (key is! String) {
-      throw const PluginStorageException('key 必须是字符串');
-    }
-    return key;
-  }
-
-  String _storageError(String message) =>
-      jsonEncode({'ok': false, 'code': 'STORAGE_ERROR', 'message': message});
 
   /// 执行一段「注入代码」并在出错时抛出（这些段出错通常说明兼容层/加载流程
   /// 本身就坏了，静默继续只会让插件行为不可预期）。
@@ -509,7 +555,6 @@ class _WorkerEngine {
     initialized = false;
     initError = null;
     _format = '';
-    _storage = null;
 
     _evalChecked(
       LxCompat.prelude(
@@ -605,12 +650,8 @@ $source
         final root = Directory(storageDir);
         // 旧版本按插件自报 id 存过文件：目标不存在时改名接续。
         PluginStorage.migrateFile(root, from: declaredId, to: stableId);
-        _storage = PluginStorage(
-          root,
-          stableId,
-          onWarn: (message) => _log('storage', message, level: 'warn'),
-        );
       }
+      await _updateBridgeStorage(stableId);
       final sources =
           (c['sources'] as List?)
               ?.whereType<Map>()
@@ -1155,43 +1196,6 @@ $source
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
     throw StateError('LX 请求超时');
-  }
-
-  // ---- LX zlib 桥 ------------------------------------------------------
-
-  /// JS 侧 `sendMessage(channel, JSON.stringify(x))` 会被引擎解析成 Map/List，
-  /// 但旧路径也可能直接传字符串，这里统一兼容。
-  Map<String, dynamic> _mapArg(dynamic raw) {
-    if (raw is Map) return raw.cast<String, dynamic>();
-    if (raw is String) {
-      try {
-        final decoded = jsonDecode(raw);
-        if (decoded is Map) return decoded.cast<String, dynamic>();
-      } catch (_) {
-        // 非法 JSON。
-      }
-    }
-    return const {};
-  }
-
-  dynamic _lxZlib(dynamic raw) {
-    try {
-      final msg = _mapArg(raw);
-      final op = '${msg['op']}';
-      final data = base64Decode('${msg['data']}');
-      List<int> out;
-      if (op == 'inflate') {
-        final isGzip = data.length >= 2 && data[0] == 0x1f && data[1] == 0x8b;
-        out = isGzip ? gzip.decode(data) : zlib.decode(data);
-      } else if (op == 'deflate') {
-        out = zlib.encode(data);
-      } else {
-        return jsonEncode({'error': 'unsupported zlib op: $op'});
-      }
-      return jsonEncode({'data': base64Encode(out)});
-    } catch (e) {
-      return jsonEncode({'error': '$e'});
-    }
   }
 
   dynamic _evalRaw(String expr) {

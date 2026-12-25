@@ -71,7 +71,8 @@
 
 ### lx.utils.crypto
 
-经 Dart 同步桥交给 `LxCrypto`（`pointycastle`）：
+经宿主桥 `call({target:'crypto', op, args})` 交给回调服务 isolate 的
+`LxCrypto`（`pointycastle`）：
 
 - `md5(input)`：返回十六进制字符串。
 - `aesEncrypt(input, mode, key, iv)` / `aesDecrypt(...)`：支持 `aes-128-cbc`、`aes-128-ecb`（含 PKCS7 与 NoPadding 变体），输入输出为字节数组。
@@ -85,7 +86,8 @@
 
 ### lx.utils.zlib
 
-经 Dart 同步桥 `LxZlib` 交给 `dart:io` 内置 codec，入参出参均为字节数组：
+经宿主桥 `call({target:'zlib', op:'inflate'|'deflate', args})` 交给
+`dart:io` 内置 codec，入参出参均为字节数组：
 
 - `zlib.inflate(input)`：自动识别 zlib 与 gzip（`0x1f 0x8b`）。
 - `zlib.deflate(input)`：zlib 压缩。

@@ -18,6 +18,7 @@ import '../compat/source_adapter.dart';
 import '../compat/track_adapter.dart';
 import '../domain/plugin_load_result.dart';
 import '../domain/plugin_source.dart';
+import 'engine/bridge_isolate.dart';
 import 'plugin_worker.dart';
 
 export '../domain/plugin_load_result.dart';
@@ -97,13 +98,9 @@ class PomeloPluginRuntime {
 
   /// 创建实例：拉取 fetch polyfill 后启动插件 worker。
   static Future<PomeloPluginRuntime> create({
-    // QuickJS 栈预算：默认 -1 = 按 worker 线程实际可用栈自动推导
-    // （Windows 读 OS 栈边界，扣 1MB 余量；非 Windows 退回 1MB）。
-    // 之所以不拍固定值：插件 JS 与 Dart/FFI 共用同一根线程栈，Babel 编译
-    // 产物单帧可达上万字节，固定 1MB 会在深调用链上刚好卡线（实测 56 帧
-    // 吃满 1MB，报 RangeError）。正数仍可按需显式指定（测试用）。
-    // 绝对安全由 quickjs.c 的 update_stack_limit 钳制兜底：limit 不低于
-    // OS 栈底 + 64KB，溢出以 JS RangeError 抛出，不打穿进程栈。
+    // 原生引擎线程栈大小：<=0 使用默认大栈（16MB，Windows CreateThread
+    // reserve / POSIX pthread_attr_setstacksize）；正数可按需显式指定。
+    // JS 栈上限由原生宿主设为线程栈大小减 1MB 余量，不再与 Dart 共用栈。
     int stackSize = -1,
     int? memoryLimit = 64 * 1024 * 1024,
     String storageOwnerId = '',
@@ -114,8 +111,11 @@ class PomeloPluginRuntime {
     );
     // worker Isolate 里拿不到 path_provider，存储目录必须在这里算好传进去。
     final support = await getApplicationSupportDirectory();
+    final bridge = await ensurePluginBridge();
     final host = await PluginHost.spawn(
       fetchPolyfill: polyfill,
+      bridgeControl: bridge.control,
+      bridgePort: bridge.nativePort,
       stackSize: stackSize,
       memoryLimit: memoryLimit,
       appVersion: _appVersion(),

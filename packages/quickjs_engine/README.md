@@ -338,6 +338,20 @@ flutter run
 本包在主仓库里是 vendored 副本，下面的改动**不在上游**。升级上游时按清单
 逐条重新应用；代码里每处都带 `Pomelo:` 注释，`grep -rn "Pomelo:" lib/` 可定位。
 
+### 0. 原生大栈线程引擎宿主（`native/cxx/pomelo_engine_host.cpp`、`lib/quickjs/pomelo_engine.dart`）
+
+**改了什么**：新增 C++ 引擎宿主，把 QuickJS 搬到自建大栈线程（默认 16MB），
+提供统一 `pomelo_invoke` / `call` / `callAsync` / `push` 协议与
+`JS_SetInterruptHandler` 超时打断；Dart 侧通过 Native Ports 与单例回调服务
+isolate 通信。
+
+**为什么**：Windows worker isolate 线程栈 reserve 只有 1MB，插件深递归会打穿
+进程栈；新宿主让 JS 与 Dart 不再共用栈，同时用中断替代「杀 isolate」。
+
+**升级时**：保留该文件与 `native/CMakeLists.txt`、iOS/macOS 转发 `.cpp` 登记；
+详见 `docs/quickjs-engine-host.md`。
+
+
 ### 1. XHR 超时与网络错误分开回灌（`lib/extensions/xhr.dart`）
 
 **改了什么**：`_executeXhrRequest` 外层 catch 里识别 `TimeoutException`，
@@ -351,6 +365,10 @@ axios / fetch 只能靠自己的超时兜底，或者请求无声挂起。
 **升级时**：检查上游是否已修复该分支；若已修复，删除这段改动。
 
 ### 2. Windows 栈限制钳制（`native/cxx/quickjs/quickjs.c`）
+
+> 状态：**保留，但新插件运行时已不再依赖**。新架构把 JS 搬到自建 16MB
+> 大栈线程（`pomelo_engine_host.cpp`），并显式 `JS_SetMaxStackSize`；此钳制
+> 仅给仍存在的旧 `QuickJsRuntime2` 兜底，待旧同步桥退役后一并删除。
 
 **改了什么**：`update_stack_limit()` 在 Windows 下把 `stack_limit` 抬到
 线程 OS 栈底之上 64KB（`GetCurrentThreadStackLimits`，函数原型手写声明以
@@ -367,23 +385,12 @@ try/catch 兜住。
 **升级时**：检查上游是否已给 `update_stack_limit` 加线程栈下界；若已
 修复，删除该段 `#if defined(_WIN32)` 块及顶部的 API 声明。
 
-### 3. 栈预算按实际可用栈推导（`lib/quickjs/quickjs_runtime2.dart`）
+### 3. 栈预算按实际可用栈推导（已移除）
 
-**改了什么**：`QuickJsRuntime2.stackSize` 新增"负数 = 自动"语义（0 仍是
-上游的"不设上限"）。自动模式下 `_autoStackBudget()` 用
-`GetCurrentThreadStackLimits` 读**当前线程**的 OS 栈 reserve，减去 1MB
-安全余量作为预算；拿不到边界（非 Windows）返回 null，调用方退回固定 1MB，
-行为与改动前完全一致。
-
-**为什么**：插件 JS 与 Dart/FFI 共用同一根线程栈，而固定 1MB 预算与真实
-可用栈之间没有任何关系。实测咪咕插件的歌词搜索栈有 56 帧（业务只 6 层，
-其余是 Babel regenerator 机制帧），单帧可达上万字节，正好吃满 1MB 并抛
-`RangeError: Maximum call stack size exceeded`。配套改动是主仓库
-`windows/runner/CMakeLists.txt` 的 `/STACK:8388608`（把 worker 线程栈
-reserve 提到 8MB），两者合起来：栈够用、预算跟着真实栈走。
-
-**升级时**：若上游已支持从线程栈边界推导预算，删除 `_autoStackBudget()`
-与 `_stackBudgetMargin`，并把各调用点的默认值改回上游语义。
+原 `QuickJsRuntime2.stackSize < 0` 的自动预算（`_autoStackBudget()` /
+`getCurrentThreadStackLimits`）已随新插件运行时迁移删除：插件 JS 现在跑在
+原生大栈线程上，由宿主按线程栈大小显式设置 JS 上限。
+`windows/runner/CMakeLists.txt` 的 `/STACK:8388608` 也已移除。
 
 ## Acknowledgements
 

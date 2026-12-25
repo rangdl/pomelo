@@ -1,9 +1,4 @@
 import 'dart:convert';
-import 'dart:math';
-
-import 'package:quickjs_engine/quickjs_engine.dart';
-
-import 'lx_crypto.dart';
 
 /// LX UserApi 脚本头部注释里的元信息（`@name` / `@version` / `@author` ...）。
 ///
@@ -65,78 +60,6 @@ class LxScriptMeta {
 class LxCompat {
   const LxCompat._();
 
-  /// 注册 Dart 侧同步加密桥（必须在脚本执行前调用）。
-  static void installBridges(JavascriptRuntime js) {
-    js.onMessage('lxMd5', (dynamic args) {
-      // 新协议传 base64 字节（与原生 LX 一致，支持字符串与 Buffer）。
-      final payload = _asMap(args);
-      final data = payload['data'];
-      if (data is String) return LxCrypto.md5Bytes(base64.decode(data));
-      final input = (args is List && args.isNotEmpty)
-          ? '${args.first}'
-          : '$args';
-      return LxCrypto.md5Hex(input);
-    });
-
-    js.onMessage('lxSha1', (dynamic args) {
-      final payload = _asMap(args);
-      final data = payload['data'];
-      if (data is String) return LxCrypto.sha1Bytes(base64.decode(data));
-      final input = (args is List && args.isNotEmpty)
-          ? '${args.first}'
-          : '$args';
-      return LxCrypto.sha1Hex(input);
-    });
-
-    js.onMessage('lxAesEncrypt', (dynamic args) {
-      final payload = _asMap(args);
-      return LxCrypto.aesEncryptBase64(
-        dataB64: '${payload['data'] ?? ''}',
-        mode: '${payload['mode'] ?? 'aes-128-cbc'}',
-        keyB64: '${payload['key'] ?? ''}',
-        ivB64: '${payload['iv'] ?? ''}',
-      );
-    });
-
-    js.onMessage('lxAesDecrypt', (dynamic args) {
-      final payload = _asMap(args);
-      return LxCrypto.aesDecryptBase64(
-        dataB64: '${payload['data'] ?? ''}',
-        mode: '${payload['mode'] ?? 'aes-128-cbc'}',
-        keyB64: '${payload['key'] ?? ''}',
-        ivB64: '${payload['iv'] ?? ''}',
-      );
-    });
-
-    js.onMessage('lxRsaEncrypt', (dynamic args) {
-      final payload = _asMap(args);
-      return LxCrypto.rsaEncryptBase64(
-        dataB64: '${payload['data'] ?? ''}',
-        key: '${payload['key'] ?? ''}',
-      );
-    });
-
-    // 随机数用 Dart 的密码学安全随机源，避免脚本侧 Math.random 的可预测性
-    // （部分音源的签名 nonce 依赖它）。
-    js.onMessage('lxRandomBytes', (dynamic args) {
-      final payload = _asMap(args);
-      final size = ((payload['size'] as num?)?.toInt() ?? 16).clamp(1, 4096);
-      final bytes = List<int>.generate(
-        size,
-        (_) => Random.secure().nextInt(256),
-      );
-      return base64Encode(bytes);
-    });
-  }
-
-  static Map<String, dynamic> _asMap(dynamic args) {
-    if (args is Map) return args.cast<String, dynamic>();
-    if (args is List && args.isNotEmpty && args.first is Map) {
-      return (args.first as Map).cast<String, dynamic>();
-    }
-    return const {};
-  }
-
   /// 每个插件加载前执行的沙箱前奏：日志、`lx` 全局对象、CommonJS 容器。
   ///
   /// [rawScript] 必须是插件源码原文：部分脚本会把它作为请求头做完整性校验
@@ -166,11 +89,15 @@ function __pluginRequire(requireName) {
     'Provided modules: ' + Object.keys(__pluginModules).join(', ') +
     '. Only fetch() and standard JS builtins are available otherwise.');
 }
+function __pm_log(level, args) {
+  var parts = Array.prototype.slice.call(args).map(String);
+  push('log', { tag: 'plugin', level: level, message: JSON.stringify(parts) });
+}
 var __pluginConsole = {
-  log: function() { sendMessage('pluginLog', JSON.stringify(Array.prototype.slice.call(arguments).map(String))); },
-  info: function() { sendMessage('pluginLog', JSON.stringify(Array.prototype.slice.call(arguments).map(String))); },
-  warn: function() { sendMessage('pluginLog', JSON.stringify(Array.prototype.slice.call(arguments).map(String))); },
-  error: function() { sendMessage('pluginLog', JSON.stringify(Array.prototype.slice.call(arguments).map(String))); }
+  log: function() { __pm_log('info', arguments); },
+  info: function() { __pm_log('info', arguments); },
+  warn: function() { __pm_log('warn', arguments); },
+  error: function() { __pm_log('error', arguments); }
 };
 var __pluginEnv = {
   appVersion: ${jsonEncode(appVersion)},
@@ -193,7 +120,7 @@ function __lx_send_log(level, args) {
     var a = args[i];
     parts.push(typeof a === 'string' ? a : (a && a.stack) ? a.stack : JSON.stringify(a));
   }
-  sendMessage('lxLog', JSON.stringify([level].concat(parts)));
+  push('log', { tag: 'lx', level: level, message: JSON.stringify([level].concat(parts)) });
 }
 var __lx_console = {
   log: function() { __lx_send_log('log', arguments); },
@@ -311,22 +238,14 @@ function __lx_to_bytes(input, encoding) {
 }
 
 function __lx_zlib_call(op, input) {
-  var res;
   try {
-    res = sendMessage('LxZlib', JSON.stringify({
-      op: op,
+    var b64 = __pomelo_call_data('zlib', op, {
       data: __lx_bytes_to_b64(__lx_to_bytes(input))
-    }));
+    });
+    return Promise.resolve(__lx_b64_to_bytes(b64));
   } catch (e) {
     return Promise.reject(new Error(e && e.message ? e.message : String(e)));
   }
-  var parsed = null;
-  try { parsed = JSON.parse(res); } catch (e) {}
-  if (!parsed || parsed.error) {
-    return Promise.reject(new Error(
-      (parsed && parsed.error) || ('zlib ' + op + ' failed')));
-  }
-  return Promise.resolve(__lx_b64_to_bytes(parsed.data));
 }
 
 __lx.utils = {
@@ -334,7 +253,7 @@ __lx.utils = {
     md5: function(input) {
       // 原生 LX 支持字符串与字节缓冲区；按 base64 传字节避免编码丢失。
       var payload = { data: __lx_bytes_to_b64(__lx_to_bytes(input)) };
-      return sendMessage('lxMd5', JSON.stringify(payload));
+      return __pomelo_call_data('crypto', 'md5', payload);
     },
     aesEncrypt: function(input, mode, key, iv) {
       var payload = {
@@ -343,7 +262,7 @@ __lx.utils = {
         key: __lx_bytes_to_b64(__lx_to_bytes(key)),
         iv: __lx_bytes_to_b64(__lx_to_bytes(iv || new Uint8Array(0)))
       };
-      var outB64 = sendMessage('lxAesEncrypt', JSON.stringify(payload));
+      var outB64 = __pomelo_call_data('crypto', 'aesEncrypt', payload);
       return __lx_b64_to_bytes(outB64);
     },
     aesDecrypt: function(input, mode, key, iv) {
@@ -353,7 +272,7 @@ __lx.utils = {
         key: __lx_bytes_to_b64(__lx_to_bytes(key)),
         iv: __lx_bytes_to_b64(__lx_to_bytes(iv || new Uint8Array(0)))
       };
-      var outB64 = sendMessage('lxAesDecrypt', JSON.stringify(payload));
+      var outB64 = __pomelo_call_data('crypto', 'aesDecrypt', payload);
       return __lx_b64_to_bytes(outB64);
     },
     rsaEncrypt: function(input, key) {
@@ -361,12 +280,12 @@ __lx.utils = {
         data: __lx_bytes_to_b64(__lx_to_bytes(input)),
         key: String(key)
       };
-      var outB64 = sendMessage('lxRsaEncrypt', JSON.stringify(payload));
+      var outB64 = __pomelo_call_data('crypto', 'rsaEncrypt', payload);
       return __lx_b64_to_bytes(outB64);
     },
     randomBytes: function(size) {
       // 交给宿主的密码学安全随机源（脚本侧 Math.random 可预测）。
-      var b64 = sendMessage('lxRandomBytes', JSON.stringify({ size: size }));
+      var b64 = __pomelo_call_data('crypto', 'randomBytes', { size: size });
       return __lx_b64_to_bytes(b64);
     }
   },

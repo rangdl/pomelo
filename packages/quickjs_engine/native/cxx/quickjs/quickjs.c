@@ -2746,13 +2746,10 @@ static void update_stack_limit(JSRuntime *rt)
     } else {
         rt->stack_limit = rt->stack_top - rt->stack_size;
 #if defined(_WIN32)
-        /* Pomelo: Windows 上 worker 是 Isolate.spawn 出的线程，OS 栈
-         * reserve 只有 1MB。limit = 锚点 − 预算 可能落到 OS 栈底之下，
-         * 那样深度检查永远不触发，JS 深递归会打穿进程栈——原生
-         * EXCEPTION_GUARD_PAGE，崩在当时执行的任意代码上（表现为
-         * quickjs / ucrt / 第三方 DLL 漂移）。这里把 limit 抬到 OS 栈底
-         * 之上留 64KB 余量，溢出改以 JS RangeError 抛出，由调用方
-         * try/catch 兜住。升级 quickjs 上游时按此逻辑重新应用。 */
+        /* Pomelo: 保留给旧 QuickJsRuntime2 的 Windows 线程栈钳制。
+         * 新插件运行时（PomeloEngine）跑在自建 16MB 大栈线程并显式设置
+         * JS_SetMaxStackSize，不再依赖此钳制；待旧同步桥退役后一并移除。
+         * 升级 quickjs 上游时若旧桥仍在，按此逻辑重新应用。 */
         {
             uintptr_t os_low = 0, os_high = 0;
             uintptr_t floor_limit;

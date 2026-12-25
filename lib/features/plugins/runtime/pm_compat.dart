@@ -90,8 +90,8 @@ class PmCompat {
     if (warnedPermissions[name]) return;
     warnedPermissions[name] = true;
     try {
-      sendMessage('pluginLog', JSON.stringify(['warn',
-        '插件未声明 ' + name + ' 权限，但调用了 ' + api + '（后续版本将禁止）']));
+      push('log', { tag: 'plugin', level: 'warn', message: JSON.stringify(['warn',
+        '插件未声明 ' + name + ' 权限，但调用了 ' + api + '（后续版本将禁止）']) });
     } catch (e) {}
   }
 
@@ -361,8 +361,8 @@ class PmCompat {
     request: function (method, url, opts) { return httpRequest(method, url, opts); }
   };
 
-  // 加密统一复用 LX 已有的宿主桥（sendMessage 同步调用 Dart 侧 LxCrypto），
-  // 不在 QuickJS 里重复实现算法。
+  // 加密统一走宿主桥（call 同步调用 Dart 侧 LxCrypto），不在 QuickJS 里
+  // 重复实现算法。
   var PM_B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
   function pmUtf8ToB64(text) {
@@ -460,7 +460,22 @@ class PmCompat {
   }
 
   function pmCallBridge(name, payload) {
-    var res = sendMessage(name, JSON.stringify(payload));
+    if (name === 'LxZlib') {
+      var out = __pomelo_call_data('zlib', payload && payload.op, {
+        data: payload && payload.data
+      });
+      return JSON.stringify({ data: out });
+    }
+    var map = {
+      lxMd5: ['crypto', 'md5'],
+      lxSha1: ['crypto', 'sha1'],
+      lxAesEncrypt: ['crypto', 'aesEncrypt'],
+      lxAesDecrypt: ['crypto', 'aesDecrypt'],
+      lxRsaEncrypt: ['crypto', 'rsaEncrypt']
+    };
+    var m = map[name];
+    if (!m) throw new Error('未知桥接：' + name);
+    var res = __pomelo_call_data(m[0], m[1], payload);
     if (res === undefined || res === null) throw new Error('加密桥无响应：' + name);
     return res;
   }
@@ -619,26 +634,19 @@ class PmCompat {
 
   // 持久化存储：宿主按插件 id 落盘，这里只做同步转发与错误封装。
   function pmStorageRequest(payload) {
-    var text;
     try {
-      text = JSON.stringify(payload);
+      JSON.stringify(payload);
     } catch (e) {
       throw pmError('STORAGE_ERROR', 'value 必须是 JSON 可序列化值');
     }
-    var raw = sendMessage('pmStorage', text);
-    var res;
     try {
-      res = JSON.parse(String(raw));
+      return __pomelo_call_data('storage', payload.op, payload);
     } catch (e) {
-      throw pmError('STORAGE_ERROR', '存储桥返回了非法数据');
-    }
-    if (!res || res.ok !== true) {
       throw pmError(
-        (res && res.code) || 'STORAGE_ERROR',
-        (res && res.message) || '存储操作失败'
+        (e && e.code) || 'STORAGE_ERROR',
+        (e && e.message) || '存储操作失败'
       );
     }
-    return res.value;
   }
 
   var storage = {
@@ -694,9 +702,9 @@ class PmCompat {
       cache: makeCache(sourceKey || ''),
       storage: storage,
       log: {
-        info: function () { try { sendMessage('pluginLog', JSON.stringify(['info'].concat([].slice.call(arguments)))); } catch (e) {} },
-        warn: function () { try { sendMessage('pluginLog', JSON.stringify(['warn'].concat([].slice.call(arguments)))); } catch (e) {} },
-        error: function () { try { sendMessage('pluginLog', JSON.stringify(['error'].concat([].slice.call(arguments)))); } catch (e) {} }
+        info: function () { try { push('log', { tag: 'plugin', level: 'info', message: JSON.stringify(['info'].concat([].slice.call(arguments))) }); } catch (e) {} },
+        warn: function () { try { push('log', { tag: 'plugin', level: 'warn', message: JSON.stringify(['warn'].concat([].slice.call(arguments))) }); } catch (e) {} },
+        error: function () { try { push('log', { tag: 'plugin', level: 'error', message: JSON.stringify(['error'].concat([].slice.call(arguments))) }); } catch (e) {} }
       },
       error: pmError
     };
