@@ -11,7 +11,6 @@ import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/adaptive_dialog.dart';
 import '../../../shared/widgets/context_menu.dart';
 import '../../../shared/widgets/cover_image.dart';
-import '../../../shared/widgets/height_cap.dart';
 import '../../../shared/widgets/paged_view.dart';
 import '../../playback/application/player_actions.dart';
 import '../application/plugin_content_service.dart';
@@ -294,16 +293,14 @@ Future<void> showTrackCommentsSheet(
   Track item,
 ) {
   // 统一走 showAppPanel：桌面右侧面板、移动端底部 sheet，由框架按 tier 分流。
-  // 移动端用上限语义（[HeightCap]）限制高度：评论少 / 空态时按内容收缩，
-  // 长列表才封顶到 AppLayout.mobileListSheetHeightFactor 并在内部滚动，
-  // 不再固定占满 72%（规范 §6）。桌面右侧面板仍是紧约束，上限不生效、铺满高度。
+  // 移动端用框架的上限语义 `maxHeightFactor`：评论少 / 空态按内容收缩，
+  // 长列表才封顶到 AppLayout.mobileListSheetHeightFactor 并在内部滚动（规范 §6）；
+  // 桌面右侧面板是紧约束，仍铺满高度。
   return showAppPanel<void>(
     context: context,
     title: '评论',
-    body: (ctx) => HeightCap(
-      factor: AppLayout.mobileListSheetHeightFactor,
-      child: _CommentsSheet(item: item),
-    ),
+    maxHeightFactor: AppLayout.mobileListSheetHeightFactor,
+    body: (ctx) => _CommentsSheet(item: item),
   );
 }
 
@@ -350,7 +347,7 @@ class _CommentsSheetState extends ConsumerState<_CommentsSheet> {
         final state = async.value;
         final comments = state?.items ?? const <Comment>[];
         // mainAxisSize.min + 列表 shrinkWrap：内容少时按内容高度收缩，
-        // 超出上限（外层 [HeightCap]）时由列表自己滚动。
+        // 超出上限（框架 maxHeightFactor）时由列表自己滚动。
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,

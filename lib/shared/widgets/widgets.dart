@@ -8,7 +8,6 @@ export 'cycle_setting_item.dart';
 export 'empty_state.dart';
 export 'focus_highlight.dart';
 export 'group_card.dart';
-export 'height_cap.dart';
 export 'marquee_text.dart';
 export 'media_grid.dart';
 export 'media_row.dart';

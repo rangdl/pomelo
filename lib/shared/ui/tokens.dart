@@ -242,9 +242,10 @@ abstract final class AppLayout {
   /// 平板内容最大宽度。
   static const double contentMaxWidthTablet = 720;
 
-  /// 移动端列表型弹层（评论等）占可用高度的比例。
+  /// 移动端列表型弹层（评论、导入结果、队列等）占可用高度的上限比例。
   ///
-  /// 只用于移动端底部 sheet 的 `mobileHeightFactor`；桌面面板铺满高度。
+  /// 按**上限语义**使用（`maxHeightFactor`）：内容短时按内容高度收缩，超出
+  /// 该比例才封顶并在内部滚动；桌面面板铺满高度。
   static const double mobileListSheetHeightFactor = 0.72;
 
   /// 移动端弹层的最大高度比例（上限语义：内容短时按内容高度收缩）。
