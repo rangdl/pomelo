@@ -226,12 +226,15 @@ class PluginInstallFlow {
   }
 
   Future<void> _showImportedTracks(List<Track> tracks) {
+    // 高度用上限语义（[HeightCap]）：导入少量歌曲时按内容收缩，长列表才封顶到
+    // AppLayout.mobileListSheetHeightFactor 并在列表内滚动，不再写死 420。
     return showAppModal<void>(
       context: context,
       title: '已导入 ${tracks.length} 首',
-      body: (_) => SizedBox(
-        height: 420,
+      body: (_) => HeightCap(
+        factor: AppLayout.mobileListSheetHeightFactor,
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
@@ -248,8 +251,9 @@ class PluginInstallFlow {
                 ),
               ],
             ),
-            Expanded(
+            Flexible(
               child: ListView.builder(
+                shrinkWrap: true,
                 itemCount: tracks.length,
                 itemBuilder: (ctx, index) => TrackTile(
                   item: tracks[index],

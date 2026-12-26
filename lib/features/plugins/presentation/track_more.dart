@@ -11,6 +11,7 @@ import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/adaptive_dialog.dart';
 import '../../../shared/widgets/context_menu.dart';
 import '../../../shared/widgets/cover_image.dart';
+import '../../../shared/widgets/height_cap.dart';
 import '../../../shared/widgets/paged_view.dart';
 import '../../playback/application/player_actions.dart';
 import '../application/plugin_content_service.dart';
@@ -293,13 +294,16 @@ Future<void> showTrackCommentsSheet(
   Track item,
 ) {
   // 统一走 showAppPanel：桌面右侧面板、移动端底部 sheet，由框架按 tier 分流。
-  // 移动端限制为可用高度的 72%（比例来自 AppLayout），不写死像素，
-  // 避免小屏溢出、大屏留白过多（规范 §6）。
+  // 移动端用上限语义（[HeightCap]）限制高度：评论少 / 空态时按内容收缩，
+  // 长列表才封顶到 AppLayout.mobileListSheetHeightFactor 并在内部滚动，
+  // 不再固定占满 72%（规范 §6）。桌面右侧面板仍是紧约束，上限不生效、铺满高度。
   return showAppPanel<void>(
     context: context,
     title: '评论',
-    mobileHeightFactor: AppLayout.mobileListSheetHeightFactor,
-    body: (ctx) => _CommentsSheet(item: item),
+    body: (ctx) => HeightCap(
+      factor: AppLayout.mobileListSheetHeightFactor,
+      child: _CommentsSheet(item: item),
+    ),
   );
 }
 
@@ -345,7 +349,11 @@ class _CommentsSheetState extends ConsumerState<_CommentsSheet> {
       builder: (context, async, _) {
         final state = async.value;
         final comments = state?.items ?? const <Comment>[];
+        // mainAxisSize.min + 列表 shrinkWrap：内容少时按内容高度收缩，
+        // 超出上限（外层 [HeightCap]）时由列表自己滚动。
         return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
               padding: const EdgeInsets.only(bottom: AppSpacing.xs),
@@ -370,24 +378,34 @@ class _CommentsSheetState extends ConsumerState<_CommentsSheet> {
                 ],
               ),
             ),
-            Expanded(
+            Flexible(
               child: PagedView<Comment>(
                 controller: _paged,
                 errorTitle: '加载评论失败',
-                loading: const Center(
-                  child: SizedBox(
-                    width: 22,
-                    height: 22,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+                // 空态 / 加载态也用内容高度，不撑满上限。
+                loading: const Padding(
+                  padding: EdgeInsets.symmetric(vertical: AppSpacing.xl),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    ],
                   ),
                 ),
-                empty: Center(
+                empty: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: AppSpacing.xl),
                   child: Text(
                     '暂无评论',
+                    textAlign: TextAlign.center,
                     style: TextStyle(color: scheme.onSurfaceVariant),
                   ),
                 ),
                 builder: (context, state) => ListView.builder(
+                  shrinkWrap: true,
                   itemCount: state.items.length + 1,
                   itemBuilder: (context, index) {
                     if (index == state.items.length) {
