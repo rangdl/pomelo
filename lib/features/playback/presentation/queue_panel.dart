@@ -109,10 +109,14 @@ class QueuePanel extends ConsumerWidget {
 
 /// 打开播放队列：由 `showAppPanel` 按 `DeviceTier` 分流（桌面右侧面板、
 /// 移动端底部 sheet、tv 居中对话框），调用方不再自行判断。
+///
+/// 移动端用 `maxHeightFactor` 封顶（内容再长也不撑满整屏，内部滚动），
+/// 桌面右侧面板仍按规范铺满高度。
 void showPlayQueue(BuildContext context) {
   showAppPanel<void>(
     context: context,
     title: '播放队列',
+    maxHeightFactor: AppLayout.mobileListSheetHeightFactor,
     body: (_) => const QueuePanel(),
   );
 }

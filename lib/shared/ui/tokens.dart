@@ -246,6 +246,20 @@ abstract final class AppLayout {
   ///
   /// 只用于移动端底部 sheet 的 `mobileHeightFactor`；桌面面板铺满高度。
   static const double mobileListSheetHeightFactor = 0.72;
+
+  /// 移动端弹层的最大高度比例（上限语义：内容短时按内容高度收缩）。
+  ///
+  /// 用于选项列表、设备选择等长度不定的弹层，避免撑满整屏。
+  static const double mobileSheetMaxHeightFactor = 0.8;
+
+  /// 数值步进器左右按钮的最小热区（移动端规范 ≥ 44）。
+  static const double stepperButtonSize = 44;
+
+  /// 数值步进器中间数值的最小宽度（等宽数字，避免位数变化时跳动）。
+  static const double stepperValueMinWidth = 64;
+
+  /// 搜索框右侧操作区宽度：固定预留两个图标的位置，加载/清空时不左右跳动。
+  static const double searchSuffixWidth = 96;
 }
 
 /// 顶部提示浮层(`TopToast`)的结构尺寸与节奏。

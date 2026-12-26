@@ -32,6 +32,7 @@ Future<T?> showSelectionSheet<T>({
   required List<SelectionOption<T>> options,
   T? current,
   String? description,
+  double? maxHeightFactor = AppLayout.mobileListSheetHeightFactor,
 }) {
   return showAdaptiveSelection<T>(
     context: context,
@@ -39,6 +40,7 @@ Future<T?> showSelectionSheet<T>({
     current: current,
     description: description,
     dialogWidth: AppLayout.modalWidthDesktop,
+    maxHeightFactor: maxHeightFactor,
     options: [
       for (final option in options)
         AdaptiveSelectionOption<T>(

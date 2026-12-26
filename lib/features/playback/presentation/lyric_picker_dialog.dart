@@ -36,8 +36,10 @@ import 'playback_providers.dart';
 ///    那份歌词，预览与最终结果必须是同一份数据。
 Future<void> showLyricPicker(BuildContext context, {required Track track}) {
   // 走共享自适应入口：移动端底部可滚动弹层，桌面端居中对话框（规范 §6.1）。
+  // 高度上限交给框架（上限语义）：内容短时按内容高度，不写死比例。
   return showAppCustomDialog<void>(
     context: context,
+    maxHeightFactor: AppLayout.mobileSheetMaxHeightFactor,
     builder: (_) => LyricPickerDialog(track: track),
   );
 }
@@ -269,15 +271,10 @@ class _LyricPickerDialogState extends ConsumerState<LyricPickerDialog> {
         _footer(),
       ],
     );
-    // 移动端走底部弹层（可滚动，高度不写死，按约束上限收缩）；
+    // 移动端走底部弹层（可滚动，高度上限由框架 maxHeightFactor 给出）；
     // 桌面端保持居中对话框。高度交给布局约束，不按屏幕尺寸算断点。
     if (compact) {
-      return LayoutBuilder(
-        builder: (context, constraints) => ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: constraints.maxHeight * 0.9),
-          child: content,
-        ),
-      );
+      return content;
     }
     return Dialog(
       insetPadding: const EdgeInsets.all(AppSpacing.xl),

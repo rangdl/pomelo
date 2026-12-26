@@ -119,3 +119,21 @@ lib/features/dlna/
 - 未在真实 Android / iOS / Windows 设备与真实 DLNA 渲染器（电视/音箱）上验证投送、
   GENA 兼容性、多网卡选路与防火墙行为；真机兼容矩阵仍需后续补测。
 
+
+## 八、发现不到设备的排查与修复（2026-12-25）
+
+用户反馈「DLNA 搜不到设备」，逐项核对后发现四个叠在一起的原因：
+
+| 原因 | 位置 | 修复 |
+|---|---|---|
+| 只搜 `ST: urn:schemas-upnp-org:device:MediaRenderer:1`，很多电视/音箱只响应 `ssdp:all`（且回 `upnp:rootdevice` 或 uuid） | `dlna_discovery_controller.dart` | 改为 `ssdp:all` 搜索，拉设备描述后再按 `deviceType` + `AVTransport` 筛选；NOTIFY 也不再按 ST 预过滤 |
+| Android 只声明了 `CHANGE_WIFI_MULTICAST_STATE`，运行期从未持有 `WifiManager.MulticastLock`，Wi-Fi 省电会过滤组播 | `MainActivity.kt`、`shared/platform/multicast_lock.dart` | 新增 `pomelo/network` 通道，发现/监听期间按引用计数持有组播锁 |
+| `joinMulticast` 未指定网卡；且多网卡排序可能把蜂窝网卡（rmnet/ccmni，10.x）排在 Wi-Fi 前 | `ssdp_client.dart`、`dlna_network.dart` | 加入组播时指定首选 LAN 网卡；接口排序把 wlan/eth 置于蜂窝网卡之前 |
+| 扫描完成时用本次结果覆盖 `state.devices`，把扫描期间 NOTIFY 刚发现的设备冲掉；指定网卡绑定失败时直接报错 | `dlna_discovery_controller.dart`、`ssdp_client.dart` | 合并扫描期间 NOTIFY 设备；绑定失败回退通配地址 |
+
+未验证项：仍需在真实 Android 手机 + 局域网电视/音箱上确认发现与投送（本机无真机）。
+
+### 真机验证清单补充（2026-12-25 复审）
+
+- 验证 Wi-Fi 已连上但**无外网**（如仅局域网路由）的场景：部分 Android ROM 会把 M-SEARCH 的 `sendto` 静默失败或丢弃组播，需要确认能收到设备响应；若仍搜不到，抓包/日志确认 `sendto` 是否报错或流量是否真的发到了 Wi-Fi 网卡。
+- 确认息屏/切后台再回来时 `MulticastLock` 仍生效（Activity 重建不丢锁），NOTIFY 的 alive/byebye 能持续更新设备在线状态。

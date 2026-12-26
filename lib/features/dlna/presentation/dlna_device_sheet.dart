@@ -11,6 +11,7 @@ Future<DlnaDevice?> showDlnaDevicePicker(BuildContext context) {
   return showAppModal<DlnaDevice>(
     context: context,
     title: '投送到设备',
+    maxHeightFactor: AppLayout.mobileSheetMaxHeightFactor,
     body: (ctx) => const DlnaDeviceSheet(),
   );
 }
@@ -41,37 +42,34 @@ class _DlnaDeviceSheetState extends ConsumerState<DlnaDeviceSheet> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(dlnaDiscoveryProvider);
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxHeight: 460),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    state.scanning ? '正在搜索局域网内的播放设备…' : '选择要投送的设备',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  state.scanning ? '正在搜索局域网内的播放设备…' : '选择要投送的设备',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
                 ),
-                TextButton.icon(
-                  onPressed: state.scanning
-                      ? null
-                      : () => ref.read(dlnaDiscoveryProvider.notifier).scan(),
-                  icon: const Icon(Icons.refresh_rounded, size: 18),
-                  label: const Text('刷新'),
-                ),
-              ],
-            ),
+              ),
+              TextButton.icon(
+                onPressed: state.scanning
+                    ? null
+                    : () => ref.read(dlnaDiscoveryProvider.notifier).scan(),
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('刷新'),
+              ),
+            ],
           ),
-          Flexible(child: _buildBody(state)),
-        ],
-      ),
+        ),
+        Flexible(child: _buildBody(state)),
+      ],
     );
   }
 
@@ -105,9 +103,8 @@ class _DlnaDeviceSheetState extends ConsumerState<DlnaDeviceSheet> {
             padding: const EdgeInsets.only(bottom: AppSpacing.sm),
             child: Text(
               state.error!,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: Theme.of(context).colorScheme.error,
-              ),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: Theme.of(context).colorScheme.error),
             ),
           ),
         GroupCard(

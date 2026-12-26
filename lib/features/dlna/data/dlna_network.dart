@@ -15,6 +15,7 @@ class DlnaNetworkInterface {
     required this.name,
     required this.address,
     this.prefixLength,
+    this.native,
   });
 
   /// 接口名，如 `eth0`、`en0`、`wlan0`。
@@ -25,6 +26,9 @@ class DlnaNetworkInterface {
 
   /// 子网前缀长度（可选，部分平台不给）。
   final int? prefixLength;
+
+  /// 系统枚举出的原始接口对象（用于 joinMulticast 指定网卡）。
+  final NetworkInterface? native;
 
   /// 地址字符串。
   String get addressText => address.address;
@@ -73,19 +77,44 @@ bool isUsableLanIpv4(InternetAddress address) {
 /// 给候选接口排序，越靠前越优先。
 ///
 /// 规则：
-/// 1. 无线/以太网等常规网卡优先于虚拟网卡（docker/veth/vmnet/br-/tun/utun）；
+/// 1. 无线/以太网等常规网卡优先于虚拟网卡（docker/veth/vmnet/br-/tun/utun）
+///    与蜂窝网卡（rmnet/ccmni/pdp，DLNA 设备都在局域网，走蜂窝必找不到）；
 /// 2. 192.168.x.x 优先于 10.x，再优先于 172.16-31.x；
 /// 3. 名字按字典序，保证结果稳定。
 int compareLanCandidates(DlnaNetworkInterface a, DlnaNetworkInterface b) {
-  final virtualA = _looksVirtual(a.name);
-  final virtualB = _looksVirtual(b.name);
-  if (virtualA != virtualB) return virtualA ? 1 : -1;
-  final rankA = _subnetRank(a.addressText);
-  final rankB = _subnetRank(b.addressText);
+  final rankA = _interfaceRank(a.name);
+  final rankB = _interfaceRank(b.name);
   if (rankA != rankB) return rankA.compareTo(rankB);
+  final subnetA = _subnetRank(a.addressText);
+  final subnetB = _subnetRank(b.addressText);
+  if (subnetA != subnetB) return subnetA.compareTo(subnetB);
   final nameCmp = a.name.compareTo(b.name);
   if (nameCmp != 0) return nameCmp;
   return a.addressText.compareTo(b.addressText);
+}
+
+int _interfaceRank(String name) {
+  final lower = name.toLowerCase();
+  if (_looksVirtual(lower)) return 3;
+  if (_looksCellular(lower)) return 2;
+  if (_looksLan(lower)) return 0;
+  return 1;
+}
+
+bool _looksLan(String lower) {
+  const prefixes = ['wlan', 'wifi', 'eth', 'en', 'wl', 'ap'];
+  for (final prefix in prefixes) {
+    if (lower.startsWith(prefix)) return true;
+  }
+  return false;
+}
+
+bool _looksCellular(String lower) {
+  const prefixes = ['rmnet', 'ccmni', 'pdp', 'wwan', 'clat', 'seth', 'v4-'];
+  for (final prefix in prefixes) {
+    if (lower.startsWith(prefix)) return true;
+  }
+  return false;
 }
 
 bool _looksVirtual(String name) {
@@ -151,7 +180,9 @@ Future<List<DlnaNetworkInterface>> listDlnaNetworkInterfaces({
   for (final iface in raw) {
     for (final addr in iface.addresses) {
       if (addr.type != InternetAddressType.IPv4) continue;
-      out.add(DlnaNetworkInterface(name: iface.name, address: addr));
+      out.add(
+        DlnaNetworkInterface(name: iface.name, address: addr, native: iface),
+      );
     }
   }
   return out;

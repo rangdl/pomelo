@@ -354,7 +354,15 @@ class SsdpClient {
     String? searchTargetOverride,
     InternetAddress? bindAddress,
   }) async {
-    final socket = await _socketFactory(bindAddress: bindAddress, port: 0);
+    SsdpSocket socket;
+    try {
+      socket = await _socketFactory(bindAddress: bindAddress, port: 0);
+    } on SocketException {
+      // 指定网卡地址绑不上（网卡刚切走/地址已失效）时退回通配地址，
+      // 宁可走默认路由也不要直接报错。
+      if (bindAddress == null) rethrow;
+      socket = await _socketFactory(bindAddress: null, port: 0);
+    }
     final results = <String, SsdpSearchResult>{};
     final completer = Completer<void>();
     late final StreamSubscription<SsdpDatagram> subscription;
@@ -415,19 +423,27 @@ class SsdpClient {
 
   /// 持续监听 NOTIFY 组播消息。
   ///
+  /// 必须绑通配地址 `0.0.0.0`（anyIPv4）：绑到具体网卡的单播地址时，内核
+  /// 不会把发往组播地址 239.255.255.250 的包递给这个 socket，NOTIFY 就
+  /// 收不到。网卡选择交给 [multicastInterface]（joinMulticast 的 interface）。
+  ///
   /// 返回的 [SsdpNotifySubscription] 可取消并关闭 socket。
   Future<SsdpNotifySubscription> listen({
     void Function(SsdpSearchResult result)? onAlive,
     void Function(String udn)? onByeBye,
-    InternetAddress? bindAddress,
+    NetworkInterface? multicastInterface,
     bool joinMulticastGroup = true,
   }) async {
     final socket = await _socketFactory(
-      bindAddress: bindAddress,
+      bindAddress: InternetAddress.anyIPv4,
       port: searchPort,
     );
     if (joinMulticastGroup) {
-      socket.joinMulticast(InternetAddress(ssdpMulticastAddress));
+      // 指定加入组播的网卡：多网卡/移动数据默认路由时避免加到错误接口上。
+      socket.joinMulticast(
+        InternetAddress(ssdpMulticastAddress),
+        interface: multicastInterface,
+      );
     }
     final subscription = socket.datagrams.listen((datagram) {
       final message = parseSsdpMessage(datagram.text);

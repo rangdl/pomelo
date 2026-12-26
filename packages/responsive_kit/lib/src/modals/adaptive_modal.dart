@@ -49,6 +49,11 @@ Widget _sheetTitle(BuildContext context, String title) {
 ///
 /// [mobileHeightFactor] 可选：仅移动端底部 sheet 生效，把 body 高度限制为
 /// 可用高度的该比例（如评论列表 0.72）；桌面/平板对话框不受影响。
+///
+/// [maxHeightFactor] 可选：**上限**语义——内容短时按内容高度收缩，超过可用
+/// 高度该比例时才封顶并在内部滚动（适合选项列表、队列等长度不定的弹层）。
+/// 移动端底部 sheet 与桌面居中对话框都生效；[showAdaptivePanel] 的桌面
+/// 右侧面板仍铺满高度，不受影响。
 Future<T?> showAdaptiveModal<T>({
   required BuildContext context,
   required String title,
@@ -58,6 +63,7 @@ Future<T?> showAdaptiveModal<T>({
   bool forceDialog = false,
   bool scrollable = false,
   double? mobileHeightFactor,
+  double? maxHeightFactor,
 }) {
   final tier = context.tier;
 
@@ -65,20 +71,31 @@ Future<T?> showAdaptiveModal<T>({
     return showDialog<T>(
       context: context,
       useRootNavigator: true,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        // 固定内容宽度：AlertDialog 的 IntrinsicWidth 会向下询问子节点
-        // intrinsic 宽度，而滚动视口不支持该查询；紧宽度在这层短路。
-        content: body == null
+      builder: (ctx) {
+        Widget? content = body == null
             ? null
             : SizedBox(
+                // 固定内容宽度：AlertDialog 的 IntrinsicWidth 会向下询问子节点
+                // intrinsic 宽度，而滚动视口不支持该查询；紧宽度在这层短路。
                 width: dialogWidth,
                 child: scrollable
                     ? SingleChildScrollView(child: body(ctx))
                     : body(ctx),
-              ),
-        actions: actions?.call(ctx),
-      ),
+              );
+        if (content != null && maxHeightFactor != null) {
+          content = ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(ctx).height * maxHeightFactor,
+            ),
+            child: content,
+          );
+        }
+        return AlertDialog(
+          title: title.isEmpty ? null : Text(title),
+          content: content,
+          actions: actions?.call(ctx),
+        );
+      },
     );
   }
 
@@ -100,10 +117,16 @@ Future<T?> showAdaptiveModal<T>({
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _sheetTitle(ctx, title),
+              if (title.isNotEmpty) _sheetTitle(ctx, title),
               if (body != null)
                 Flexible(
-                  child: _sheetBody(ctx, body, scrollable, mobileHeightFactor),
+                  child: _sheetBody(
+                    ctx,
+                    body,
+                    scrollable,
+                    mobileHeightFactor,
+                    maxHeightFactor,
+                  ),
                 ),
               if (actions != null)
                 Padding(
@@ -131,12 +154,16 @@ Future<T?> showAdaptiveModal<T>({
 /// - `mobile`（且 `forceDialog` 为 false）：底部可滚动 sheet；
 /// - 其余 tier 或 `forceDialog` 为 true：居中 [Dialog]。
 ///
+/// [maxHeightFactor] 为上限语义：移动端底部 sheet 与桌面居中对话框都生效
+/// （内容短时按内容高度收缩，超过可用高度该比例才封顶）。
+///
 /// 应用层 `showAppCustomDialog` 只是本函数的薄封装。
 Future<T?> showAdaptiveCustomDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
   bool barrierDismissible = true,
   bool forceDialog = false,
+  double? maxHeightFactor,
 }) {
   final compact = context.tier == DeviceTier.mobile;
   if (!compact || forceDialog) {
@@ -144,7 +171,21 @@ Future<T?> showAdaptiveCustomDialog<T>({
       context: context,
       useRootNavigator: true,
       barrierDismissible: barrierDismissible,
-      builder: builder,
+      builder: (ctx) {
+        final content = builder(ctx);
+        if (maxHeightFactor == null) return content;
+        // 对话框路由给 builder 的是整屏紧约束，直接套 ConstrainedBox 会被
+        // 父级 minHeight 顶满；先 Align 放松再封顶，同时保持居中。
+        return Align(
+          alignment: Alignment.center,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(ctx).height * maxHeightFactor,
+            ),
+            child: content,
+          ),
+        );
+      },
     );
   }
   return showModalBottomSheet<T>(
@@ -156,7 +197,7 @@ Future<T?> showAdaptiveCustomDialog<T>({
     isDismissible: barrierDismissible,
     builder: (ctx) => Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
-      child: builder(ctx),
+      child: _capHeight(builder(ctx), maxHeightFactor),
     ),
   );
 }
@@ -167,6 +208,7 @@ Widget _sheetBody(
   WidgetBuilder body,
   bool scrollable,
   double? heightFactor,
+  double? maxHeightFactor,
 ) {
   Widget child = scrollable
       ? SingleChildScrollView(child: body(ctx))
@@ -178,7 +220,24 @@ Widget _sheetBody(
       child: child,
     );
   }
+  if (maxHeightFactor != null) {
+    child = _capHeight(child, maxHeightFactor);
+  }
   return child;
+}
+
+/// 上限语义的高度约束：内容短时按内容高度，超出可用高度 × [factor] 才封顶。
+Widget _capHeight(Widget child, double? factor) {
+  if (factor == null) return child;
+  return LayoutBuilder(
+    builder: (context, constraints) {
+      if (!constraints.hasBoundedHeight) return child;
+      return ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: constraints.maxHeight * factor),
+        child: child,
+      );
+    },
+  );
 }
 
 /// 二次确认弹层，返回是否确认；危险操作 [danger] 为 true 时确认按钮走 error 色。
@@ -246,6 +305,7 @@ Future<T?> showAdaptiveSelection<T>({
   String? description,
   double dialogWidth = _defaultDialogWidth,
   bool forceDialog = false,
+  double? maxHeightFactor,
 }) {
   Widget list(BuildContext ctx) => RadioGroup<T>(
     groupValue: current,
@@ -281,6 +341,7 @@ Future<T?> showAdaptiveSelection<T>({
     title: title,
     dialogWidth: dialogWidth,
     forceDialog: forceDialog,
+    maxHeightFactor: maxHeightFactor,
     body: (ctx) => SingleChildScrollView(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -303,6 +364,7 @@ Future<T?> showAdaptivePanel<T>({
   double width = _defaultPanelWidth,
   Duration transitionDuration = const Duration(milliseconds: 220),
   double? mobileHeightFactor,
+  double? maxHeightFactor,
 }) {
   final tier = context.tier;
   if (_usesBottomSheet(tier)) {
@@ -311,11 +373,17 @@ Future<T?> showAdaptivePanel<T>({
       title: title,
       body: body,
       mobileHeightFactor: mobileHeightFactor,
+      maxHeightFactor: maxHeightFactor,
     );
   }
   if (tier == DeviceTier.tv) {
     // tv 预留：当前走居中对话框，后期补焦点管理。
-    return showAdaptiveModal<T>(context: context, title: title, body: body);
+    return showAdaptiveModal<T>(
+      context: context,
+      title: title,
+      body: body,
+      maxHeightFactor: maxHeightFactor,
+    );
   }
 
   final scheme = Theme.of(context).colorScheme;

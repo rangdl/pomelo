@@ -174,10 +174,11 @@ AdaptiveGrid.columns(context);   // 按 band 取列数
 AdaptiveGrid.delegate(context);
 
 // 弹层（按 tier 分流）
-showAdaptiveModal<T>(...);       // 支持 scrollable / forceDialog / mobileHeightFactor
+showAdaptiveModal<T>(...);       // 支持 scrollable / forceDialog / mobileHeightFactor（仅 mobile）/ maxHeightFactor（mobile sheet + 桌面对话框）
+showAdaptiveCustomDialog<T>(...); // 自定义弹层；maxHeightFactor 同样对 mobile sheet 与桌面对话框生效
 showAdaptiveConfirm<T>(...);
 showAdaptiveSelection<T>(...);
-showAdaptivePanel<T>(...);       // 长内容：右侧面板；mobileHeightFactor 仅移动端 sheet 生效
+showAdaptivePanel<T>(...);       // 长内容：右侧面板；mobileHeightFactor / maxHeightFactor 仅移动端 sheet 生效
 
 // 底部留白
 AdaptiveInsets.bottom(context);  // 宿主贡献项 + 安全区 + 末行缓冲
@@ -234,7 +235,7 @@ FocusHighlight(child: ...);
 2. 超宽窗口的列表/表单必须用 `ContentFrame`；网格页铺满，不套限宽。
 3. 网格列数必须走 `AdaptiveGrid`，禁止写死 `crossAxisCount`。
 4. 底部留白必须走宿主封装 `pageBottomPadding(context, ref, hasNavigation: ...)`（内部调用框架 `computeBottomInset` / `AdaptiveInsets.bottom`），禁止写死常量；框架内部按“宿主声明的浮层贡献项 + 安全区 + 末行缓冲”累加，且每项贡献必须与实际组件高度一致（用测试锁定）。
-5. 弹层内禁止写死滚动容器高度（如 `SizedBox(height: 460)`）；高度由内容约束或 `mobileHeightFactor` 驱动（框架底部 sheet 恒为 `isScrollControlled: true`，不再向调用方暴露该参数）。
+5. 弹层内禁止写死滚动容器高度（如 `SizedBox(height: 460)`）；高度由内容约束、`mobileHeightFactor`（固定比例）或 `maxHeightFactor`（上限语义，内容短时按内容高度收缩）驱动（框架底部 sheet 恒为 `isScrollControlled: true`，不再向调用方暴露该参数）。
 6. 媒体网格列数映射为默认值，应用可通过 `ResponsiveConfig` 覆盖（例如 TV 预留 5 列）。
 
 ---
@@ -282,7 +283,7 @@ FocusHighlight(child: ...);
 ## 6. 弹层与表单约束
 
 1. 统一入口：`showAdaptiveModal`（表单/内容）、`showAdaptiveConfirm`（确认）、`showAdaptiveSelection`（单选）、`showAdaptivePanel`（长内容侧栏）；禁止页面直接调 `showDialog` / `showModalBottomSheet`。
-2. 弹层内容必须可滚动；mobile 底部 sheet 恒 `isScrollControlled: true`；禁止写死高度。列表型弹层在移动端需要用比例限制高度时，用框架的 `mobileHeightFactor`（如评论列表 `AppLayout.mobileListSheetHeightFactor` = 0.72），不要自己包 `LayoutBuilder + SizedBox(height: maxHeight * 比例)`；桌面面板不受该参数影响。
+2. 弹层内容必须可滚动；mobile 底部 sheet 恒 `isScrollControlled: true`；禁止写死高度。列表型弹层需要用比例限制高度时，用框架的 `mobileHeightFactor`（仅移动端 sheet、固定比例，如评论列表 `AppLayout.mobileListSheetHeightFactor` = 0.72）或 `maxHeightFactor`（上限语义，移动端 sheet 与桌面居中对话框都生效，如队列/选项列表/设备选择/歌词选择），不要自己包 `LayoutBuilder + SizedBox(height: maxHeight * 比例)`；`showAdaptivePanel` 的桌面右侧面板仍按规范全高，不受这两个参数影响。
 3. 输入框数量上限（按 `DeviceTier`）：
    - `mobile`：弹层内 ≤ 3；
    - `tablet` / `desktop`：弹层内 ≤ 5；
@@ -339,6 +340,11 @@ abstract final class AppLayout {
   static const double statusLineHeight = 16;
   static const double contentMaxWidth = 960;
   static const double contentMaxWidthTablet = 720;
+  static const double mobileListSheetHeightFactor = 0.72;
+  static const double mobileSheetMaxHeightFactor = 0.8;
+  static const double stepperButtonSize = 44;
+  static const double stepperValueMinWidth = 64;
+  static const double searchSuffixWidth = 96;
 }
 ```
 
@@ -358,6 +364,7 @@ abstract final class AppLayout {
 |---|---|---|
 | `TrackTile` | 歌曲行唯一组件 | 触摸热区 ≥ 44；desktop 加悬停 + 右键/长按菜单；tv 预留可聚焦 |
 | `SettingsItem` | 设置行 | desktop 支持行内下拉（`SettingsSelect`）；其余同 |
+| `StepperSettingItem` | 数值类设置行（`[−] 数值 [+]`，长按连续、边界禁用） | 全分级一致，44 热区 |
 | `SectionHeader` / `GroupCard` | 分组列表骨架 | 全分级一致 |
 | `PosterCard` | 媒体网格卡 | 列数由 `AdaptiveGrid` 决定 |
 | `EmptyState` | 空状态 | 全分级一致 |

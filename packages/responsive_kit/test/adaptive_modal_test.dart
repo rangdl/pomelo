@@ -422,4 +422,71 @@ void main() {
     expect(find.byType(Dialog), findsOneWidget);
     expect(find.text('自定义内容'), findsOneWidget);
   });
+
+  testWidgets('showAdaptiveCustomDialog 桌面也受 maxHeightFactor 上限约束', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      _app(
+        tier: DeviceTier.desktop,
+        home: (context) => Scaffold(
+          body: Center(
+            child: ElevatedButton(
+              onPressed: () {
+                showAdaptiveCustomDialog<void>(
+                  context: context,
+                  maxHeightFactor: 0.5,
+                  builder: (ctx) => const SizedBox(
+                    key: Key('content'),
+                    width: 200,
+                    height: 1000,
+                  ),
+                );
+              },
+              child: const Text('打开'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+    final height = tester.getSize(find.byKey(const Key('content'))).height;
+    expect(height, lessThanOrEqualTo(600 * 0.5 + 1));
+  });
+
+  testWidgets('desktop 下 showAdaptiveModal 的 maxHeightFactor 生效', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      _app(
+        tier: DeviceTier.desktop,
+        home: (context) => Scaffold(
+          body: Center(
+            child: ElevatedButton(
+              onPressed: () {
+                showAdaptiveModal<void>(
+                  context: context,
+                  title: '标题',
+                  maxHeightFactor: 0.5,
+                  body: (ctx) => const SizedBox(key: Key('body'), height: 1000),
+                );
+              },
+              child: const Text('打开'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+    final height = tester.getSize(find.byKey(const Key('body'))).height;
+    expect(height, lessThanOrEqualTo(600 * 0.5 + 1));
+  });
 }

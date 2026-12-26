@@ -209,31 +209,43 @@ class _SearchViewState extends ConsumerState<SearchView> {
               decoration: InputDecoration(
                 hintText: '搜索$_typeLabel',
                 prefixIcon: const Icon(Icons.search_rounded),
-                suffixIcon: results.isLoading
-                    ? const Padding(
-                        padding: EdgeInsets.all(AppSpacing.md),
-                        child: SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                      )
-                    : Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (_controller.text.isNotEmpty)
-                            IconButton(
-                              tooltip: '清除',
-                              icon: const Icon(Icons.close_rounded, size: 18),
-                              onPressed: _clearQuery,
+                suffixIcon: SizedBox(
+                  // 固定宽度：加载时是转圈、输入后是两个按钮，不固定会让
+                  // 搜索框右侧宽度来回跳动。
+                  width: AppLayout.searchSuffixWidth,
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: results.isLoading
+                        ? const Padding(
+                            padding: EdgeInsets.only(right: AppSpacing.md),
+                            child: SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
                             ),
-                          IconButton(
-                            tooltip: '搜索',
-                            icon: const Icon(Icons.arrow_forward_rounded),
-                            onPressed: () => _search(),
+                          )
+                        : Row(
+                            mainAxisSize: MainAxisSize.min,
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            children: [
+                              if (_controller.text.isNotEmpty)
+                                IconButton(
+                                  tooltip: '清除',
+                                  icon: const Icon(
+                                    Icons.close_rounded,
+                                    size: 18,
+                                  ),
+                                  onPressed: _clearQuery,
+                                ),
+                              IconButton(
+                                tooltip: '搜索',
+                                icon: const Icon(Icons.arrow_forward_rounded),
+                                onPressed: () => _search(),
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
+                  ),
+                ),
               ),
               textInputAction: TextInputAction.search,
               onChanged: _onChanged,

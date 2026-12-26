@@ -4,6 +4,7 @@
 /// 只依赖宿主模型与流，不持有页面状态。
 library;
 
+import 'dart:async';
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
@@ -13,6 +14,7 @@ import '../../../shared/media/media_contract.dart';
 import '../../../shared/models/local_source.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/models/track_source.dart';
+import '../../../shared/settings/settings_store.dart';
 import '../../../shared/ui/duration_fmt.dart';
 import '../../../shared/ui/motion.dart';
 import '../../../shared/ui/tokens.dart';
@@ -84,40 +86,63 @@ class PlayPauseButton extends ConsumerWidget {
               color: AppOverlay.onMediaHigh,
               tooltip: playing ? '暂停' : '播放',
               onPressed: () => ref.read(playerActionsProvider).togglePlay(),
-              // 加载中：显示与图标同尺寸的环形进度，既不跳动也说明「正在忙」。
-              icon: loading
-                  ? SizedBox(
-                      width: 60,
-                      height: 60,
-                      child: Center(
-                        child: SizedBox(
-                          width: 28,
-                          height: 28,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2.4,
-                            valueColor: AlwaysStoppedAnimation(
-                              AppOverlay.onMediaHigh,
-                            ),
-                          ),
-                        ),
-                      ),
-                    )
-                  // 播放/暂停切换时缩放过渡,替代生硬跳变。
-                  : AnimatedSwitcher(
-                      duration: AppMotion.of(context, AppMotion.quick),
-                      transitionBuilder: (child, animation) =>
-                          ScaleTransition(scale: animation, child: child),
-                      child: Icon(
+              // 三种状态放在同一个 AnimatedSwitcher 里：加载中 / 播放 / 暂停
+              // 切换都是缩放过渡，不会硬跳。
+              icon: AnimatedSwitcher(
+                duration: AppMotion.of(context, AppMotion.quick),
+                transitionBuilder: (child, animation) =>
+                    ScaleTransition(scale: animation, child: child),
+                child: loading
+                    ? const _PlayPauseLoading(key: ValueKey('loading'))
+                    : Icon(
                         playing
                             ? Icons.pause_circle_filled_rounded
                             : Icons.play_circle_fill_rounded,
                         key: ValueKey(playing),
                       ),
-                    ),
+              ),
             );
           },
         );
       },
+    );
+  }
+}
+
+/// 加载中的播放/暂停按钮：保留与 play/pause 图标一致的实心圆底。
+///
+/// 正常态用的 `play_circle_fill_rounded` 自带 60 尺寸的实心圆，加载态如果
+/// 只剩一个裸的环形进度，圆底会凭空消失，切换时很突兀。这里用 60 外轮廓
+/// + 50 直径的实心圆（对齐图标内圆大小）+ 26 的环形进度（暗色，像图标
+/// 被镂空的三角），三种状态外形一致。
+class _PlayPauseLoading extends StatelessWidget {
+  const _PlayPauseLoading({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 60,
+      height: 60,
+      child: Center(
+        child: Container(
+          width: 50,
+          height: 50,
+          decoration: const BoxDecoration(
+            color: AppOverlay.onMediaHigh,
+            shape: BoxShape.circle,
+          ),
+          child: const Center(
+            child: SizedBox(
+              width: 26,
+              height: 26,
+              child: CircularProgressIndicator(
+                strokeWidth: 2.4,
+                valueColor: AlwaysStoppedAnimation(AppOverlay.scrim),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -415,6 +440,10 @@ void showMoreSheet(
   showAppModal<void>(
     context: context,
     title: '更多',
+    // 矮屏（横屏 / 360dp 宽）下内嵌音量卡片后可能超出屏幕：
+    // 按比例封顶并统一包滚动视口。
+    scrollable: true,
+    maxHeightFactor: AppLayout.mobileSheetMaxHeightFactor,
     body: (ctx) => Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -453,19 +482,29 @@ void showMoreSheet(
               if (picker != null) await picker(context);
             },
           ),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.volume_up_rounded),
-          title: const Text('音量'),
-          subtitle: StreamBuilder<double>(
-            stream: player.volumeStream,
-            initialData: player.volume,
-            builder: (_, snap) => Text('${(snap.data ?? 100).round()}%'),
+        // 音量直接内嵌在「更多」面板里：不再关面板再弹第二个弹层，
+        // 也避免两段动画连播时闪一下。
+        Padding(
+          padding: const EdgeInsets.only(top: AppSpacing.sm),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(
+                  left: AppSpacing.xs,
+                  bottom: AppSpacing.xs,
+                ),
+                child: Text(
+                  '音量',
+                  style: TextStyle(
+                    fontSize: AppText.rowSubtitle,
+                    color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              _VolumeCard(player: player),
+            ],
           ),
-          onTap: () {
-            Navigator.pop(ctx);
-            showVolumeSheet(context, player);
-          },
         ),
         // 同一首歌有多个远端来源时才出现。来源由本地媒体库记录，切换会重播。
         if (current != null && _switchableSources(current).length > 1)
@@ -501,51 +540,69 @@ void showMoreSheet(
   );
 }
 
-/// 音量弹层。
-void showVolumeSheet(BuildContext context, PlaybackOutput player) {
-  final volumeStream = player.volumeStream;
-  // 弹层背景走主题(跟随亮/暗模式),不写死深色。
-  showAppModal<void>(
-    context: context,
-    title: '音量',
-    body: (ctx) => Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        // 点击喇叭图标静音 / 取消静音。
-        StreamBuilder<double>(
-          stream: volumeStream,
-          initialData: player.volume,
-          builder: (context, snap) {
-            final vol = (snap.data ?? 100.0).clamp(0.0, 100.0);
-            return IconButton(
-              tooltip: vol <= 0 ? '取消静音' : '静音',
-              onPressed: player.toggleMute,
-              icon: Icon(
-                vol <= 0
-                    ? Icons.volume_off_rounded
-                    : vol < 50
-                    ? Icons.volume_down_rounded
-                    : Icons.volume_up_rounded,
-              ),
-            );
-          },
-        ),
-        Flexible(
-          child: StreamBuilder<double>(
-            stream: volumeStream,
-            initialData: player.volume,
-            builder: (context, snap) {
-              final vol = (snap.data ?? 100.0).clamp(0.0, 100.0).toDouble();
-              return Slider(
-                value: vol,
-                max: 100,
-                onChanged: (v) => player.setVolume(v),
-              );
-            },
+/// 音量卡片：静音按钮 + 滑杆 + 百分比数值。
+///
+/// 内嵌在移动端「更多」面板里（桌面端用 [VolumePopover] 浮层）。
+/// 高度紧凑，只有一行，不再单独弹一个底部 sheet。
+class _VolumeCard extends ConsumerWidget {
+  const _VolumeCard({required this.player});
+
+  final PlaybackOutput player;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
+    return StreamBuilder<double>(
+      stream: player.volumeStream,
+      initialData: player.volume,
+      builder: (context, snap) {
+        final vol = (snap.data ?? 100.0).clamp(0.0, 100.0).toDouble();
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerHigh,
+            borderRadius: AppRadius.cardBorder,
           ),
-        ),
-        const Icon(Icons.volume_up_rounded),
-      ],
-    ),
-  );
+          child: Row(
+            children: [
+              IconButton(
+                tooltip: vol <= 0 ? '取消静音' : '静音',
+                onPressed: player.toggleMute,
+                icon: Icon(
+                  vol <= 0
+                      ? Icons.volume_off_rounded
+                      : vol < 50
+                      ? Icons.volume_down_rounded
+                      : Icons.volume_up_rounded,
+                ),
+              ),
+              Expanded(
+                child: Slider(
+                  value: vol,
+                  max: 100,
+                  onChanged: (v) => player.setVolume(v),
+                  onChangeEnd: (v) {
+                    unawaited(player.setVolume(v));
+                    ref.read(settingsStoreProvider).patch({'volume': v});
+                  },
+                ),
+              ),
+              SizedBox(
+                width: 44,
+                child: Text(
+                  '${vol.round()}%',
+                  textAlign: TextAlign.end,
+                  style: TextStyle(
+                    fontSize: AppText.rowSubtitle,
+                    color: scheme.onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
 }

@@ -217,32 +217,48 @@ class NowPlayingBar extends ConsumerWidget {
                             return IconButton(
                               iconSize: 24,
                               visualDensity: VisualDensity.compact,
+                              color: scheme.onSurface,
                               tooltip: playing ? '暂停' : '播放',
                               onPressed: () =>
                                   ref.read(playerActionsProvider).togglePlay(),
-                              // 加载中显示环形进度，与播放页按钮保持一致。
-                              icon: loading
-                                  ? SizedBox(
-                                      width: 24,
-                                      height: 24,
-                                      child: Center(
-                                        child: SizedBox(
-                                          width: 16,
-                                          height: 16,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                            valueColor: AlwaysStoppedAnimation(
-                                              scheme.primary,
+                              // 加载中显示环形进度，与播放页按钮保持一致；
+                              // 颜色与普通图标同色，切换时不跳色。
+                              icon: AnimatedSwitcher(
+                                duration: AppMotion.of(
+                                  context,
+                                  AppMotion.quick,
+                                ),
+                                transitionBuilder: (child, animation) =>
+                                    ScaleTransition(
+                                      scale: animation,
+                                      child: child,
+                                    ),
+                                child: loading
+                                    ? SizedBox(
+                                        key: const ValueKey('loading'),
+                                        width: 24,
+                                        height: 24,
+                                        child: Center(
+                                          child: SizedBox(
+                                            width: 16,
+                                            height: 16,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              valueColor:
+                                                  AlwaysStoppedAnimation(
+                                                    scheme.onSurface,
+                                                  ),
                                             ),
                                           ),
                                         ),
+                                      )
+                                    : Icon(
+                                        playing
+                                            ? Icons.pause_rounded
+                                            : Icons.play_arrow_rounded,
+                                        key: ValueKey(playing),
                                       ),
-                                    )
-                                  : Icon(
-                                      playing
-                                          ? Icons.pause_rounded
-                                          : Icons.play_arrow_rounded,
-                                    ),
+                              ),
                             );
                           },
                         ),

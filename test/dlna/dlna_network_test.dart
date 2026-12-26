@@ -54,6 +54,14 @@ void main() {
       expect(selectPreferredLanInterface([]), isNull);
     });
 
+    test('蜂窝网卡排在局域网网卡之后（即使网段排名更靠前）', () {
+      final selected = selectPreferredLanInterface([
+        _iface('rmnet_data0', '192.168.1.5'),
+        _iface('wlan0', '10.0.0.8'),
+      ]);
+      expect(selected?.name, 'wlan0');
+    });
+
     test('同优先级按名称稳定排序', () {
       final a = selectPreferredLanInterface([
         _iface('wlan0', '192.168.1.20'),

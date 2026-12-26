@@ -164,16 +164,26 @@ class _DesktopPlayerLayoutState extends ConsumerState<DesktopPlayerLayout> {
                   ),
                   const Spacer(),
                   // 刷新链接原先在右上角「更多」里；那个弹层已拆掉，入口收到这里。
+                  // 忙碌时用转圈代替变灰，让用户知道真的在取链。
                   IconButton(
                     tooltip: widget.stage.isBusy ? '正在获取播放链接…' : '刷新播放链接',
                     onPressed: widget.stage.isBusy ? null : _confirmRefreshLink,
-                    icon: Icon(
-                      Icons.refresh_rounded,
-                      color: widget.stage.isBusy
-                          ? AppOverlay.onMediaDisabled
-                          : AppOverlay.onMediaHigh,
-                      size: 26,
-                    ),
+                    icon: widget.stage.isBusy
+                        ? const SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              valueColor: AlwaysStoppedAnimation(
+                                AppOverlay.onMediaMedium,
+                              ),
+                            ),
+                          )
+                        : const Icon(
+                            Icons.refresh_rounded,
+                            color: AppOverlay.onMediaHigh,
+                            size: 26,
+                          ),
                   ),
                 ],
               ),

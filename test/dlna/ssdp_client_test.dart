@@ -188,6 +188,34 @@ void main() {
       expect(socket.closed, isTrue);
     });
 
+    test('指定网卡地址绑定失败时回退通配地址', () async {
+      final socket = FakeSsdpSocket();
+      var calls = 0;
+      final client = SsdpClient(
+        socketFactory: ({InternetAddress? bindAddress, int port = 0}) async {
+          calls++;
+          if (bindAddress != null) {
+            throw const SocketException('cannot assign requested address');
+          }
+          return socket;
+        },
+      );
+      socket.onSend = (data, address, port) {
+        socket.emit(
+          'HTTP/1.1 200 OK\r\n'
+          'LOCATION: http://192.168.1.10:1000/desc.xml\r\n'
+          'USN: uuid:a::urn:schemas-upnp-org:device:MediaRenderer:1\r\n'
+          'ST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n\r\n',
+        );
+      };
+      final results = await client.search(
+        timeout: const Duration(milliseconds: 60),
+        bindAddress: InternetAddress('192.168.1.99'),
+      );
+      expect(calls, 2);
+      expect(results, hasLength(1));
+    });
+
     test('过滤非目标 ST 的响应', () async {
       socket.onSend = (data, address, port) {
         socket.emit(
@@ -204,6 +232,21 @@ void main() {
   });
 
   group('SsdpClient 监听 NOTIFY', () {
+    test('listen 绑通配地址（绑网卡单播地址收不到组播包）', () async {
+      final socket = FakeSsdpSocket();
+      InternetAddress? boundAddress;
+      final client = SsdpClient(
+        socketFactory: ({InternetAddress? bindAddress, int port = 0}) async {
+          boundAddress = bindAddress;
+          expect(port, ssdpPort);
+          return socket;
+        },
+      );
+      final sub = await client.listen();
+      expect(boundAddress, InternetAddress.anyIPv4);
+      await sub.cancel();
+    });
+
     test('分发 alive 与 byebye', () async {
       final socket = FakeSsdpSocket();
       final client = SsdpClient(

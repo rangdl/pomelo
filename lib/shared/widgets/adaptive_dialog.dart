@@ -20,6 +20,8 @@ const double _desktopContentWidth = AppLayout.modalWidthDesktop;
 ///   挤到屏幕外；
 /// - [scrollable] 是否由框架统一包 `SingleChildScrollView`。调用方自带滚动
 ///   容器或短内容保持默认 `false`；纯文本/简单控件的长内容可传 `true`。
+/// - [maxHeightFactor] 可选：内容高度上限（占可用高度比例），内容短时
+///   仍按内容高度收缩；移动端底部 sheet 与桌面居中对话框都生效。
 ///
 /// ## 输入框数量规则
 ///
@@ -34,6 +36,7 @@ Future<T?> showAppModal<T>({
   List<Widget> Function(BuildContext context)? actions,
   bool scrollable = false,
   bool forceCenter = false,
+  double? maxHeightFactor,
 }) {
   return showAdaptiveModal<T>(
     context: context,
@@ -43,6 +46,7 @@ Future<T?> showAppModal<T>({
     dialogWidth: _desktopContentWidth,
     forceDialog: forceCenter,
     scrollable: scrollable,
+    maxHeightFactor: maxHeightFactor,
   );
 }
 
@@ -57,12 +61,14 @@ Future<T?> showAppCustomDialog<T>({
   required WidgetBuilder builder,
   bool barrierDismissible = true,
   bool forceCenter = false,
+  double? maxHeightFactor,
 }) {
   return showAdaptiveCustomDialog<T>(
     context: context,
     builder: builder,
     barrierDismissible: barrierDismissible,
     forceDialog: forceCenter,
+    maxHeightFactor: maxHeightFactor,
   );
 }
 
@@ -72,6 +78,8 @@ Future<T?> showAppCustomDialog<T>({
 ///
 /// [mobileHeightFactor] 可选：仅移动端 sheet 把内容高度限制为可用高度的该比例
 /// （如评论列表传 [AppLayout.mobileListSheetHeightFactor]），桌面面板不受影响。
+/// [maxHeightFactor] 可选：上限语义，对移动端 sheet 与 tv 对话框生效（内容短时
+/// 按内容高度）；桌面右侧面板仍铺满高度。
 ///
 /// 过渡时长由宿主动效令牌给出；系统开启「减少动画」时框架直接跳过过渡。
 Future<T?> showAppPanel<T>({
@@ -80,6 +88,7 @@ Future<T?> showAppPanel<T>({
   required WidgetBuilder body,
   double width = AppLayout.panelWidthDesktop,
   double? mobileHeightFactor,
+  double? maxHeightFactor,
 }) {
   return showAdaptivePanel<T>(
     context: context,
@@ -88,6 +97,7 @@ Future<T?> showAppPanel<T>({
     width: width,
     transitionDuration: AppMotion.of(context, AppMotion.sheetIn),
     mobileHeightFactor: mobileHeightFactor,
+    maxHeightFactor: maxHeightFactor,
   );
 }
 

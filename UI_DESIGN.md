@@ -13,7 +13,7 @@
 | 间距 / 圆角 / 图标徽章 / 字号 | [tokens.dart](lib/shared/ui/tokens.dart)(`AppSpacing` / `AppRadius` / `AppIconBadge` / `AppText`) |
 | 动效时长与曲线 | [motion.dart](lib/shared/ui/motion.dart)(`AppMotion`)：press 90 / quick 160 / standard 240 / emphasized 320 / sheetIn 320 / sheetOut 220；经 `AppMotion.of(context, ...)` 响应「减少动画」 |
 | 主题色 seed / 组件主题(AppBar、Card、输入框、TabBar、按钮、弹层…) | [theme.dart](lib/app/theme.dart) + [theme_color.dart](lib/shared/settings/theme_color.dart) |
-| 分组列表组件 | [shared/widgets](lib/shared/widgets/widgets.dart)(`SectionHeader` / `GroupCard` / `SettingsItem` / `TrackTile` / `EmptyState` / `showSelectionSheet` / `PosterCard` / `mediaGridDelegate`) |
+| 分组列表组件 | [shared/widgets](lib/shared/widgets/widgets.dart)(`SectionHeader` / `GroupCard` / `SettingsItem` / `StepperSettingItem` / `TrackTile` / `EmptyState` / `showSelectionSheet` / `PosterCard` / `mediaGridDelegate`) |
 | 断点与壳层 | [shared/layout](lib/shared/layout/window_class.dart) |
 
 ## 1. 设计基调
@@ -108,7 +108,11 @@ CenteredMaxWidth(
   ),
 )
 ```
-参照实现:[settings_screen.dart](lib/features/settings/presentation/settings_screen.dart)。
+
+- 数值类设置（音量 / 播放速度 / 歌词偏移 / 连续失败停止）用 `StepperSettingItem`：
+  行尾 `[−] 数值 [+]`，点一下一档、长按连续调整，不再弹层拖滑杆/选档位。
+- 参照实现:[settings_screen.dart](lib/features/settings/presentation/settings_screen.dart)、
+  [playback_settings_screen.dart](lib/features/settings/presentation/playback_settings_screen.dart)。
 
 ### 5.2 歌曲列表行(所有歌曲列表的唯一行组件)
 ```dart
