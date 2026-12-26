@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/widgets.dart';
+import '../../library/presentation/playlist_picker.dart';
 import '../application/player_actions.dart';
 import 'playback_providers.dart';
 
@@ -33,6 +34,11 @@ class QueuePanel extends ConsumerWidget {
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const Spacer(),
+            TextButton.icon(
+              onPressed: () => showSaveQueueAsPlaylist(context, ref, items),
+              icon: const Icon(Icons.playlist_add_rounded, size: 18),
+              label: const Text('存为歌单'),
+            ),
             TextButton.icon(
               onPressed: () {
                 ref.read(playQueueProvider.notifier).clear();

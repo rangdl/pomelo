@@ -3,6 +3,8 @@ import 'package:go_router/go_router.dart';
 
 import '../features/home/presentation/home_screen.dart';
 import '../features/home/presentation/recommend_browse_screen.dart';
+import '../features/library/presentation/playlist_detail_screen.dart';
+import '../features/library/presentation/playlists_screen.dart';
 import '../features/plugins/presentation/collection_screens.dart';
 import '../features/plugins/presentation/library_screen.dart';
 import '../features/plugins/presentation/fallback_chain_screen.dart';
@@ -258,6 +260,20 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => ShellDetailScaffold(
           child: ArtistScreen(
             item: state.extra is MediaItem ? state.extra as MediaItem : null,
+          ),
+        ),
+      ),
+      // 本地歌单：列表页与详情页（extra 传歌单 id）。
+      GoRoute(
+        path: '/playlists',
+        builder: (context, state) =>
+            const ShellDetailScaffold(child: PlaylistsScreen()),
+      ),
+      GoRoute(
+        path: '/playlist-detail',
+        builder: (context, state) => ShellDetailScaffold(
+          child: PlaylistDetailScreen(
+            playlistId: state.extra is int ? state.extra as int : null,
           ),
         ),
       ),

@@ -12,6 +12,7 @@ import '../../../shared/widgets/adaptive_dialog.dart';
 import '../../../shared/widgets/context_menu.dart';
 import '../../../shared/widgets/cover_image.dart';
 import '../../../shared/widgets/paged_view.dart';
+import '../../library/presentation/playlist_picker.dart';
 import '../../playback/application/player_actions.dart';
 import '../application/plugin_content_service.dart';
 import '../compat/media_adapter.dart';
@@ -60,7 +61,7 @@ class TrackMoreButton extends ConsumerWidget {
 
 /// 曲目右键 / 长按菜单（规范 §5.1）：移动端底部弹层、桌面端跟随指针。
 ///
-/// 菜单项固定为「播放 / 下一首播放 / 查看专辑 / 查看歌手」，专辑与歌手项只在
+/// 菜单项固定为「播放 / 下一首播放 / 加入歌单 / 查看专辑 / 查看歌手」，专辑与歌手项只在
 /// 曲目带有对应 id 时出现。
 void showTrackContextMenu(
   BuildContext context,
@@ -84,6 +85,11 @@ void showTrackContextMenu(
         label: '下一首播放',
         icon: Icons.queue_play_next_rounded,
         onTap: () => ref.read(playerActionsProvider).playNext([item]),
+      ),
+      AppMenuItem(
+        label: '加入歌单',
+        icon: Icons.playlist_add_rounded,
+        onTap: () => showAddToPlaylistSheet(context, ref, item),
       ),
       if (album != null)
         AppMenuItem(
