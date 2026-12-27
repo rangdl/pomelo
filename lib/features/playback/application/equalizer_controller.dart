@@ -17,6 +17,8 @@ class EqualizerUiState {
     required this.preset,
     this.support = EqualizerSupport.unknown,
     this.probeReason,
+    this.loudnessSupport = EqualizerSupport.unknown,
+    this.loudnessProbeReason,
     this.applyFailed = false,
   });
 
@@ -31,11 +33,21 @@ class EqualizerUiState {
   /// 探测失败原因（[support] 为 unsupported 时有值）。
   final String? probeReason;
 
+  /// 响度归一（`dynaudnorm`）的探测结果，与均衡器分开探测。
+  final EqualizerSupport loudnessSupport;
+
+  /// 响度归一探测失败原因（[loudnessSupport] 为 unsupported 时有值）。
+  final String? loudnessProbeReason;
+
   /// 最近一次下发是否失败（用于界面提示「设置未生效」）。
   final bool applyFailed;
 
   bool get supported => support == EqualizerSupport.supported;
   bool get probed => support != EqualizerSupport.unknown;
+
+  /// 响度归一滤镜是否可用。
+  bool get loudnessSupported => loudnessSupport == EqualizerSupport.supported;
+  bool get loudnessProbed => loudnessSupport != EqualizerSupport.unknown;
 
   /// 整条链是否真的在生效（开关打开 + 内核支持 + 有过非平坦增益）。
   bool get active => enabled && supported;
@@ -48,6 +60,9 @@ class EqualizerUiState {
     EqualizerSupport? support,
     String? probeReason,
     bool clearProbeReason = false,
+    EqualizerSupport? loudnessSupport,
+    String? loudnessProbeReason,
+    bool clearLoudnessProbeReason = false,
     bool? applyFailed,
   }) {
     return EqualizerUiState(
@@ -56,6 +71,10 @@ class EqualizerUiState {
       preset: clearPreset ? null : (preset ?? this.preset),
       support: support ?? this.support,
       probeReason: clearProbeReason ? null : (probeReason ?? this.probeReason),
+      loudnessSupport: loudnessSupport ?? this.loudnessSupport,
+      loudnessProbeReason: clearLoudnessProbeReason
+          ? null
+          : (loudnessProbeReason ?? this.loudnessProbeReason),
       applyFailed: applyFailed ?? this.applyFailed,
     );
   }
@@ -105,13 +124,39 @@ class EqualizerController extends Notifier<EqualizerUiState> {
   /// 惰性探测一次；已探测过就直接返回缓存结果。
   ///
   /// 不在启动路径上调用：探测要写 mpv 属性，用户可能永远不打开均衡器页面。
+  /// 均衡器与响度归一两个滤镜一起探测：它们共用同一条 `af` 链，下发前
+  /// 需要知道各自能不能用。
   Future<void> ensureProbed() async {
-    if (state.probed) return;
-    final result = await _backend.probe();
-    state = state.copyWith(support: result.support, probeReason: result.reason);
+    if (!state.probed) {
+      final result = await _backend.probe();
+      state = state.copyWith(
+        support: result.support,
+        probeReason: result.reason,
+      );
+    }
+    await ensureLoudnessProbed();
     // 刻意不在这里下发：探测会临时改 af 再恢复，而调用方（打开开关 / 启动
     // 恢复）本来就紧跟一次 _push(force: true)。在这里再下发一次会让每次
     // 打开均衡器都重建两次滤波图。
+  }
+
+  /// 单独探测响度归一（`dynaudnorm`）是否可用；同样只探一次。
+  ///
+  /// 播放设置页打开时就调用它：用户不必先打开均衡器页面才能知道响度
+  /// 归一能不能用，开关才能按探测结果置灰并给出原因。
+  Future<void> ensureLoudnessProbed() async {
+    if (state.loudnessProbed) return;
+    final result = await _backend.probeLoudness();
+    state = state.copyWith(
+      loudnessSupport: result.support,
+      loudnessProbeReason: result.reason,
+    );
+    // 内核缺 dynaudnorm 时，已保存的「开启」只是个空开关：关掉并落盘，
+    // 免得界面显示开着却永远不生效，用户也没法把它关回去。
+    if (result.support == EqualizerSupport.unsupported &&
+        ref.read(loudnessNormalizationProvider)) {
+      await ref.read(loudnessNormalizationProvider.notifier).set(false);
+    }
   }
 
   /// 打开/关闭均衡器。
@@ -228,7 +273,11 @@ class EqualizerController extends Notifier<EqualizerUiState> {
     if (!state.supported) return;
     // 响度归一与均衡器共用同一条 af 链：这里必须把它算进来，否则关掉均衡器
     // 时会连响度归一一起清掉，而用户并没有关它。
-    final normalize = ref.read(loudnessNormalizationProvider);
+    //
+    // 但只有 dynaudnorm 探测通过才拼进链里：缺滤镜时 mpv 会整条 af 写失败，
+    // 连均衡器也会一起没声。
+    final normalize =
+        ref.read(loudnessNormalizationProvider) && state.loudnessSupported;
     // 关闭时 gains 仍保留着用户上次的配置（下次打开要恢复），但**不能**
     // 下发——否则「关掉均衡器」在听感上毫无变化。这里按 enabled 折算成平坦。
     final gains = state.enabled ? state.gains : const <double>[];

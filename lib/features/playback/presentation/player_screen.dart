@@ -1,14 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/settings/theme_mode.dart';
+import '../../../shared/share/share_actions.dart';
 import '../../../shared/ui/motion.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/widgets.dart';
+import '../../plugins/compat/media_adapter.dart';
 import '../../plugins/presentation/track_more.dart';
 import '../application/player_actions.dart';
+import '../application/player_fullscreen.dart';
 import '../domain/playback_output.dart';
 import '../domain/play_mode.dart';
 import 'desktop_player_layout.dart';
@@ -39,6 +44,32 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   /// 是否处于「隐藏封面、歌词铺满」模式（点歌词区切换）。
   bool _lyricFullscreen = false;
 
+  /// 全屏控制器与当前全屏状态（字段值跟随监听，dispose 时不碰 ref）。
+  late final PlayerFullscreenController _fullscreen;
+  late final ProviderSubscription<bool> _fullscreenSub;
+  bool _fullscreenOn = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _fullscreen = ref.read(playerFullscreenProvider.notifier);
+    _fullscreenOn = ref.read(playerFullscreenProvider);
+    _fullscreenSub = ref.listenManual<bool>(playerFullscreenProvider, (
+      _,
+      next,
+    ) {
+      _fullscreenOn = next;
+    });
+  }
+
+  @override
+  void dispose() {
+    _fullscreenSub.close();
+    // 退出播放页时还原全屏：否则主窗口会留在全屏状态。
+    if (_fullscreenOn) unawaited(_fullscreen.exit());
+    super.dispose();
+  }
+
   void _toggleLyricFullscreen() {
     setState(() => _lyricFullscreen = !_lyricFullscreen);
   }
@@ -67,6 +98,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     final title = item.title.isEmpty ? '未知歌曲' : item.title;
     final artist = item.artist;
     final quality = ref.watch(audioQualityProvider).label;
+    final fullscreen = ref.watch(playerFullscreenProvider);
 
     // 桌面端（宽屏）用「左封面 + 右歌词 + 底部控制条」的横向布局。
     if (context.band == WidthBand.md || context.band == WidthBand.lg) {
@@ -110,7 +142,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                 final lyricFlex = short ? 3 : 2;
                 return Column(
                   children: [
-                    // 顶部栏：左侧收起，右侧更多（刷新链接 / 音量）。
+                    // 顶部栏：左侧收起，右侧全屏/分享/更多。
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
@@ -123,20 +155,51 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                             size: 30,
                           ),
                         ),
-                        IconButton(
-                          tooltip: '更多',
-                          onPressed: () => showMoreSheet(
-                            context,
-                            ref,
-                            player: player,
-                            stage: stage,
-                            nowPlaying: item,
-                          ),
-                          icon: const Icon(
-                            Icons.more_horiz_rounded,
-                            color: AppOverlay.onMediaHigh,
-                            size: 28,
-                          ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              tooltip: fullscreen ? '退出全屏' : '全屏',
+                              onPressed: () => ref
+                                  .read(playerFullscreenProvider.notifier)
+                                  .toggle(),
+                              icon: Icon(
+                                fullscreen
+                                    ? Icons.fullscreen_exit_rounded
+                                    : Icons.fullscreen_rounded,
+                                color: AppOverlay.onMediaHigh,
+                                size: 26,
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: '分享',
+                              onPressed: () => shareTrack(
+                                context,
+                                item,
+                                link: shareLinkOfTrack(item),
+                              ),
+                              icon: const Icon(
+                                Icons.share_rounded,
+                                color: AppOverlay.onMediaHigh,
+                                size: 24,
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: '更多',
+                              onPressed: () => showMoreSheet(
+                                context,
+                                ref,
+                                player: player,
+                                stage: stage,
+                                nowPlaying: item,
+                              ),
+                              icon: const Icon(
+                                Icons.more_horiz_rounded,
+                                color: AppOverlay.onMediaHigh,
+                                size: 28,
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),

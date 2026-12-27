@@ -6,6 +6,7 @@ import '../../../shared/models/comment.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/models/track_source.dart';
 import '../../../shared/paging/paged_controller.dart';
+import '../../../shared/share/share_actions.dart';
 import '../../../shared/ui/duration_fmt.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/adaptive_dialog.dart';
@@ -63,8 +64,8 @@ class TrackMoreButton extends ConsumerWidget {
 
 /// 曲目右键 / 长按菜单（规范 §5.1）：移动端底部弹层、桌面端跟随指针。
 ///
-/// 菜单项固定为「播放 / 下一首播放 / 加入歌单 / 查看专辑 / 查看歌手」，专辑与歌手项只在
-/// 曲目带有对应 id 时出现。
+/// 菜单项固定为「播放 / 下一首播放 / 加入歌单 / 评分 / 下载 / 分享 /
+/// 查看专辑 / 查看歌手」，专辑与歌手项只在曲目带有对应 id 时出现。
 void showTrackContextMenu(
   BuildContext context,
   WidgetRef ref,
@@ -102,6 +103,11 @@ void showTrackContextMenu(
         label: '下载',
         icon: Icons.download_rounded,
         onTap: () => showDownloadQualitySheet(context, ref, [item]),
+      ),
+      AppMenuItem(
+        label: '分享',
+        icon: Icons.share_rounded,
+        onTap: () => shareTrack(context, item, link: shareLinkOfTrack(item)),
       ),
       if (album != null)
         AppMenuItem(

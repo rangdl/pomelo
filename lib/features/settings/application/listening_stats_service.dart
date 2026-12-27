@@ -59,6 +59,44 @@ Future<ListeningStatsReport> buildListeningStatsReport(
   );
 }
 
+/// 时长展示：秒 → 「X 小时 Y 分」/「Y 分 Z 秒」/「Z 秒」。
+String formatStatsDuration(int seconds) {
+  final h = seconds ~/ 3600;
+  final m = (seconds % 3600) ~/ 60;
+  final s = seconds % 60;
+  if (h > 0) return '$h 小时 $m 分';
+  if (m > 0) return '$m 分 $s 秒';
+  return '$s 秒';
+}
+
+/// 听歌统计的分享摘要文本：概览 + 最常听前几首。
+///
+/// 纯函数，方便单测；不包含任何个人身份信息。
+String buildListeningStatsShareText(
+  ListeningStatsReport report, {
+  required int days,
+  int topCount = 5,
+}) {
+  final lines = <String>[
+    '柚子音乐 · 听歌统计（最近 $days 天）',
+    '累计时长：${formatStatsDuration(report.totalSeconds)}',
+    '有效播放：${report.totalPlays} 次',
+  ];
+  final top = report.top.take(topCount).toList();
+  if (top.isNotEmpty) {
+    lines.add('最常听：');
+    for (var i = 0; i < top.length; i++) {
+      final item = top[i];
+      final rawTitle = item.track.title.trim();
+      final title = rawTitle.isEmpty ? '未知' : rawTitle;
+      final artist = item.track.artist.trim();
+      final name = artist.isEmpty ? title : '$title - $artist';
+      lines.add('${i + 1}. $name（${item.total.plays} 次）');
+    }
+  }
+  return lines.join('\n');
+}
+
 /// 统计页数据；打开页面时读一次。
 final listeningStatsReportProvider = FutureProvider.autoDispose
     .family<ListeningStatsReport, int>((ref, days) async {

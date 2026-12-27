@@ -7,19 +7,27 @@ import 'package:pomelo/features/playback/application/equalizer_controller.dart';
 import 'package:pomelo/features/playback/data/equalizer_backend.dart';
 import 'package:pomelo/shared/models/equalizer.dart';
 import 'package:pomelo/shared/settings/equalizer.dart';
+import 'package:pomelo/shared/settings/loudness_normalization.dart';
 import 'package:pomelo/shared/settings/settings_store.dart';
 
 /// 记录调用的假后端。
 class FakeBackend implements EqualizerBackend {
-  FakeBackend({this.support = true, this.applyOk = true});
+  FakeBackend({
+    this.support = true,
+    this.applyOk = true,
+    this.loudnessSupport = true,
+  });
 
   bool support;
   bool applyOk;
+  bool loudnessSupport;
 
   int probeCount = 0;
+  int loudnessProbeCount = 0;
   int applyCount = 0;
   int clearCount = 0;
   final List<List<double>> applied = [];
+  final List<bool> appliedNormalize = [];
 
   @override
   Future<EqualizerProbeResult> probe() async {
@@ -30,12 +38,21 @@ class FakeBackend implements EqualizerBackend {
   }
 
   @override
+  Future<EqualizerProbeResult> probeLoudness() async {
+    loudnessProbeCount++;
+    return loudnessSupport
+        ? const EqualizerProbeResult.supported()
+        : const EqualizerProbeResult.unsupported('假后端缺 dynaudnorm');
+  }
+
+  @override
   Future<bool> apply(
     List<double> gains, {
     bool normalizeLoudness = false,
   }) async {
     applyCount++;
     applied.add(List<double>.from(gains));
+    appliedNormalize.add(normalizeLoudness);
     return applyOk;
   }
 
@@ -278,5 +295,55 @@ void main() {
     await ctrl.reapplyAfterPlayerReady();
     expect(backend.probeCount, 0);
     expect(backend.applyCount, 0);
+  });
+
+  test('响度归一探测：只探一次，结果记在状态里', () async {
+    final c = makeContainer();
+    final ctrl = c.read(equalizerControllerProvider.notifier);
+    await ctrl.ensureLoudnessProbed();
+    await ctrl.ensureLoudnessProbed();
+    final s = c.read(equalizerControllerProvider);
+    expect(backend.loudnessProbeCount, 1);
+    expect(s.loudnessProbed, isTrue);
+    expect(s.loudnessSupported, isTrue);
+    // 单独探响度不应顺带探均衡器。
+    expect(backend.probeCount, 0);
+  });
+
+  test('dynaudnorm 不可用：记录原因，并关掉已保存的开启状态', () async {
+    backend.loudnessSupport = false;
+    final c = makeContainer();
+    // 模拟「设置已落盘为开启」（旧版本 / 别的设备写进去的）。
+    await c.read(loudnessNormalizationProvider.notifier).set(true);
+    final ctrl = c.read(equalizerControllerProvider.notifier);
+    await ctrl.ensureLoudnessProbed();
+    final s = c.read(equalizerControllerProvider);
+    expect(s.loudnessSupported, isFalse);
+    expect(s.loudnessProbeReason, isNotNull);
+    expect(c.read(loudnessNormalizationProvider), isFalse);
+  });
+
+  test('dynaudnorm 不可用时即使开关被设为开启，也不拼进滤镜链', () async {
+    backend.loudnessSupport = false;
+    final c = makeContainer(
+      initial: const EqualizerConfig(
+        enabled: true,
+        gains: [3, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      ),
+    );
+    // 模拟「设置已落盘为开启」（旧版本 / 别的设备写进去的）。
+    await c.read(loudnessNormalizationProvider.notifier).set(true);
+    final ctrl = c.read(equalizerControllerProvider.notifier);
+    await ctrl.onLoudnessChanged();
+    expect(backend.appliedNormalize, isNotEmpty);
+    expect(backend.appliedNormalize.last, isFalse);
+  });
+
+  test('dynaudnorm 可用时，开启响度归一后下发带响度归一', () async {
+    final c = makeContainer();
+    final ctrl = c.read(equalizerControllerProvider.notifier);
+    await c.read(loudnessNormalizationProvider.notifier).set(true);
+    await ctrl.onLoudnessChanged();
+    expect(backend.appliedNormalize.last, isTrue);
   });
 }

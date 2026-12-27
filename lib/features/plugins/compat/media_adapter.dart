@@ -220,6 +220,23 @@ ArtistItem? artistFromTrack(Track track) {
   );
 }
 
+/// 曲目自带的分享链接（原始条目里的 `link` / `shareLink` / `shareUrl`）。
+///
+/// 只认 http(s) 的分享页链接，不拿 `url`：那是带签名与时效的音频直链，
+/// 分享出去很快失效，也会泄露请求参数。没有就返回空串，分享文本只带
+/// 标题与歌手。
+String shareLinkOfTrack(Track track) {
+  final raw = track.primarySource?.raw;
+  if (raw == null) return '';
+  final link = firstText(raw, const ['shareLink', 'link', 'shareUrl']);
+  if (link.isEmpty) return '';
+  final uri = Uri.tryParse(link);
+  if (uri == null || !(uri.scheme == 'http' || uri.scheme == 'https')) {
+    return '';
+  }
+  return link;
+}
+
 String? _firstRawId(
   Map raw,
   List<String> keys, {

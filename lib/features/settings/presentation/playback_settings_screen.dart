@@ -51,6 +51,20 @@ class _PlaybackSettingsScreenState
   void initState() {
     super.initState();
     _store = ref.read(settingsStoreProvider);
+    // 响度归一的滤镜可用性需要探测后才能决定开关是否可点：
+    // 只探 dynaudnorm，不动均衡器（均衡器页自己会探）。
+    //
+    // 探测要取播放器后端：某些只渲染本页 UI 的场景（如单测）没有真实
+    // 播放器，拿不到后端时忽略即可，开关保持可用。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(
+        ref
+            .read(equalizerControllerProvider.notifier)
+            .ensureLoudnessProbed()
+            .catchError((Object _) {}),
+      );
+    });
   }
 
   @override
@@ -210,13 +224,17 @@ class _PlaybackSettingsScreenState
                 SettingsItem(
                   icon: Icons.graphic_eq_rounded,
                   title: LoudnessNormalization.title,
-                  subtitle: LoudnessNormalization.subtitle,
+                  subtitle: _loudnessSubtitle(equalizer),
                   showChevron: false,
                   trailing: Switch(
                     value: loudnessOn,
-                    onChanged: (v) => _setLoudness(ref, v),
+                    onChanged: loudnessDisabled(equalizer)
+                        ? null
+                        : (v) => _setLoudness(ref, v),
                   ),
-                  onTap: () => _setLoudness(ref, !loudnessOn),
+                  onTap: loudnessDisabled(equalizer)
+                      ? null
+                      : () => _setLoudness(ref, !loudnessOn),
                 ),
                 // 0–10 档 → 行内步进器（0 = 失败即暂停）。
                 StepperSettingItem(
@@ -311,13 +329,41 @@ class _PlaybackSettingsScreenState
     return '自定义';
   }
 
+  /// 响度归一开关是否禁用：探测完成且内核缺 dynaudnorm 时。
+  bool loudnessDisabled(EqualizerUiState state) =>
+      state.loudnessProbed && !state.loudnessSupported;
+
+  /// 响度归一副标题：不可用时把原因写清楚，而不是只置灰。
+  String _loudnessSubtitle(EqualizerUiState state) {
+    if (!loudnessDisabled(state)) return LoudnessNormalization.subtitle;
+    final reason = state.loudnessProbeReason;
+    return reason == null || reason.isEmpty
+        ? '当前设备不支持响度归一'
+        : '当前设备不支持响度归一（$reason）';
+  }
+
   /// 切换响度归一，并立即把新的 af 链下发到播放器。
   ///
   /// 落盘与下发是两件事：只改设置不下发的话，用户要等下一次切歌才听到效果，
   /// 会以为开关没生效。
   Future<void> _setLoudness(WidgetRef ref, bool value) async {
+    final ctrl = ref.read(equalizerControllerProvider.notifier);
+    if (value) {
+      // 打开前先确保探测过：内核缺滤镜时直接拒绝并提示，
+      // 不让用户看到一个「开着但没用」的开关。
+      try {
+        await ctrl.ensureLoudnessProbed();
+      } catch (_) {
+        // 拿不到播放器后端时不做判断，保持开关可点。
+      }
+      final state = ref.read(equalizerControllerProvider);
+      if (state.loudnessProbed && !state.loudnessSupported) {
+        TopToast.warning('当前设备不支持响度归一');
+        return;
+      }
+    }
     await ref.read(loudnessNormalizationProvider.notifier).set(value);
-    await ref.read(equalizerControllerProvider.notifier).onLoudnessChanged();
+    await ctrl.onLoudnessChanged();
   }
 
   Future<void> _pickSleep() async {

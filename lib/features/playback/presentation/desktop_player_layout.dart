@@ -2,12 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/models/track.dart';
+import '../../../shared/share/share_actions.dart';
 import '../../../shared/ui/motion.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
+import '../../plugins/compat/media_adapter.dart';
 import '../../plugins/presentation/track_more.dart';
 import '../application/player_actions.dart';
+import '../application/player_fullscreen.dart';
 import '../domain/playback_output.dart';
 import '../domain/play_mode.dart';
 import 'lyric_controls.dart';
@@ -134,6 +137,7 @@ class _DesktopPlayerLayoutState extends ConsumerState<DesktopPlayerLayout> {
   @override
   Widget build(BuildContext context) {
     final sleepAt = ref.watch(sleepTimerProvider);
+    final fullscreen = ref.watch(playerFullscreenProvider);
 
     // 浮层画在本页 Stack 的最上层：位置由按钮上的 LayerLink 决定，
     // 不依赖 Navigator 的 Overlay（见字段注释）。
@@ -184,6 +188,31 @@ class _DesktopPlayerLayoutState extends ConsumerState<DesktopPlayerLayout> {
                             color: AppOverlay.onMediaHigh,
                             size: 26,
                           ),
+                  ),
+                  IconButton(
+                    tooltip: '分享',
+                    onPressed: () => shareTrack(
+                      context,
+                      widget.item,
+                      link: shareLinkOfTrack(widget.item),
+                    ),
+                    icon: const Icon(
+                      Icons.share_rounded,
+                      color: AppOverlay.onMediaHigh,
+                      size: 24,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: fullscreen ? '退出全屏' : '全屏',
+                    onPressed: () =>
+                        ref.read(playerFullscreenProvider.notifier).toggle(),
+                    icon: Icon(
+                      fullscreen
+                          ? Icons.fullscreen_exit_rounded
+                          : Icons.fullscreen_rounded,
+                      color: AppOverlay.onMediaHigh,
+                      size: 26,
+                    ),
                   ),
                 ],
               ),

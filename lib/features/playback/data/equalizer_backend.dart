@@ -2,41 +2,24 @@ import 'package:media_kit/media_kit.dart';
 
 import '../../../shared/logging/app_logger.dart';
 import '../../../shared/models/equalizer.dart';
+import 'audio_filter_probe.dart';
 
-/// 均衡器可用性探测结果。
-enum EqualizerSupport {
-  /// 尚未探测。
-  unknown,
-
-  /// 当前播放内核支持均衡器。
-  supported,
-
-  /// 当前播放内核不支持（滤镜缺失、平台后端不是 libmpv 等）。
-  unsupported,
-}
-
-/// 探测失败的原因，用于设置页提示与日志。
-class EqualizerProbeResult {
-  const EqualizerProbeResult(this.support, {this.reason});
-
-  const EqualizerProbeResult.supported() : this(EqualizerSupport.supported);
-
-  const EqualizerProbeResult.unsupported(String reason)
-    : this(EqualizerSupport.unsupported, reason: reason);
-
-  final EqualizerSupport support;
-  final String? reason;
-
-  bool get isSupported => support == EqualizerSupport.supported;
-}
+export 'audio_filter_probe.dart';
 
 /// 把「一组增益」下发到 mpv 的 `af` 属性。
 ///
 /// 抽象成接口是为了让上层控制器可单测：真机验证不了的部分（mpv 属性读写）
 /// 不进入单测，单测用假实现覆盖状态机与防抖逻辑。
 abstract interface class EqualizerBackend {
-  /// 探测当前平台是否支持。实现必须无副作用（探测后恢复原状）。
+  /// 探测当前平台是否支持均衡器（`equalizer` 滤镜）。
+  /// 实现必须无副作用（探测后恢复原状）。
   Future<EqualizerProbeResult> probe();
+
+  /// 探测当前平台是否支持响度归一（`dynaudnorm` 滤镜）。
+  ///
+  /// 与 [probe] 分开探测：两个滤镜来自不同的 ffmpeg 模块，libmpv 的精简
+  /// 构建可能带其中一个而不带另一个。实现同样必须无副作用。
+  Future<EqualizerProbeResult> probeLoudness();
 
   /// 下发增益。返回 true 表示写入后读回校验通过。
   ///
@@ -69,53 +52,57 @@ class MpvEqualizerBackend implements EqualizerBackend {
 
   @override
   Future<EqualizerProbeResult> probe() async {
+    // 探针使用一个几乎不可闻的增益，避免探测瞬间被听出来。
+    // 用 1kHz 是因为它必然存在于所有 10 段配置里。
+    return _probeFilter(
+      probeAf: 'lavfi=[equalizer=f=1000:t=q:w=1:g=0.1]',
+      missingReason: '播放内核未编译均衡器滤镜，或该平台不支持',
+      logMessage: '均衡器探测：写入后读回未变化',
+    );
+  }
+
+  @override
+  Future<EqualizerProbeResult> probeLoudness() async {
+    // 探针直接用真实的 dynaudnorm 参数：参数本身合法，缺滤镜时写入不生效。
+    return _probeFilter(
+      probeAf: 'lavfi=[$kLoudnessNormFilter]',
+      missingReason: '播放内核未编译响度归一滤镜（dynaudnorm），或该平台不支持',
+      logMessage: '响度归一探测：写入后读回未变化',
+    );
+  }
+
+  Future<EqualizerProbeResult> _probeFilter({
+    required String probeAf,
+    required String missingReason,
+    required String logMessage,
+  }) async {
     final native = _native;
     if (native == null) {
       return const EqualizerProbeResult.unsupported('当前平台不是 libmpv 后端');
     }
 
-    final String before;
-    try {
-      before = await native.getProperty('af');
-    } catch (e) {
-      return EqualizerProbeResult.unsupported('读取音频滤镜失败：${describeError(e)}');
-    }
-
-    // 探针使用一个几乎不可闻的增益，避免探测瞬间被听出来。
-    // 用 1kHz 是因为它必然存在于所有 10 段配置里。
-    const probeAf = 'lavfi=[equalizer=f=1000:t=q:w=1:g=0.1]';
-
-    try {
-      await native.setProperty('af', probeAf);
-      final after = await native.getProperty('af');
-      // mpv 会把 af 规范化成自己的表示，不能直接字符串相等。判据是
-      // 「读回来非空，且已经不是原来的值」——写失败时 af 保持原值。
-      final wrote = after.isNotEmpty && after != before;
-      if (!wrote) {
-        // 诊断线索：libmpv 缺少 equalizer 滤镜时会打这条日志。
+    var before = '';
+    final result = await probeAudioFilter(
+      readAf: () async {
+        final value = await native.getProperty('af');
+        before = value;
+        return value;
+      },
+      writeAf: (af) => native.setProperty('af', af),
+      probeAf: probeAf,
+      missingReason: missingReason,
+      onReadBackUnchanged: (b, after) {
+        // 诊断线索：libmpv 缺少对应滤镜时会打这条日志。
         AppLogger.instance.debug(
           LogModule.playback,
-          '均衡器探测：写入后读回未变化',
-          fields: {
-            'before': elide(before, max: 80),
-            'after': elide(after, max: 80),
-          },
+          logMessage,
+          fields: {'before': elide(b, max: 80), 'after': elide(after, max: 80)},
         );
-        return const EqualizerProbeResult.unsupported('播放内核未编译均衡器滤镜，或该平台不支持');
-      }
-      _lastApplied = probeAf;
-      return const EqualizerProbeResult.supported();
-    } catch (e) {
-      return EqualizerProbeResult.unsupported('写入音频滤镜失败：${describeError(e)}');
-    } finally {
-      // 无论成败都尽量把 af 恢复原状：探测本身不能改变听感。
-      try {
-        await native.setProperty('af', before);
-        _lastApplied = before;
-      } catch (_) {
-        // 恢复失败也不该让探测结果变成异常。
-      }
-    }
+      },
+    );
+    // 探测的 finally 已把 af 恢复成 before（恢复失败也不影响结论）。
+    _lastApplied = before;
+    return result;
   }
 
   @override
