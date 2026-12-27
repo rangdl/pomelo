@@ -319,6 +319,16 @@ struct Engine
         return nullptr;
     }
 
+#ifdef _WIN32
+    // CreateThread 要求 DWORD WINAPI(LPVOID)，与 pthread 的 void*(void*) 签名不同，
+    // 这里做一层薄适配，线程体仍复用 threadEntry。
+    static DWORD WINAPI win32ThreadEntry(LPVOID arg)
+    {
+        threadEntry(arg);
+        return 0;
+    }
+#endif
+
     static int interruptHandler(JSRuntime *rt, void *opaque)
     {
         (void)rt;
@@ -1215,13 +1225,13 @@ extern "C"
 
 #ifdef _WIN32
         SIZE_T stackBytes = engine->stackSize;
-        HANDLE handle = CreateThread(nullptr, stackBytes, &Engine::threadEntry,
+        HANDLE handle = CreateThread(nullptr, stackBytes, &Engine::win32ThreadEntry,
                                      engine.get(), STACK_SIZE_PARAM_IS_A_RESERVATION,
                                      nullptr);
         if (!handle && stackBytes > 8 * 1024 * 1024)
         {
             engine->stackSize = 8 * 1024 * 1024;
-            handle = CreateThread(nullptr, engine->stackSize, &Engine::threadEntry,
+            handle = CreateThread(nullptr, engine->stackSize, &Engine::win32ThreadEntry,
                                   engine.get(), STACK_SIZE_PARAM_IS_A_RESERVATION,
                                   nullptr);
         }
