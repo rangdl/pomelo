@@ -8,7 +8,8 @@ import 'package:path_provider_platform_interface/path_provider_platform_interfac
 import 'package:pomelo/features/dlna/application/dlna_cast_controller.dart';
 import 'package:pomelo/features/dlna/application/dlna_renderer_target.dart';
 import 'package:pomelo/features/dlna/domain/dlna_device.dart';
-import 'package:pomelo/features/dlna/data/av_transport_client.dart' show DlnaTransportState;
+import 'package:pomelo/features/dlna/data/av_transport_client.dart'
+    show DlnaTransportState;
 import 'package:pomelo/features/playback/application/playback_orchestrator.dart';
 import 'package:pomelo/features/playback/application/player_actions.dart';
 import 'package:pomelo/features/playback/application/source_plan.dart';
@@ -69,16 +70,16 @@ class _FakeRenderer {
         return _envelope(
           action,
           '<CurrentTransportState>$transportState</CurrentTransportState>'
-              '<CurrentTransportStatus>OK</CurrentTransportStatus>'
-              '<CurrentSpeed>1</CurrentSpeed>',
+          '<CurrentTransportStatus>OK</CurrentTransportStatus>'
+          '<CurrentSpeed>1</CurrentSpeed>',
         );
       case 'GetPositionInfo':
         return _envelope(
           action,
           '<Track>1</Track>'
-              '<TrackDuration>0:03:00</TrackDuration>'
-              '<RelTime>${_fmt(position)}</RelTime>'
-              '<AbsTime>${_fmt(position)}</AbsTime>',
+          '<TrackDuration>0:03:00</TrackDuration>'
+          '<RelTime>${_fmt(position)}</RelTime>'
+          '<AbsTime>${_fmt(position)}</AbsTime>',
         );
       case 'GetVolume':
         return _envelope(
@@ -144,7 +145,6 @@ Track _pluginTrack({
   ],
 );
 
-
 class _AlwaysOnline extends NetworkStatusNotifier {
   @override
   NetworkStatus build() => NetworkStatus.onlineStatus;
@@ -181,8 +181,7 @@ class _FakeHost implements PlaybackHost {
   @override
   Stream<bool> get bufferingStream => const Stream.empty();
   @override
-  Stream<PlaybackCompleted> get playbackCompletedStream =>
-      const Stream.empty();
+  Stream<PlaybackCompleted> get playbackCompletedStream => const Stream.empty();
   @override
   Stream<void> get advancedStream => const Stream.empty();
   @override
@@ -194,8 +193,9 @@ class _FakeHost implements PlaybackHost {
   @override
   void clearSeekExpectation() {}
   @override
-  Future<bool> waitUntilReady({Duration timeout = const Duration(seconds: 8)}) async =>
-      true;
+  Future<bool> waitUntilReady({
+    Duration timeout = const Duration(seconds: 8),
+  }) async => true;
   @override
   void updateQueueIndex(int index) {}
   @override
@@ -345,15 +345,8 @@ void main() {
     expect(setUri.body, contains(lanBase));
     expect(setUri.body, contains('/media?type=track'));
     expect(setUri.body, contains('晴天'));
-    expect(
-      setUri.body,
-      contains('/media?type=cover'),
-      reason: '封面应转成局域网代理地址',
-    );
-    expect(
-      renderer.requests.any((r) => r.action == 'Play'),
-      isTrue,
-    );
+    expect(setUri.body, contains('/media?type=cover'), reason: '封面应转成局域网代理地址');
+    expect(renderer.requests.any((r) => r.action == 'Play'), isTrue);
 
     // 轮询到渲染器音量后写入状态。
     for (var i = 0; i < 20; i++) {
@@ -475,11 +468,8 @@ void main() {
               ),
               remoteMediaPlanner: (item, proxyPort) async {
                 if (proxyPort == null) return null;
-                return SourcePlanner(SourceResolver(ref)).buildLanMedia(
-                  item,
-                  proxy: proxyPort,
-                  quality: 'standard',
-                );
+                return SourcePlanner(SourceResolver(ref))
+                    .buildLanMedia(item, proxy: proxyPort, quality: 'standard');
               },
             );
             return PlayerActions(orchestrator);
@@ -503,12 +493,14 @@ void main() {
       expect(ok, isTrue);
       expect(host.calls, contains('stop'));
       expect(proxy.lanListening, isTrue);
-      expect(renderer.requests.any((r) => r.action == 'SetAVTransportURI'), isTrue);
+      expect(
+        renderer.requests.any((r) => r.action == 'SetAVTransportURI'),
+        isTrue,
+      );
 
       await orchestrated.read(dlnaCastProvider.notifier).stop();
       expect(proxy.lanListening, isFalse);
       expect(orchestrated.read(dlnaCastProvider).casting, isFalse);
     });
   });
-
 }

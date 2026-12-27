@@ -46,20 +46,20 @@ class _FakeRenderer {
         return _envelope(
           action,
           '<CurrentTransportState>$transportState</CurrentTransportState>'
-              '<CurrentTransportStatus>OK</CurrentTransportStatus>'
-              '<CurrentSpeed>1</CurrentSpeed>',
+          '<CurrentTransportStatus>OK</CurrentTransportStatus>'
+          '<CurrentSpeed>1</CurrentSpeed>',
         );
       case 'GetPositionInfo':
         return _envelope(
           action,
           '<Track>1</Track>'
-              '<TrackDuration>${formatUpnpDuration(duration)}</TrackDuration>'
-              '<TrackMetaData></TrackMetaData>'
-              '<TrackURI></TrackURI>'
-              '<RelTime>${formatUpnpDuration(position)}</RelTime>'
-              '<AbsTime>${formatUpnpDuration(position)}</AbsTime>'
-              '<RelCount>0</RelCount>'
-              '<AbsCount>0</AbsCount>',
+          '<TrackDuration>${formatUpnpDuration(duration)}</TrackDuration>'
+          '<TrackMetaData></TrackMetaData>'
+          '<TrackURI></TrackURI>'
+          '<RelTime>${formatUpnpDuration(position)}</RelTime>'
+          '<AbsTime>${formatUpnpDuration(position)}</AbsTime>'
+          '<RelCount>0</RelCount>'
+          '<AbsCount>0</AbsCount>',
         );
       case 'GetVolume':
         return _envelope(
@@ -72,7 +72,11 @@ class _FakeRenderer {
     }
   }
 
-  static String _envelope(String action, String inner, {String service = 'AVTransport'}) =>
+  static String _envelope(
+    String action,
+    String inner, {
+    String service = 'AVTransport',
+  }) =>
       '''<?xml version="1.0" encoding="utf-8"?>
 <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
   <s:Body>
@@ -155,7 +159,11 @@ void main() {
 
   test('pause/play/seek/stop 调用对应 SOAP 动作', () async {
     await target.open(
-      const PlaybackMedia(id: 't1', url: 'http://192.168.1.2:8080/a', title: 'A'),
+      const PlaybackMedia(
+        id: 't1',
+        url: 'http://192.168.1.2:8080/a',
+        title: 'A',
+      ),
     );
     renderer.requests.clear();
 
@@ -188,7 +196,11 @@ void main() {
     addTearDown(subAdv.cancel);
 
     await target.open(
-      const PlaybackMedia(id: 't1', url: 'http://192.168.1.2:8080/a', title: 'A'),
+      const PlaybackMedia(
+        id: 't1',
+        url: 'http://192.168.1.2:8080/a',
+        title: 'A',
+      ),
     );
     await Future<void>.delayed(const Duration(milliseconds: 180));
     expect(positions, contains(const Duration(seconds: 5)));
@@ -207,7 +219,11 @@ void main() {
     addTearDown(sub.cancel);
 
     await target.open(
-      const PlaybackMedia(id: 't1', url: 'http://192.168.1.2:8080/a', title: 'A'),
+      const PlaybackMedia(
+        id: 't1',
+        url: 'http://192.168.1.2:8080/a',
+        title: 'A',
+      ),
     );
     await Future<void>.delayed(const Duration(milliseconds: 100));
     renderer.position = const Duration(minutes: 3);
@@ -218,7 +234,11 @@ void main() {
     // 再次 open 后用户主动 stop，不应再发 completed。
     renderer.transportState = DlnaTransportState.playing;
     await target.open(
-      const PlaybackMedia(id: 't2', url: 'http://192.168.1.2:8080/b', title: 'B'),
+      const PlaybackMedia(
+        id: 't2',
+        url: 'http://192.168.1.2:8080/b',
+        title: 'B',
+      ),
     );
     await Future<void>.delayed(const Duration(milliseconds: 100));
     final before = completed.length;

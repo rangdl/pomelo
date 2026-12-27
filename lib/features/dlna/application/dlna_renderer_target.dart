@@ -81,7 +81,8 @@ class DlnaRendererTarget implements PlaybackTarget, RemoteVolumeControl {
       StreamController<bool>.broadcast();
   final StreamController<PlaybackCompleted> _completedCtrl =
       StreamController<PlaybackCompleted>.broadcast();
-  final StreamController<void> _advancedCtrl = StreamController<void>.broadcast();
+  final StreamController<void> _advancedCtrl =
+      StreamController<void>.broadcast();
 
   Timer? _pollTimer;
   Timer? _renewTimer;
@@ -291,7 +292,9 @@ class DlnaRendererTarget implements PlaybackTarget, RemoteVolumeControl {
     final gena = _gena ??= GenaClient();
     try {
       final address = await _localAddressResolver();
-      await gena.startCallbackServer(address: address ?? InternetAddress.anyIPv4);
+      await gena.startCallbackServer(
+        address: address ?? InternetAddress.anyIPv4,
+      );
       final info = await gena.subscribe(eventSubUrl: eventSubUrl);
       _genaSid = info.sid;
       _genaSub = gena.notifications?.listen(_onGenaNotify);

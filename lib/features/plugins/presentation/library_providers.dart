@@ -128,8 +128,5 @@ final fileSourceListProvider = FutureProvider<List<FileSourceRow>>((ref) {
 /// 文件源扫描器（扫描时使用统一入库管线）。
 final fileScannerProvider = FutureProvider<FileScanner>((ref) async {
   final repo = await ref.watch(trackLibraryRepositoryProvider.future);
-  return FileScanner(
-    db: ref.watch(libraryDatabaseProvider),
-    repository: repo,
-  );
+  return FileScanner(db: ref.watch(libraryDatabaseProvider), repository: repo);
 });
