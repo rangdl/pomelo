@@ -7,11 +7,13 @@ library;
 /// 本地库曲目排序方式。
 ///
 /// 标题排序走 `tracks.title_sort_key`（当前为归一化标题，拼音排序后续再补）。
+/// 评分排序读 `track_user_state.rating`，未评分排在最后。
 enum LocalTrackSort {
   title('标题'),
   artist('歌手'),
   album('专辑'),
-  addedAt('加入时间');
+  addedAt('加入时间'),
+  rating('评分');
 
   const LocalTrackSort(this.label);
 

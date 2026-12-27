@@ -123,4 +123,22 @@ void main() {
 
     expect(await repo.lovedTrackIds(), [4, 1, 3, 2]);
   });
+
+  test('setRating 拒绝越界评分（1–5 或 null）', () async {
+    await seedTrack(1);
+    await expectLater(repo.setRating(1, 0), throwsArgumentError);
+    await expectLater(repo.setRating(1, 6), throwsArgumentError);
+    expect(await repo.get(1), isNull);
+  });
+
+  test('allRatings 返回全部已评分曲目，未评分与已清除的不在结果里', () async {
+    await seedTrack(1);
+    await seedTrack(2);
+    await seedTrack(3);
+    await repo.setRating(1, 5);
+    await repo.setRating(2, 2);
+    await repo.setRating(3, 4);
+    await repo.setRating(3, null);
+    expect(await repo.allRatings(), {1: 5, 2: 2});
+  });
 }

@@ -173,4 +173,59 @@ void main() {
     expect((await repo.listLyrics(trackId)).map((r) => r.id), [b]);
     expect((await repo.activeLyric(trackId))?.id, b);
   });
+
+  test('按曲偏移：写入当前生效歌词行的 offset_ms、读取与更新互不重复建行', () async {
+    final trackId = await seedTrack(1);
+    final id = await repo.saveLyric(
+      trackId,
+      format: 'lrc',
+      content: '[00:00.00]晴天',
+      source: 'manual',
+    );
+    expect(await repo.activeOffsetMs(trackId), 0);
+
+    await repo.setActiveOffsetMs(trackId, 320);
+    expect(await repo.activeOffsetMs(trackId), 320);
+    expect((await repo.activeLyric(trackId))?.offsetMs, 320);
+    expect(await repo.listLyrics(trackId), hasLength(1));
+
+    await repo.setActiveOffsetMs(trackId, -150);
+    expect(await repo.activeOffsetMs(trackId), -150);
+    expect((await repo.activeLyric(trackId))?.id, id);
+    expect(await repo.listLyrics(trackId), hasLength(1));
+  });
+
+  test('无歌词行时保存按曲偏移：插入占位行，真实歌词保存后沿用偏移', () async {
+    final trackId = await seedTrack(1);
+    await repo.setActiveOffsetMs(trackId, 450);
+
+    final placeholder = (await repo.activeLyric(trackId))!;
+    expect(placeholder.source, LyricRepository.offsetPlaceholderSource);
+    expect(placeholder.content, isEmpty);
+    expect(placeholder.offsetMs, 450);
+    expect(await repo.activeOffsetMs(trackId), 450);
+
+    final id = await repo.saveLyric(
+      trackId,
+      format: 'lrc',
+      content: '[00:00.00]七里香',
+      source: 'manual',
+    );
+    final active = (await repo.activeLyric(trackId))!;
+    expect(active.id, id);
+    expect(active.offsetMs, 450, reason: '真实歌词生效时应沿用占位行的按曲偏移');
+    expect(await repo.activeOffsetMs(trackId), 450);
+    expect(await repo.listLyrics(trackId), hasLength(2));
+    expect((await repo.listLyrics(trackId)).first.id, placeholder.id);
+  });
+
+  test('按曲偏移互不影响：不同曲目各自保存', () async {
+    final t1 = await seedTrack(1);
+    final t2 = await seedTrack(2);
+    await repo.setActiveOffsetMs(t1, 100);
+    await repo.setActiveOffsetMs(t2, -200);
+    expect(await repo.activeOffsetMs(t1), 100);
+    expect(await repo.activeOffsetMs(t2), -200);
+    expect(await repo.activeOffsetMs(999), 0);
+  });
 }

@@ -297,6 +297,9 @@ class TrackLibraryRepository {
         'album_title COLLATE NOCASE ASC, t.disc_no ASC, t.track_no ASC,'
             ' t.title_sort_key ASC, t.id ASC',
       LocalTrackSort.addedAt => 'added_at DESC, t.id DESC',
+      LocalTrackSort.rating =>
+        'CASE WHEN s.rating IS NULL THEN 1 ELSE 0 END, s.rating DESC,'
+            ' t.title_sort_key ASC, t.id ASC',
     };
     final rows = await _db
         .customSelect(
@@ -305,6 +308,7 @@ class TrackLibraryRepository {
           ' $_albumTitleSql AS album_title,'
           ' $_localAddedAtSql AS added_at'
           ' FROM tracks t'
+          ' LEFT JOIN track_user_state s ON s.track_id = t.id'
           ' WHERE ${where.join(' AND ')}'
           ' ORDER BY $orderBy'
           ' LIMIT ? OFFSET ?',

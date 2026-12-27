@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
-import '../../../shared/settings/lyric_offset.dart';
 import '../../../shared/ui/motion.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
@@ -352,7 +351,7 @@ class _MiniSubtitleLine extends ConsumerWidget {
     if (busy) return _plain(stage.label);
     final lines = ref.watch(lyricLinesProvider).value ?? const <LyricLine>[];
     if (lines.isEmpty) return _plain(stage.label);
-    final offsetMs = ref.watch(lyricOffsetProvider);
+    final offsetMs = ref.watch(effectiveLyricOffsetProvider);
     return StreamBuilder<Duration>(
       stream: positionStream,
       builder: (context, posSnap) {

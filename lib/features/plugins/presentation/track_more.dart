@@ -14,6 +14,7 @@ import '../../../shared/widgets/cover_image.dart';
 import '../../../shared/widgets/paged_view.dart';
 import '../../download/presentation/download_actions.dart';
 import '../../library/presentation/playlist_picker.dart';
+import '../../library/presentation/track_rating.dart';
 import '../../playback/application/player_actions.dart';
 import '../application/plugin_content_service.dart';
 import '../compat/media_adapter.dart';
@@ -91,6 +92,11 @@ void showTrackContextMenu(
         label: '加入歌单',
         icon: Icons.playlist_add_rounded,
         onTap: () => showAddToPlaylistSheet(context, ref, item),
+      ),
+      AppMenuItem(
+        label: '评分',
+        icon: Icons.star_outline_rounded,
+        onTap: () => showTrackRatingSheet(context, item),
       ),
       AppMenuItem(
         label: '下载',

@@ -15,6 +15,7 @@ import '../../../shared/settings/loudness_normalization.dart';
 import '../../../shared/settings/lyric_offset.dart';
 import '../../plugins/application/plugin_content_service.dart';
 import '../../plugins/presentation/library_providers.dart';
+import '../../library/presentation/library_data_providers.dart';
 import '../application/equalizer_controller.dart';
 import '../data/audio_player_service.dart';
 import '../data/lrc_parser.dart';
@@ -760,7 +761,7 @@ final lockScreenLyricSyncProvider = Provider<void>((ref) {
     final active = LrcParser.activeIndex(
       lines,
       pos,
-      offset: Duration(milliseconds: ref.read(lyricOffsetProvider)),
+      offset: Duration(milliseconds: ref.read(effectiveLyricOffsetProvider)),
     );
     if (active == lastActive) return;
     lastActive = active;
@@ -798,7 +799,7 @@ final lockScreenLyricSyncProvider = Provider<void>((ref) {
 
   // 偏移改变后当前行可能落到别的行上：清掉去重缓存再推一次，
   // 否则 `active == lastActive` 会直接返回，锁屏要等到下一次换行才更新。
-  ref.listen(lyricOffsetProvider, (_, _) {
+  ref.listen(effectiveLyricOffsetProvider, (_, _) {
     lastActive = -1;
     push(player.position);
   });
@@ -938,6 +939,30 @@ final lyricSecondaryAvailabilityProvider =
         ),
       );
     });
+
+/// 某曲当前生效歌词行上的按曲偏移（`lyrics.offset_ms`）；无歌词时 0。
+final trackLyricOffsetProvider = FutureProvider.family<int, int>((
+  ref,
+  trackId,
+) async {
+  return ref.watch(lyricRepositoryProvider).activeOffsetMs(trackId);
+});
+
+/// 当前播放曲目的按曲歌词偏移；没有在播曲目或曲目未入库时 0。
+final currentTrackLyricOffsetProvider = Provider<int>((ref) {
+  final trackId = ref.watch(nowPlayingProvider.select((t) => t?.id));
+  if (trackId == null) return 0;
+  return ref.watch(trackLyricOffsetProvider(trackId)).value ?? 0;
+});
+
+/// 实际生效的歌词偏移 = 全局偏移 + 当前曲目的按曲偏移。
+///
+/// 歌词高亮、迷你条歌词、锁屏歌词与 Windows 桌面歌词都只读这个值，
+/// 不再各自只读全局偏移。
+final effectiveLyricOffsetProvider = Provider<int>((ref) {
+  return ref.watch(lyricOffsetProvider) +
+      ref.watch(currentTrackLyricOffsetProvider);
+});
 
 /// 启动时把已保存的均衡器设置重新下发一次。
 ///

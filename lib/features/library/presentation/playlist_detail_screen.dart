@@ -16,8 +16,10 @@ import '../../playback/presentation/player_sheet.dart';
 import '../../plugins/presentation/track_list_view.dart' show CollectionHeader;
 import '../../plugins/presentation/track_more.dart';
 import '../data/database.dart';
+import '../domain/track_rating.dart';
 import 'playlist_picker.dart';
 import 'playlist_providers.dart';
+import 'track_rating_actions.dart';
 
 /// 歌单详情：播放 / 移除曲目 / 拖动排序，以及重命名、清空、删除歌单。
 class PlaylistDetailScreen extends ConsumerWidget {
@@ -157,14 +159,24 @@ class PlaylistDetailScreen extends ConsumerWidget {
   }
 }
 
-/// 歌单曲目列表：播放全部 / 随机播放 / 逐首移除 / 拖动排序。
-class _PlaylistTracks extends ConsumerWidget {
+/// 歌单曲目列表：播放全部 / 随机播放 / 逐首移除 / 拖动排序，
+/// 以及按评分查看排序（不改变歌单内保存的顺序）。
+class _PlaylistTracks extends ConsumerStatefulWidget {
   const _PlaylistTracks({required this.playlist});
 
   final PlaylistRow playlist;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_PlaylistTracks> createState() => _PlaylistTracksState();
+}
+
+class _PlaylistTracksState extends ConsumerState<_PlaylistTracks> {
+  bool _sortByRating = false;
+
+  PlaylistRow get playlist => widget.playlist;
+
+  @override
+  Widget build(BuildContext context) {
     final async = ref.watch(playlistTracksProvider(playlist.id));
     return async.when(
       loading: () => const Center(child: CircularProgressIndicator()),
@@ -181,14 +193,20 @@ class _PlaylistTracks extends ConsumerWidget {
           ),
         ],
       ),
-      data: (tracks) => _buildList(context, ref, tracks),
+      data: (tracks) => _buildList(context, tracks),
     );
   }
 
-  Widget _buildList(BuildContext context, WidgetRef ref, List<Track> tracks) {
+  Widget _buildList(BuildContext context, List<Track> tracks) {
     final playing = ref.watch(nowPlayingProvider);
     final scheme = Theme.of(context).colorScheme;
     final name = playlist.name.isEmpty ? '未命名歌单' : playlist.name;
+    final ratings = _sortByRating
+        ? ref.watch(trackRatingsProvider).value ?? const <int, int>{}
+        : const <int, int>{};
+    final visibleTracks = _sortByRating
+        ? sortTracksByRating(tracks, ratings)
+        : tracks;
     return ContentFrame(
       child: ListView(
         padding: EdgeInsets.fromLTRB(
@@ -210,98 +228,149 @@ class _PlaylistTracks extends ConsumerWidget {
               children: [
                 FilledButton.tonalIcon(
                   onPressed: () =>
-                      ref.read(playerActionsProvider).playAll(tracks),
+                      ref.read(playerActionsProvider).playAll(visibleTracks),
                   icon: const Icon(Icons.play_arrow_rounded, size: 20),
                   label: const Text('播放全部'),
                 ),
                 const SizedBox(width: AppSpacing.sm),
                 TextButton.icon(
-                  onPressed: () =>
-                      ref.read(playerActionsProvider).shufflePlay(tracks),
+                  onPressed: () => ref
+                      .read(playerActionsProvider)
+                      .shufflePlay(visibleTracks),
                   icon: const Icon(Icons.shuffle_rounded, size: 18),
                   label: const Text('随机播放'),
                 ),
                 const SizedBox(width: AppSpacing.sm),
                 TextButton.icon(
                   onPressed: () =>
-                      showDownloadQualitySheet(context, ref, tracks),
+                      showDownloadQualitySheet(context, ref, visibleTracks),
                   icon: const Icon(Icons.download_rounded, size: 18),
                   label: const Text('下载'),
                 ),
               ],
             ),
             const SizedBox(height: AppSpacing.sm),
+            Row(
+              children: [
+                Text(
+                  '排序',
+                  style: TextStyle(
+                    fontSize: AppText.compact,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                TextFilterButton(
+                  key: const ValueKey('playlist-sort-manual'),
+                  label: '歌单顺序',
+                  selected: !_sortByRating,
+                  onTap: () => setState(() => _sortByRating = false),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                TextFilterButton(
+                  key: const ValueKey('playlist-sort-rating'),
+                  label: '按评分',
+                  selected: _sortByRating,
+                  onTap: () => setState(() => _sortByRating = true),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.xs),
             Material(
               color:
                   Theme.of(context).cardTheme.color ??
                   scheme.surfaceContainerHigh,
               borderRadius: AppRadius.cardBorder,
               clipBehavior: Clip.antiAlias,
-              child: ReorderableListView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                buildDefaultDragHandles: false,
-                itemCount: tracks.length,
-                // onReorderItem 的 to 已是移除后的最终下标，与仓库层语义一致。
-                onReorderItem: (from, to) => ref
-                    .read(playlistActionsProvider)
-                    .reorder(playlist.id, from, to),
-                itemBuilder: (context, index) {
-                  final item = tracks[index];
-                  return TrackTile(
-                    key: ValueKey(item.id ?? item.identity),
-                    item: item,
-                    isPlaying: _isCurrent(item, playing),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
+              child: _sortByRating
+                  ? Column(
                       children: [
-                        IconButton(
-                          tooltip: '从歌单移除',
-                          icon: const Icon(
-                            Icons.remove_circle_outline_rounded,
-                            size: 20,
+                        for (final (index, item) in visibleTracks.indexed)
+                          _buildTile(
+                            context,
+                            item: item,
+                            index: index,
+                            playList: visibleTracks,
+                            playing: playing,
+                            dragIndex: null,
                           ),
-                          onPressed: () => _remove(ref, item),
-                        ),
-                        // 桌面端用鼠标也能直接拖动排序。
-                        ReorderableDragStartListener(
-                          index: index,
-                          child: const Padding(
-                            padding: EdgeInsets.only(left: AppSpacing.sm),
-                            child: Icon(Icons.drag_handle_rounded, size: 20),
-                          ),
-                        ),
                       ],
+                    )
+                  : ReorderableListView.builder(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      buildDefaultDragHandles: false,
+                      itemCount: visibleTracks.length,
+                      // onReorderItem 的 to 已是移除后的最终下标，与仓库层语义一致。
+                      onReorderItem: (from, to) => ref
+                          .read(playlistActionsProvider)
+                          .reorder(playlist.id, from, to),
+                      itemBuilder: (context, index) => _buildTile(
+                        context,
+                        item: visibleTracks[index],
+                        index: index,
+                        playList: visibleTracks,
+                        playing: playing,
+                        dragIndex: index,
+                      ),
                     ),
-                    onSecondaryTap: (details) => showTrackContextMenu(
-                      context,
-                      ref,
-                      item,
-                      position: details.globalPosition,
-                    ),
-                    onLongPress: () => showTrackContextMenu(context, ref, item),
-                    onTap: () async {
-                      try {
-                        await ref
-                            .read(playerActionsProvider)
-                            .playFromList(tracks, index);
-                        if (context.mounted &&
-                            ref.read(openPlayerOnPlayProvider)) {
-                          showPlayerSheet(context);
-                        }
-                      } catch (e) {
-                        if (context.mounted) {
-                          TopToast.error('播放失败: $e');
-                        }
-                      }
-                    },
-                  );
-                },
-              ),
             ),
           ],
         ],
       ),
+    );
+  }
+
+  Widget _buildTile(
+    BuildContext context, {
+    required Track item,
+    required int index,
+    required List<Track> playList,
+    required Track? playing,
+    required int? dragIndex,
+  }) {
+    return TrackTile(
+      key: ValueKey(item.id ?? item.identity),
+      item: item,
+      isPlaying: _isCurrent(item, playing),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            tooltip: '从歌单移除',
+            icon: const Icon(Icons.remove_circle_outline_rounded, size: 20),
+            onPressed: () => _remove(ref, item),
+          ),
+          if (dragIndex != null)
+            // 桌面端用鼠标也能直接拖动排序。
+            ReorderableDragStartListener(
+              index: dragIndex,
+              child: const Padding(
+                padding: EdgeInsets.only(left: AppSpacing.sm),
+                child: Icon(Icons.drag_handle_rounded, size: 20),
+              ),
+            ),
+        ],
+      ),
+      onSecondaryTap: (details) => showTrackContextMenu(
+        context,
+        ref,
+        item,
+        position: details.globalPosition,
+      ),
+      onLongPress: () => showTrackContextMenu(context, ref, item),
+      onTap: () async {
+        try {
+          await ref.read(playerActionsProvider).playFromList(playList, index);
+          if (context.mounted && ref.read(openPlayerOnPlayProvider)) {
+            showPlayerSheet(context);
+          }
+        } catch (e) {
+          if (context.mounted) {
+            TopToast.error('播放失败: $e');
+          }
+        }
+      },
     );
   }
 

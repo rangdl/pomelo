@@ -93,7 +93,12 @@ class UserStateRepository {
   }
 
   /// 设置评分；传 null 表示清除评分。行不存在时会创建。
+  ///
+  /// 评分取值 1–5；超出范围视为调用方错误，直接抛 [ArgumentError]。
   Future<void> setRating(int trackId, int? rating) async {
+    if (rating != null && (rating < 1 || rating > 5)) {
+      throw ArgumentError.value(rating, 'rating', '评分必须是 1–5 或 null');
+    }
     final now = _now();
     await _db.transaction(() async {
       final existing = await (_db.select(
@@ -160,5 +165,13 @@ class UserStateRepository {
         )
         .get();
     return [for (final r in rows) r.read<int>('track_id')];
+  }
+
+  /// 全部已评分曲目的评分（未评分的不在结果里）。
+  Future<Map<int, int>> allRatings() async {
+    final rows = await (_db.select(
+      _db.trackUserState,
+    )..where((s) => s.rating.isNotNull())).get();
+    return {for (final r in rows) r.trackId: r.rating!};
   }
 }

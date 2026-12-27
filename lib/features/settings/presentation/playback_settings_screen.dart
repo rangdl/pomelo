@@ -16,11 +16,14 @@ import '../../../shared/settings/playback_resilience.dart';
 import '../../../shared/settings/theme_mode.dart';
 import '../../../shared/settings/tls_policy.dart';
 import '../../../shared/settings/settings_store.dart';
+import '../../../shared/models/track.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
+import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../../playback/application/equalizer_controller.dart';
 import '../../playback/data/audio_player_service.dart';
+import '../../playback/presentation/lyric_offset_actions.dart';
 import '../../playback/presentation/playback_providers.dart';
 
 /// 播放设置：音质、音量、速度、睡眠定时器、播放行为。
@@ -84,6 +87,8 @@ class _PlaybackSettingsScreenState
     final lockLyricMode = ref.watch(lockScreenLyricModeProvider);
     final lyricAlign = ref.watch(lyricAlignmentProvider);
     final lyricOffset = ref.watch(lyricOffsetProvider);
+    final nowPlaying = ref.watch(nowPlayingProvider);
+    final trackOffset = ref.watch(currentTrackLyricOffsetProvider);
     final failureLimit = ref.watch(consecutiveFailureLimitProvider);
     final tlsPolicy = ref.watch(tlsPolicyProvider);
     final equalizer = ref.watch(equalizerControllerProvider);
@@ -241,6 +246,10 @@ class _PlaybackSettingsScreenState
                 StepperSettingItem(
                   icon: Icons.av_timer_rounded,
                   title: '歌词时间偏移',
+                  subtitle: nowPlaying == null
+                      ? '全局偏移；在播曲目叠加「仅本曲」偏移'
+                      : '全局偏移 · 当前实际生效 '
+                            '${LyricOffset.label(lyricOffset + trackOffset)}',
                   value: lyricOffset.toDouble(),
                   min: LyricOffset.minMs.toDouble(),
                   max: LyricOffset.maxMs.toDouble(),
@@ -248,6 +257,15 @@ class _PlaybackSettingsScreenState
                   labelOf: (v) => LyricOffset.label(v.round()),
                   onChanged: (v) =>
                       ref.read(lyricOffsetProvider.notifier).set(v.round()),
+                ),
+                // 按曲偏移：只作用于当前曲目，保存到 DB 的 lyrics.offset_ms，
+                // 播放时与上面的全局偏移叠加生效。
+                _TrackLyricOffsetRow(
+                  key: ValueKey(
+                    'track-lyric-offset-${nowPlaying?.id ?? ''}-'
+                    '${nowPlaying?.identity ?? ''}-${nowPlaying?.title ?? ''}',
+                  ),
+                  item: nowPlaying,
                 ),
                 // 仅 iOS：控制中心 / 锁屏媒体卡是否显示歌词及所在位置。
                 // 3 个选项 → 点击轮询，不再弹层。
@@ -350,6 +368,112 @@ class _PlaybackSettingsScreenState
     // 看秒数跳动，但最后 1 分钟需要知道还剩多久。
     if (minutes <= 1) return '约 $seconds 秒后暂停';
     return '约 $minutes 分钟后暂停';
+  }
+}
+
+/// 「仅本曲」歌词偏移行：只在当前正在播放的曲目上生效。
+///
+/// 写入 DB `lyrics.offset_ms`，连续点按按 300ms 防抖合并，离开页面时把
+/// 最后一档写掉，避免调完立刻返回丢失。
+class _TrackLyricOffsetRow extends ConsumerStatefulWidget {
+  const _TrackLyricOffsetRow({super.key, required this.item});
+
+  final Track? item;
+
+  @override
+  ConsumerState<_TrackLyricOffsetRow> createState() =>
+      _TrackLyricOffsetRowState();
+}
+
+class _TrackLyricOffsetRowState extends ConsumerState<_TrackLyricOffsetRow> {
+  static const Duration _saveDebounce = Duration(milliseconds: 300);
+
+  late final TrackLyricOffsetActions _actions;
+  double? _local;
+  Timer? _timer;
+  Track? _pendingItem;
+  int? _pendingValue;
+  int _writeSerial = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _actions = ref.read(trackLyricOffsetActionsProvider);
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    final item = _pendingItem;
+    final value = _pendingValue;
+    if (item != null && value != null) {
+      unawaited(_actions.set(item, value).catchError((Object _) {}));
+    }
+    super.dispose();
+  }
+
+  void _onChanged(Track item, double value) {
+    setState(() => _local = value);
+    _pendingItem = item;
+    _pendingValue = value.round();
+    _timer?.cancel();
+    _timer = Timer(_saveDebounce, _flush);
+  }
+
+  void _flush() {
+    _timer?.cancel();
+    _timer = null;
+    final item = _pendingItem;
+    final value = _pendingValue;
+    _pendingItem = null;
+    _pendingValue = null;
+    if (item == null || value == null) return;
+    final serial = ++_writeSerial;
+    unawaited(
+      _actions.set(item, value).catchError((Object error) {
+        if (!mounted || serial != _writeSerial) return;
+        setState(() => _local = null);
+        TopToast.error('保存本曲偏移失败：$error');
+      }),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final item = widget.item;
+    final trackId = item?.id;
+    if (trackId != null) {
+      ref.listen(trackLyricOffsetProvider(trackId), (_, next) {
+        final persisted = next.value;
+        if (!mounted || persisted == null) return;
+        if (_local != null && _local!.round() == persisted) {
+          setState(() => _local = null);
+        }
+      });
+    }
+    final persisted = trackId == null
+        ? 0
+        : (ref.watch(trackLyricOffsetProvider(trackId)).value ?? 0);
+    final current = _local ?? persisted.toDouble();
+    final title = item?.title.trim() ?? '';
+    return StepperSettingItem(
+      icon: Icons.music_note_rounded,
+      title: '仅本曲',
+      subtitle: item == null
+          ? '当前没有播放中的曲目'
+          : '仅对「${title.isEmpty ? '未知曲目' : title}」生效，与全局偏移叠加',
+      value: current,
+      min: LyricOffset.minMs.toDouble(),
+      max: LyricOffset.maxMs.toDouble(),
+      step: LyricOffset.stepMs.toDouble(),
+      enabled: item != null,
+      labelOf: (v) => LyricOffset.label(v.round()),
+      onChanged: (v) {
+        final playing = item;
+        if (playing == null) return;
+        _onChanged(playing, v);
+      },
+    );
   }
 }
 
