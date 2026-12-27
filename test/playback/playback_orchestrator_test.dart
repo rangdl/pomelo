@@ -834,6 +834,58 @@ void main() {
       expect(bound, isNull);
       expect(castOrch.isCastingRemote, isFalse);
     });
+
+    test('投送态 togglePlay 按远端真实状态发 pause，不再重复发 Play', () async {
+      final item = track();
+      final remote = _FakeRemoteTarget()..playing = true;
+      final castOrch = PlaybackOrchestrator(
+        ref: container.read(Provider((ref) => ref)),
+        host: host,
+        proxy: proxy,
+        resolver: SourceResolver(container.read(Provider((ref) => ref))),
+        remoteTargetFactory: (key) async => remote,
+        remoteMediaPlanner: (item, proxy) async => PlaybackMedia(
+          id: item.identity,
+          url: 'http://192.168.1.10:1/stream/${item.identity}',
+          title: item.title,
+        ),
+      );
+      addTearDown(castOrch.dispose);
+
+      await castOrch.castToRemote('remote-1', item: item);
+      // 投送后本地引擎已停止，host.playing 恒为 false；远端正在播放。
+      container.read(playbackIntentProvider.notifier).clear();
+      remote.calls.clear();
+      await castOrch.togglePlay();
+
+      expect(remote.calls, ['pause']);
+    });
+
+    test('系统媒体控制暂停/播放在投送态转发到远端', () async {
+      final item = track();
+      final remote = _FakeRemoteTarget();
+      final castOrch = PlaybackOrchestrator(
+        ref: container.read(Provider((ref) => ref)),
+        host: host,
+        proxy: proxy,
+        resolver: SourceResolver(container.read(Provider((ref) => ref))),
+        remoteTargetFactory: (key) async => remote,
+        remoteMediaPlanner: (item, proxy) async => PlaybackMedia(
+          id: item.identity,
+          url: 'http://192.168.1.10:1/stream/${item.identity}',
+          title: item.title,
+        ),
+      );
+      addTearDown(castOrch.dispose);
+
+      expect(await castOrch.handleSystemTransport(false), isFalse);
+
+      await castOrch.castToRemote('remote-1', item: item);
+      remote.calls.clear();
+      expect(await castOrch.handleSystemTransport(false), isTrue);
+      expect(await castOrch.handleSystemTransport(true), isTrue);
+      expect(remote.calls, ['pause', 'play']);
+    });
   });
 
   group('未入库曲目切换来源', () {

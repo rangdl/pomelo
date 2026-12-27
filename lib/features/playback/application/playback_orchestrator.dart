@@ -156,7 +156,12 @@ class PlaybackOrchestrator {
 
     // 以「用户看到的状态」为准：点击后图标已乐观切换，不能被播放器尚未
     // 更新的真实状态误判成同向重复点击。
-    final displayedPlaying = ref.read(playbackIntentProvider) ?? host.playing;
+    //
+    // 投送时本地引擎已被停掉（`host.playing` 恒为 false），真实状态必须读
+    // 活动的远端目标，否则点暂停会被判成「未播放」而再发一次 Play。
+    final displayedPlaying =
+        ref.read(playbackIntentProvider) ??
+        (_activeTarget?.playing ?? host.playing);
 
     // 暂停：图标立即切回，真实暂停在后台完成。
     if (displayedPlaying) {
@@ -655,6 +660,21 @@ class PlaybackOrchestrator {
   }
 
   int _remoteGeneration = 0;
+
+  /// 系统媒体控制（通知栏 / 锁屏 / 媒体键）触发播放/暂停时调用。
+  ///
+  /// 投送远端时本地引擎已停止，必须把命令转发给远端目标并返回 true；
+  /// 未投送时返回 false，由本地引擎按原路径处理。
+  Future<bool> handleSystemTransport(bool play) async {
+    final remote = _activeTarget;
+    if (remote == null) return false;
+    if (play) {
+      await remote.play();
+    } else {
+      await remote.pause();
+    }
+    return true;
+  }
 
   Future<void> _pauseActive() async {
     final remote = _activeTarget;

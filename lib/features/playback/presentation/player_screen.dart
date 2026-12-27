@@ -254,6 +254,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                           ),
                           child: LyricScrollView(
                             positionStream: player.positionStream,
+                            playingStream: player.playingStream,
+                            playing: player.playing,
+                            bufferingStream: player.bufferingStream,
+                            buffering: player.buffering,
                             // 歌词全屏时可自由滚动；封面可见时不接竖动手势，
                             // 把下滑留给外层关闭页面。
                             scrollable: _lyricFullscreen,

@@ -323,8 +323,12 @@ class PlaybackIntentNotifier extends Notifier<bool?> {
         state = null;
         return;
       }
-      // 投送远端时没有本地 loadedId 可参考，直接以远端真实状态为准。
-      if (output.isRemote) return;
+      // 投送远端时没有本地 loadedId 可参考：真实状态已由远端目标接管，
+      // 乐观意图不能残留（否则会一直盖住远端真实状态）。
+      if (output.isRemote) {
+        state = null;
+        return;
+      }
       // 切歌途中会短暂出现 playing=false，此时引擎里仍是旧曲，不能误清；
       // 只有引擎里已无加载媒体（stop）才把乐观态交还。
       String? loadedId;

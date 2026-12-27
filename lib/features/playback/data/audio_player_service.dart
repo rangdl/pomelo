@@ -229,6 +229,12 @@ class AudioPlayerService extends BaseAudioHandler
   /// 编排层的 `togglePlay()`，需要这个同步回调刷新代理登记。
   void Function()? onBeforePlay;
 
+  /// 系统媒体控制（通知栏 / 锁屏 / 媒体键）触发播放/暂停前调用。
+  ///
+  /// 返回 true 表示已由远端投送目标处理，跳过本地引擎；未投送时返回
+  /// false，本地引擎照常执行。
+  Future<bool> Function(bool play)? onTransportCommand;
+
   /// 收到播放完成事件（用于自动下一首）。保留旧接口以兼容调用点。
   void onCompleted(void Function() callback) =>
       onPlaybackCompleted = (_) => callback();
@@ -275,10 +281,18 @@ class AudioPlayerService extends BaseAudioHandler
   }) => _openMedia(url, headers: headers, meta: meta, start: start, end: end);
 
   @override
-  Future<void> play() => _play();
+  Future<void> play() async {
+    final handler = onTransportCommand;
+    if (handler != null && await handler(true)) return;
+    await _play();
+  }
 
   @override
-  Future<void> pause() => _pause();
+  Future<void> pause() async {
+    final handler = onTransportCommand;
+    if (handler != null && await handler(false)) return;
+    await _pause();
+  }
 
   @override
   Future<void> stop() async {

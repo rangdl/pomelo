@@ -1,10 +1,14 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../../../shared/ui/tokens.dart';
 import '../data/lrc_parser.dart';
 import '../domain/lyric_sweep.dart';
+import '../domain/lyric_sweep_clock.dart';
 
 /// 逐字扫光歌词行。
 ///
@@ -19,7 +23,13 @@ import '../domain/lyric_sweep.dart';
 ///    渐变中间两个停点就是光带前后边缘。
 ///
 /// 这样效果与 md3Music 一致：字是「渐亮」而不是「跳变」。
-class LyricSweepLine extends StatelessWidget {
+///
+/// **本地时钟插值**：位置事件频率远低于帧率（mpv 的 `time-pos` 约 1s 一条，
+/// DLNA 投送是 1s 轮询）。若光带完全跟着事件走，一秒钟只动一下，看起来就是
+/// 一顿一顿的。这里在 [playing] 为 true 时用 [Ticker] 按帧推算
+/// `pos = 基准位置 + 经过时间`，位置事件只用来校准基准（seek / 暂停恢复 /
+/// 换行时重置）。
+class LyricSweepLine extends StatefulWidget {
   const LyricSweepLine({
     super.key,
     required this.line,
@@ -28,6 +38,7 @@ class LyricSweepLine extends StatelessWidget {
     this.textAlign = TextAlign.center,
     this.sungColor = AppOverlay.onMediaHigh,
     this.unsungColor = AppOverlay.onMediaDisabled,
+    this.playing = false,
   });
 
   /// 逐字时间轴已经解析好的行。
@@ -43,39 +54,137 @@ class LyricSweepLine extends StatelessWidget {
   final Color sungColor;
   final Color unsungColor;
 
+  /// 是否正在推进播放；true 时在两次位置事件之间用本地 Ticker 插值。
+  final bool playing;
+
+  @override
+  State<LyricSweepLine> createState() => _LyricSweepLineState();
+}
+
+class _LyricSweepLineState extends State<LyricSweepLine>
+    with SingleTickerProviderStateMixin {
+  late final Ticker _ticker;
+
+  /// 当前显示位置：由 Ticker 每帧推进，驱动 [CustomPaint] 重绘而不重建组件。
+  late final ValueNotifier<Duration> _position;
+
+  late final LyricSweepClock _clock;
+  bool _ticking = false;
+
+  /// 排版缓存：文本 / 样式 / 可用宽度 / 对齐方式不变时跨位置事件复用。
+  _LineLayout? _layout;
+  String? _layoutKey;
+
+  @override
+  void initState() {
+    super.initState();
+    _clock = LyricSweepClock()..sync(widget.position);
+    _position = ValueNotifier<Duration>(widget.position);
+    _ticker = createTicker(_onTick);
+    if (widget.playing) _startTicker();
+  }
+
+  @override
+  void didUpdateWidget(covariant LyricSweepLine oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.position != oldWidget.position) {
+      _syncPosition(widget.position);
+    }
+    if (widget.playing != oldWidget.playing) {
+      if (widget.playing) {
+        _startTicker();
+      } else {
+        _stopTicker();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    _position.dispose();
+    super.dispose();
+  }
+
+  void _startTicker() {
+    if (_ticking) return;
+    _ticking = true;
+    // Ticker 重新 start 后 elapsed 从 0 开始，时钟基准也要一起归零。
+    _clock.start();
+    _ticker.start();
+  }
+
+  void _stopTicker() {
+    if (!_ticking) return;
+    _ticking = false;
+    _ticker.stop();
+    _clock.stop();
+    _position.value = _clock.position;
+  }
+
+  void _onTick(Duration elapsed) {
+    if (!_ticking) return;
+    _clock.tick(elapsed);
+    final next = _clock.position;
+    if (_position.value != next) _position.value = next;
+  }
+
+  /// 用一条位置事件校准基准（seek / 暂停恢复 / 换行等大跳时重置）。
+  void _syncPosition(Duration position) {
+    if (position < Duration.zero) return;
+    _clock.sync(position);
+    final next = _clock.position;
+    if (_position.value != next) _position.value = next;
+  }
+
+  _LineLayout? _ensureLayout(double maxWidth) {
+    final style = widget.style;
+    final key =
+        '${widget.line.text}|$maxWidth|${style.fontSize}|${style.height}|'
+        '${style.fontWeight}|${style.letterSpacing}|${widget.textAlign}';
+    if (_layoutKey == key && _layout != null) return _layout;
+    _layoutKey = key;
+    _layout = _LineLayout.build(
+      line: widget.line,
+      style: style,
+      maxWidth: maxWidth,
+      textAlign: widget.textAlign,
+    );
+    return _layout;
+  }
+
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
         // 用 TextPainter 先量出这一行的实际宽度，再按对齐方式把它放进
         // 可用宽度里。CustomPaint 默认铺满约束，不这样对齐的话整行会贴左。
-        final measure = TextPainter(
-          text: TextSpan(text: line.text, style: style),
-          textDirection: TextDirection.ltr,
-          textAlign: textAlign,
-          maxLines: null,
-        )..layout(maxWidth: constraints.maxWidth);
-        final size = Size(
-          math.min(measure.size.width, constraints.maxWidth),
-          measure.size.height,
-        );
+        final layout = _ensureLayout(constraints.maxWidth);
+        final size = layout?.size ?? _measureFallback(constraints.maxWidth);
         return Align(
-          alignment: textAlign == TextAlign.left
+          alignment: widget.textAlign == TextAlign.left
               ? Alignment.centerLeft
-              : textAlign == TextAlign.right
+              : widget.textAlign == TextAlign.right
               ? Alignment.centerRight
               : Alignment.center,
           child: SizedBox(
             width: size.width,
             height: size.height,
-            child: CustomPaint(
-              painter: _SweepPainter(
-                line: line,
-                position: position,
-                style: style,
-                textAlign: textAlign,
-                sungColor: sungColor,
-                unsungColor: unsungColor,
+            // 扫光每帧重绘只影响这一行，不让整页跟着重绘。
+            child: RepaintBoundary(
+              child: CustomPaint(
+                painter: layout == null
+                    ? null
+                    : _SweepPainter(
+                        line: widget.line,
+                        position: widget.position,
+                        positionListenable: _position,
+                        layout: layout,
+                        style: widget.style,
+                        textAlign: widget.textAlign,
+                        sungColor: widget.sungColor,
+                        unsungColor: widget.unsungColor,
+                      ),
               ),
             ),
           ),
@@ -83,37 +192,50 @@ class LyricSweepLine extends StatelessWidget {
       },
     );
   }
+
+  Size _measureFallback(double maxWidth) {
+    final measure = TextPainter(
+      text: TextSpan(text: widget.line.text, style: widget.style),
+      textDirection: TextDirection.ltr,
+      textAlign: widget.textAlign,
+      maxLines: null,
+    )..layout(maxWidth: maxWidth);
+    return Size(math.min(measure.size.width, maxWidth), measure.size.height);
+  }
 }
 
 class _SweepPainter extends CustomPainter {
   _SweepPainter({
     required this.line,
     required this.position,
+    required this.positionListenable,
+    required this.layout,
     required this.style,
     required this.textAlign,
     required this.sungColor,
     required this.unsungColor,
-  });
+  }) : super(repaint: positionListenable);
 
   final LyricLine line;
+
+  /// 构建时的位置快照（用于 [shouldRepaint] 判定）。
   final Duration position;
+
+  /// 逐帧推进的位置；变化时直接触发重绘，不重建 widget。
+  final ValueListenable<Duration> positionListenable;
+
+  /// 排版结果由 State 缓存后传入，跨位置事件 / 跨 painter 复用。
+  final _LineLayout layout;
+
   final TextStyle style;
   final TextAlign textAlign;
   final Color sungColor;
   final Color unsungColor;
 
-  /// 排版与区间测量结果，同一个字号下可以复用。
-  ///
-  /// 每帧重新 layout 会让滚动时明显掉帧——`TextPainter.layout` 不便宜，
-  /// 而且这里每行都要调一次 `getBoxesForSelection`。
-  _LineLayout? _layout;
-  String? _layoutKey;
-
   @override
   void paint(Canvas canvas, Size size) {
     if (size.width <= 0 || line.words.isEmpty) return;
-    final layout = _ensureLayout(size.width);
-    if (layout == null) return;
+    final position = positionListenable.value;
 
     final words = line.words;
     // 找当前正在唱的字与字内进度。
@@ -178,8 +300,9 @@ class _SweepPainter extends CustomPainter {
     final front = layout.sweepPath.frontX(phase, feather: feather);
 
     // 整行铺渐变：白色字形 + modulate 上色。
+    final rect = Offset.zero & layout.size;
     final ramp = sweepRampFor(
-      rect: Offset.zero & layout.size,
+      rect: rect,
       front: front,
       feather: feather,
       active: sungColor,
@@ -192,19 +315,38 @@ class _SweepPainter extends CustomPainter {
       return;
     }
 
+    // 把 4 停渐变等价成「过渡区间内的一段 active→inactive 线性渐变 +
+    // 两侧 clamp」：过渡宽度在字内不变，shader 可以缓存复用，不必每帧
+    // 重新创建。
+    final start = ramp.stops[1] * layout.size.width;
+    final end = ramp.stops[2] * layout.size.width;
+    final transitionWidth = end - start;
+    if (transitionWidth <= 0) {
+      _drawSolid(canvas, layout, sungColor);
+      return;
+    }
+    final shader = layout.shaderFor(
+      width: transitionWidth,
+      height: layout.size.height,
+      active: sungColor,
+      inactive: unsungColor,
+    );
+
     // 先画白色字形，再用渐变 modulate 着色。
     // saveLayer 是必需的不然 modulate 会作用到已经画好的背景上。
-    canvas.saveLayer(Offset.zero & layout.size, Paint());
-    final whitePainter = layout.whitePainter;
-    whitePainter.paint(canvas, Offset.zero);
+    canvas.saveLayer(rect, Paint());
+    layout.whitePainter.paint(canvas, Offset.zero);
 
     final shaderPaint = Paint()
       ..blendMode = BlendMode.modulate
-      ..shader = LinearGradient(
-        colors: ramp.colors,
-        stops: ramp.stops,
-      ).createShader(Offset.zero & layout.size);
-    canvas.drawRect(Offset.zero & layout.size, shaderPaint);
+      ..shader = shader;
+    canvas.save();
+    canvas.translate(start, 0);
+    canvas.drawRect(
+      Rect.fromLTWH(-start, 0, layout.size.width, layout.size.height),
+      shaderPaint,
+    );
+    canvas.restore();
     canvas.restore();
   }
 
@@ -247,39 +389,25 @@ class _SweepPainter extends CustomPainter {
     return line.words[last].time + _durationOf(last);
   }
 
-  _LineLayout? _ensureLayout(double maxWidth) {
-    final key =
-        '${line.text}|$maxWidth|${style.fontSize}|${style.height}|$textAlign';
-    if (_layoutKey == key && _layout != null) return _layout;
-    final layout = _LineLayout.build(
-      line: line,
-      style: style,
-      maxWidth: maxWidth,
-      textAlign: textAlign,
-    );
-    _layoutKey = key;
-    _layout = layout;
-    return layout;
-  }
-
   @override
   bool shouldRepaint(covariant _SweepPainter oldDelegate) {
     return oldDelegate.position != position ||
         oldDelegate.line != line ||
+        oldDelegate.layout != layout ||
         oldDelegate.style != style ||
+        oldDelegate.textAlign != textAlign ||
         oldDelegate.sungColor != sungColor ||
         oldDelegate.unsungColor != unsungColor;
   }
 }
 
-/// 一行的排版结果：文字尺寸、每字墨迹区间、扫光路径。
+/// 一行的排版结果：文字尺寸、每字墨迹区间、扫光路径、着色器缓存。
 class _LineLayout {
   _LineLayout._({
     required this.size,
     required this.whitePainter,
     required this.inkSpans,
     required this.sweepPath,
-    required this.fallbackColor,
   });
 
   final Size size;
@@ -292,17 +420,19 @@ class _LineLayout {
 
   final LyricSweepPath sweepPath;
 
-  /// 单色绘制时退回用的颜色（字本身在这里是无色的）。
-  final Color fallbackColor;
-
   /// 单色 painter 缓存：`color -> painter`。
   ///
   /// 单色路径每帧都要用，不缓存的话每次 `paint` 都会重新 layout 一遍。
   final Map<int, TextPainter> _solids = {};
 
+  /// 扫光渐变 shader 缓存。
+  ///
+  /// 过渡区间宽度在同一个字内保持不变，逐帧只是平移起点，所以按
+  /// `(宽度, 高度, 颜色)` 缓存后每帧直接复用，不再新建 LinearGradient。
+  final Map<(double, double, int, int), ui.Shader> _shaders = {};
+
   /// 按指定颜色缓存一个 painter。
   ///
-  /// 单色路径每帧都要用，不缓存的话每次 `paint` 都会重新 layout 一遍。
   /// 注意 `TextStyle` 里 `color` 与 `foreground` 互斥（`color` 只是
   /// `foreground` 的简写），同时给会触发断言，所以这里只设 `color`。
   TextPainter painterFor(Color color) {
@@ -321,6 +451,25 @@ class _LineLayout {
     )..layout(maxWidth: size.width);
     _solids[key] = painter;
     return painter;
+  }
+
+  ui.Shader shaderFor({
+    required double width,
+    required double height,
+    required Color active,
+    required Color inactive,
+  }) {
+    final key = (width, height, active.toARGB32(), inactive.toARGB32());
+    final cached = _shaders[key];
+    if (cached != null) return cached;
+    // 边缘几帧的过渡宽度会逐帧变化，避免缓存无限增长。
+    if (_shaders.length > 8) _shaders.clear();
+    final shader = LinearGradient(
+      colors: [active, inactive],
+      stops: const [0.0, 1.0],
+    ).createShader(Rect.fromLTWH(0, 0, width, height));
+    _shaders[key] = shader;
+    return shader;
   }
 
   static _LineLayout? build({
@@ -375,7 +524,6 @@ class _LineLayout {
       whitePainter: painter,
       inkSpans: spans,
       sweepPath: LyricSweepPath(spans),
-      fallbackColor: AppOverlay.onMediaHigh,
     );
   }
 }

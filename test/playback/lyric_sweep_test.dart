@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pomelo/features/playback/data/lrc_parser.dart';
 import 'package:pomelo/features/playback/domain/lyric_sweep.dart';
+import 'package:pomelo/features/playback/domain/lyric_sweep_clock.dart';
 import 'package:pomelo/features/playback/presentation/lyric_sweep_line.dart';
 
 /// 逐字扫光的纯算法。
@@ -231,7 +232,56 @@ void main() {
     });
   });
 
+  _clockTests();
   _renderTests();
+}
+
+/// 本地时钟：两次位置事件之间按帧推进。
+void _clockTests() {
+  group('LyricSweepClock：逐帧插值', () {
+    test('运行中按经过时间推进，不等位置事件', () {
+      final clock = LyricSweepClock()..sync(const Duration(seconds: 1));
+      clock.start();
+      clock.tick(const Duration(milliseconds: 16));
+      expect(clock.position, const Duration(milliseconds: 1016));
+      clock.tick(const Duration(milliseconds: 500));
+      expect(clock.position, const Duration(milliseconds: 1500));
+    });
+
+    test('小幅位置事件不回拨，大跳（seek）重置基准', () {
+      final clock = LyricSweepClock()..sync(const Duration(seconds: 1));
+      clock.start();
+      clock.tick(const Duration(milliseconds: 500));
+      // 事件比本地时钟晚 80ms：忽略，保持连续。
+      clock.sync(const Duration(milliseconds: 1420));
+      expect(clock.position, const Duration(milliseconds: 1500));
+      // seek 到 10s：大跳，重置基准。
+      clock.sync(const Duration(seconds: 10));
+      expect(clock.position, const Duration(seconds: 10));
+      clock.tick(const Duration(milliseconds: 1100));
+      expect(clock.position, const Duration(milliseconds: 10600));
+    });
+
+    test('暂停停止推进，恢复从冻结处继续', () {
+      final clock = LyricSweepClock()..sync(const Duration(seconds: 2));
+      clock.start();
+      clock.tick(const Duration(milliseconds: 400));
+      expect(clock.position, const Duration(milliseconds: 2400));
+      clock.stop();
+      clock.tick(const Duration(seconds: 5)); // 暂停期间不再推进
+      expect(clock.position, const Duration(milliseconds: 2400));
+      clock.start();
+      clock.tick(const Duration(milliseconds: 100));
+      expect(clock.position, const Duration(milliseconds: 2500));
+    });
+
+    test('未运行时的位置事件直接改基准（暂停中 seek）', () {
+      final clock = LyricSweepClock()..sync(const Duration(seconds: 1));
+      clock.sync(const Duration(seconds: 5));
+      expect(clock.position, const Duration(seconds: 5));
+      expect(clock.running, isFalse);
+    });
+  });
 }
 
 /// 渲染层：真的走了扫光路径，且渐变参数随播放位置变化。
@@ -314,5 +364,38 @@ void _renderTests() {
       isTrue,
       reason: '同类型 painter 之间也要判定需要重绘（位置变了）',
     );
+  });
+
+  testWidgets('playing 时 Ticker 推进，暂停后停止且可正常 settle', (tester) async {
+    final line = LrcParser.parseLines('[00:00.000]<00:00.000>一<00:01.000>二')
+        .single;
+
+    Widget build({required bool playing}) => MaterialApp(
+      home: Scaffold(
+        body: Center(
+          child: SizedBox(
+            width: 200,
+            height: 40,
+            child: LyricSweepLine(
+              line: line,
+              position: const Duration(milliseconds: 100),
+              style: const TextStyle(fontSize: 24, color: Colors.white),
+              playing: playing,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(build(playing: true));
+    await tester.pump(const Duration(milliseconds: 300));
+    // 切到暂停：Ticker 应停止，pumpAndSettle 不会因持续调度帧超时。
+    await tester.pumpWidget(build(playing: false));
+    await tester.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 1),
+    );
+    expect(find.byType(CustomPaint), findsWidgets);
   });
 }

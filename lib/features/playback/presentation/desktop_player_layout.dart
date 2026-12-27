@@ -331,6 +331,10 @@ class _DesktopPlayerLayoutState extends ConsumerState<DesktopPlayerLayout> {
                           Positioned.fill(
                             child: LyricScrollView(
                               positionStream: widget.player.positionStream,
+                              playingStream: widget.player.playingStream,
+                              playing: widget.player.playing,
+                              bufferingStream: widget.player.bufferingStream,
+                              buffering: widget.player.buffering,
                             ),
                           ),
                           Positioned(

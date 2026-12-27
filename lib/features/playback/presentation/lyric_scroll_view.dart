@@ -26,10 +26,22 @@ class LyricScrollView extends ConsumerStatefulWidget {
   const LyricScrollView({
     super.key,
     required this.positionStream,
+    this.playingStream,
+    this.playing = false,
+    this.bufferingStream,
+    this.buffering = false,
     this.scrollable = false,
   });
 
   final Stream<Duration> positionStream;
+
+  /// 播放/缓冲状态：逐字扫光据此决定是否用本地 Ticker 插值。
+  ///
+  /// 不传时按暂停处理（测试与只读展示保持原行为）。
+  final Stream<bool>? playingStream;
+  final bool playing;
+  final Stream<bool>? bufferingStream;
+  final bool buffering;
 
   /// 是否接受用户的竖向拖拽。
   ///
@@ -72,6 +84,16 @@ class LyricScrollViewState extends ConsumerState<LyricScrollView> {
   ///
   /// 折行结果随窗口宽度/字号变化，几何变了就得重新定位。
   LyricRowGeometry? _geometry;
+
+  /// 折行几何缓存：位置事件约 1s 一条，同一行内几何完全不变，没必要每次
+  /// 都对整首歌重新算一遍行数。按「歌词列表 + 宽度 + 当前行 + 显示模式」
+  /// 判定，只有这些变了才重算。
+  List<LyricLine>? _geometryLines;
+  double? _geometryWidth;
+  int? _geometryActive;
+  bool? _geometryShowTranslation;
+  bool? _geometryShowRomanization;
+  LyricRowGeometry? _geometryCache;
 
   @override
   void dispose() {
@@ -214,66 +236,83 @@ class LyricScrollViewState extends ConsumerState<LyricScrollView> {
             ),
           );
         }
-        return StreamBuilder<Duration>(
-          stream: widget.positionStream,
-          builder: (context, snap) {
-            final pos = snap.data ?? Duration.zero;
-            final active = LrcParser.activeIndex(
-              lines,
-              pos,
-              offset: Duration(milliseconds: offsetMs),
-            );
-            return LayoutBuilder(
-              builder: (context, constraints) {
-                final viewportHeight = constraints.maxHeight;
-                final geometry = _buildGeometry(
-                  lines,
-                  constraints.maxWidth,
-                  active,
-                  showTranslation: showTranslation,
-                  showRomanization: showRomanization,
-                );
-                _geometry = geometry;
-                _scrollToActive(active, viewportHeight);
-                final pad = _paddingFor(viewportHeight);
-                return NotificationListener<ScrollNotification>(
-                  onNotification: _onScroll,
-                  child: ListView.builder(
-                    controller: _controller,
-                    // 不可滚动时（封面可见）不接竖动手势：ListView 会把手势
-                    // 让给外层，「下拉关闭播放页」才生效。点击歌词行仍然有效。
-                    physics: widget.scrollable
-                        ? const ClampingScrollPhysics()
-                        : const NeverScrollableScrollPhysics(),
-                    padding: EdgeInsets.symmetric(vertical: pad),
-                    itemCount: lines.length,
-                    // 折行后每行高度不同，必须用 builder 给出各自高度；
-                    // 固定 itemExtent 会让长句被压扁或撑破。
-                    itemExtentBuilder: (index, _) => geometry.heightAt(index),
-                    itemBuilder: (context, i) {
-                      return _LyricRow(
-                        line: lines[i],
-                        active: i == active,
-                        // 逐字高亮只在当前行做：其它行的字级进度没有意义，
-                        // 而且每帧重建整屏的 Text.rich 会拖慢滚动。
-                        position: i == active
-                            ? pos - Duration(milliseconds: offsetMs)
-                            : null,
-                        align: align,
-                        geometry: geometry,
-                        index: i,
-                        showTranslation: showTranslation,
-                        showRomanization: showRomanization,
-                        onShowMenu: (position) => _showCopyMenu(
-                          index: i,
-                          position: position,
-                          lines: lines,
+        return StreamBuilder<bool>(
+          stream: widget.playingStream,
+          initialData: widget.playing,
+          builder: (context, playingSnap) {
+            return StreamBuilder<bool>(
+              stream: widget.bufferingStream,
+              initialData: widget.buffering,
+              builder: (context, bufferingSnap) {
+                final advancing =
+                    (playingSnap.data ?? false) &&
+                    !(bufferingSnap.data ?? false);
+                return StreamBuilder<Duration>(
+                  stream: widget.positionStream,
+                  builder: (context, snap) {
+                    final pos = snap.data ?? Duration.zero;
+                    final active = LrcParser.activeIndex(
+                      lines,
+                      pos,
+                      offset: Duration(milliseconds: offsetMs),
+                    );
+                    return LayoutBuilder(
+                      builder: (context, constraints) {
+                        final viewportHeight = constraints.maxHeight;
+                        final geometry = _geometryFor(
+                          lines,
+                          constraints.maxWidth,
+                          active,
                           showTranslation: showTranslation,
                           showRomanization: showRomanization,
-                        ),
-                      );
-                    },
-                  ),
+                        );
+                        _geometry = geometry;
+                        _scrollToActive(active, viewportHeight);
+                        final pad = _paddingFor(viewportHeight);
+                        return NotificationListener<ScrollNotification>(
+                          onNotification: _onScroll,
+                          child: ListView.builder(
+                            controller: _controller,
+                            // 不可滚动时（封面可见）不接竖动手势：ListView 会把手势
+                            // 让给外层，「下拉关闭播放页」才生效。点击歌词行仍然有效。
+                            physics: widget.scrollable
+                                ? const ClampingScrollPhysics()
+                                : const NeverScrollableScrollPhysics(),
+                            padding: EdgeInsets.symmetric(vertical: pad),
+                            itemCount: lines.length,
+                            // 折行后每行高度不同，必须用 builder 给出各自高度；
+                            // 固定 itemExtent 会让长句被压扁或撑破。
+                            itemExtentBuilder: (index, _) =>
+                                geometry.heightAt(index),
+                            itemBuilder: (context, i) {
+                              return _LyricRow(
+                                line: lines[i],
+                                active: i == active,
+                                // 逐字高亮只在当前行做：其它行的字级进度没有意义，
+                                // 而且每帧重建整屏的 Text.rich 会拖慢滚动。
+                                position: i == active
+                                    ? pos - Duration(milliseconds: offsetMs)
+                                    : null,
+                                playing: advancing,
+                                align: align,
+                                geometry: geometry,
+                                index: i,
+                                showTranslation: showTranslation,
+                                showRomanization: showRomanization,
+                                onShowMenu: (position) => _showCopyMenu(
+                                  index: i,
+                                  position: position,
+                                  lines: lines,
+                                  showTranslation: showTranslation,
+                                  showRomanization: showRomanization,
+                                ),
+                              );
+                            },
+                          ),
+                        );
+                      },
+                    );
+                  },
                 );
               },
             );
@@ -281,6 +320,38 @@ class LyricScrollViewState extends ConsumerState<LyricScrollView> {
         );
       },
     );
+  }
+
+  LyricRowGeometry _geometryFor(
+    List<LyricLine> lines,
+    double maxWidth,
+    int active, {
+    required bool showTranslation,
+    required bool showRomanization,
+  }) {
+    final cached = _geometryCache;
+    if (cached != null &&
+        identical(lines, _geometryLines) &&
+        maxWidth == _geometryWidth &&
+        active == _geometryActive &&
+        showTranslation == _geometryShowTranslation &&
+        showRomanization == _geometryShowRomanization) {
+      return cached;
+    }
+    final geometry = _buildGeometry(
+      lines,
+      maxWidth,
+      active,
+      showTranslation: showTranslation,
+      showRomanization: showRomanization,
+    );
+    _geometryLines = lines;
+    _geometryWidth = maxWidth;
+    _geometryActive = active;
+    _geometryShowTranslation = showTranslation;
+    _geometryShowRomanization = showRomanization;
+    _geometryCache = geometry;
+    return geometry;
   }
 
   /// 按当前可用宽度与**每行实际字号**算出折行数与几何。
@@ -364,6 +435,7 @@ class _LyricRow extends StatelessWidget {
     required this.index,
     required this.showTranslation,
     required this.showRomanization,
+    required this.playing,
     required this.onShowMenu,
     this.position,
   });
@@ -373,6 +445,9 @@ class _LyricRow extends StatelessWidget {
   final LyricAlignment align;
   final LyricRowGeometry geometry;
   final int index;
+
+  /// 是否正在推进播放（传给逐字扫光行做本地时钟插值）。
+  final bool playing;
 
   /// 是否显示翻译 / 音译。由显示模式决定，且必须与几何预算一致。
   final bool showTranslation;
@@ -445,6 +520,7 @@ class _LyricRow extends StatelessWidget {
                   style: style,
                   active: active,
                   position: position,
+                  playing: playing,
                   textAlign: align.textAlign,
                 ),
               ),
@@ -505,6 +581,7 @@ class _LyricText extends StatelessWidget {
     required this.style,
     required this.active,
     required this.position,
+    required this.playing,
     required this.textAlign,
   });
 
@@ -512,6 +589,7 @@ class _LyricText extends StatelessWidget {
   final TextStyle style;
   final bool active;
   final Duration? position;
+  final bool playing;
   final TextAlign textAlign;
 
   /// 已唱字的高亮色。
@@ -545,6 +623,7 @@ class _LyricText extends StatelessWidget {
       textAlign: textAlign,
       sungColor: _sungColor,
       unsungColor: _unsungColor,
+      playing: playing,
     );
   }
 }

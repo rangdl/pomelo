@@ -130,6 +130,7 @@ final playerActionsProvider = Provider<PlayerActions>((ref) {
   };
   player.onPlaybackAdvanced = orchestrator.onPlaybackAdvanced;
   player.onBeforePlay = orchestrator.refreshCurrentProxyRegistration;
+  player.onTransportCommand = orchestrator.handleSystemTransport;
 
   // 把「取链 + 兜底」注入本地代理：播放器只拿虚拟路径，代理自己决定
   // 用本地缓存、链接缓存还是现取链。
