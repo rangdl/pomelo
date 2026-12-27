@@ -9,6 +9,7 @@ import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
+import '../../download/presentation/download_actions.dart';
 import '../../playback/application/player_actions.dart';
 import '../../playback/presentation/playback_providers.dart';
 import '../../playback/presentation/player_sheet.dart';
@@ -120,6 +121,12 @@ class _TrackListViewState extends ConsumerState<TrackListView> {
                     icon: const Icon(Icons.shuffle_rounded, size: 18),
                     label: const Text('随机播放'),
                   ),
+                  const SizedBox(width: AppSpacing.sm),
+                  TextButton.icon(
+                    onPressed: () => _downloadAll(items),
+                    icon: const Icon(Icons.download_rounded, size: 18),
+                    label: const Text('下载'),
+                  ),
                 ],
               ),
               const SizedBox(height: AppSpacing.sm),
@@ -163,6 +170,35 @@ class _TrackListViewState extends ConsumerState<TrackListView> {
         );
       },
     );
+  }
+
+  /// 批量下载：优先取全量曲目（[TrackListView.playAllLoader]），
+  /// 没有时继续按 loader 翻页直到到底。
+  Future<void> _downloadAll(List<Track> loaded) async {
+    List<Track> items;
+    try {
+      final playAll = widget.playAllLoader;
+      if (playAll != null) {
+        items = await playAll();
+      } else {
+        items = <Track>[...loaded];
+        final state = _paged.state.value;
+        if (state != null && !state.end) {
+          var page = state.page;
+          // 最多再翻 50 页，防止异常 loader 死循环。
+          for (var i = 0; i < 50; i++) {
+            final res = await widget.loader(++page);
+            items.addAll(res.data);
+            if (res.isEnd || res.data.isEmpty) break;
+          }
+        }
+      }
+    } catch (e) {
+      if (mounted) TopToast.error('获取曲目失败：$e');
+      return;
+    }
+    if (items.isEmpty || !mounted) return;
+    await showDownloadQualitySheet(context, ref, items);
   }
 
   /// 播放全部 / 随机播放；配了 [TrackListView.playAllLoader] 时先取全量曲目。

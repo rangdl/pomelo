@@ -12,6 +12,7 @@ import '../../../shared/widgets/adaptive_dialog.dart';
 import '../../../shared/widgets/context_menu.dart';
 import '../../../shared/widgets/cover_image.dart';
 import '../../../shared/widgets/paged_view.dart';
+import '../../download/presentation/download_actions.dart';
 import '../../library/presentation/playlist_picker.dart';
 import '../../playback/application/player_actions.dart';
 import '../application/plugin_content_service.dart';
@@ -90,6 +91,11 @@ void showTrackContextMenu(
         label: '加入歌单',
         icon: Icons.playlist_add_rounded,
         onTap: () => showAddToPlaylistSheet(context, ref, item),
+      ),
+      AppMenuItem(
+        label: '下载',
+        icon: Icons.download_rounded,
+        onTap: () => showDownloadQualitySheet(context, ref, [item]),
       ),
       if (album != null)
         AppMenuItem(

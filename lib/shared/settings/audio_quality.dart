@@ -43,4 +43,20 @@ enum AudioQuality {
     (q) => q.name == name,
     orElse: () => AudioQuality.high,
   );
+
+  /// 从代理/插件侧传回的档位写法还原（MusicFree 的 low/standard/high/super，
+  /// 也兼容 PM/LX 的 128k/320k/flac/flac24bit）；无法识别时回退高品。
+  static AudioQuality fromMusicFreeValue(String? value) {
+    final text = (value ?? '').trim().toLowerCase();
+    for (final q in AudioQuality.values) {
+      if (q.musicFreeValue == text) return q;
+    }
+    return switch (text) {
+      '128k' || '128' => AudioQuality.low,
+      '320k' || '320' => AudioQuality.standard,
+      'flac' => AudioQuality.high,
+      'flac24bit' => AudioQuality.lossless,
+      _ => AudioQuality.high,
+    };
+  }
 }

@@ -9,6 +9,7 @@ import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
+import '../../download/presentation/download_actions.dart';
 import '../../playback/application/player_actions.dart';
 import '../../playback/presentation/playback_providers.dart';
 import '../../playback/presentation/player_sheet.dart';
@@ -219,6 +220,13 @@ class _PlaylistTracks extends ConsumerWidget {
                       ref.read(playerActionsProvider).shufflePlay(tracks),
                   icon: const Icon(Icons.shuffle_rounded, size: 18),
                   label: const Text('随机播放'),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                TextButton.icon(
+                  onPressed: () =>
+                      showDownloadQualitySheet(context, ref, tracks),
+                  icon: const Icon(Icons.download_rounded, size: 18),
+                  label: const Text('下载'),
                 ),
               ],
             ),

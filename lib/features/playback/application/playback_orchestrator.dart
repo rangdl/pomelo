@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/logging/app_logger.dart';
+import '../../../shared/settings/audio_quality.dart';
 import '../../../shared/models/local_source.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/settings/theme_mode.dart';
@@ -689,6 +690,8 @@ class PlaybackOrchestrator {
       final source = await resolver.resolve(
         repo,
         item,
+        // 代理登记时带来的档位（播放偏好或显式下载指定档位）。
+        quality: AudioQuality.fromMusicFreeValue(quality),
         onPlugin: (name, index, total) => onProgress(
           ResolvingProgress(pluginName: name, index: index, total: total),
         ),

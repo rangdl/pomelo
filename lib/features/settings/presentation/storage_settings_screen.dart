@@ -2,6 +2,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../../shared/responsive/app_responsive.dart';
@@ -13,6 +14,7 @@ import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
+import '../../download/application/download_controller.dart';
 
 /// 当前缓存占用（打开存储设置页时统计一次）。
 final cacheUsageProvider = FutureProvider.autoDispose<MediaCacheUsage>((
@@ -51,6 +53,7 @@ class _StorageSettingsScreenState extends ConsumerState<StorageSettingsScreen> {
     final cacheUsage = ref.watch(cacheUsageProvider);
     final offlineEnabled = ref.watch(offlineLibraryEnabledProvider);
     final localLibraryDir = ref.watch(localLibraryDirectoryProvider);
+    final downloadState = ref.watch(downloadControllerProvider);
     final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
@@ -123,6 +126,18 @@ class _StorageSettingsScreenState extends ConsumerState<StorageSettingsScreen> {
                     error: (_, _) => '读取失败',
                   ),
                   onTap: _showLocalLibraryDir,
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.xl),
+            const SectionHeader('离线下载'),
+            GroupCard(
+              children: [
+                SettingsItem(
+                  icon: Icons.download_for_offline_rounded,
+                  title: '下载管理',
+                  subtitle: _downloadSummary(downloadState),
+                  onTap: () => context.push('/downloads'),
                 ),
               ],
             ),
@@ -356,5 +371,12 @@ class _StorageSettingsScreenState extends ConsumerState<StorageSettingsScreen> {
         ? value.toStringAsFixed(0)
         : value.toStringAsFixed(value >= 100 ? 0 : 1);
     return '$text ${units[unit]}';
+  }
+
+  static String _downloadSummary(DownloadState state) {
+    final downloaded = state.downloaded.length;
+    final active = state.activeCount;
+    if (active > 0) return '进行中 $active 首 · 已下载 $downloaded 首';
+    return '已下载 $downloaded 首 · 队列与删除管理';
   }
 }

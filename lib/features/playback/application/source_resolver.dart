@@ -45,11 +45,15 @@ class SourceResolver {
 
   /// 解析播放地址。
   ///
+  /// [quality] 为空时按用户当前音质偏好（[audioQualityProvider]）取链；
+  /// 显式下载会传入指定档位，避免受全局偏好影响。
+  ///
   /// [onStage] 在进入取链、切换兜底时回调，用于界面上的进度文案。
   Future<ResolvedSource> resolve(
     PluginRepository repo,
     Track item, {
     bool forceRefresh = false,
+    AudioQuality? quality,
     void Function(PlaybackStage stage)? onStage,
     void Function(String pluginName, int index, int total)? onPlugin,
   }) async {
@@ -87,7 +91,8 @@ class SourceResolver {
     }
 
     final ownerId = item.pluginId;
-    final quality = _ref.read(audioQualityProvider);
+    final AudioQuality resolvedQuality =
+        quality ?? _ref.read(audioQualityProvider);
     final owner = repo.plugins.where((p) => p.id == ownerId).firstOrNull;
 
     // 整条兜底链的总预算：单插件单次调用可等 45s，串行 N 个插件最坏会
@@ -98,7 +103,7 @@ class SourceResolver {
     // 地址失效由代理请求失败发现，再淘汰缓存重新取链。
     // 播放失败后的重试传 forceRefresh，跳过缓存重新向音源要地址。
     // 插件声明 cacheControl: "no-store" 时链接可复用性差，整条缓存链路都跳过。
-    final cacheKey = mediaKey(item, quality);
+    final cacheKey = mediaKey(item, resolvedQuality);
     final cacheable = owner?.disableLinkCache != true;
     final cached = (forceRefresh || !cacheable) ? null : _links?.get(cacheKey);
     if (cached != null) {
@@ -108,7 +113,7 @@ class SourceResolver {
         fields: {
           ...trackFields(item),
           'plugin': owner?.id ?? '未知',
-          'quality': quality.musicFreeValue,
+          'quality': resolvedQuality.musicFreeValue,
         },
       );
       return ResolvedSource(cached.url, cached.headers);
@@ -183,7 +188,7 @@ class SourceResolver {
         final source = await resolveWith(
           sourcePlugin,
           item,
-          quality,
+          resolvedQuality,
           sourceKey: candidateSource.sourceKey,
           trackSource: candidateSource,
         );
@@ -195,7 +200,7 @@ class SourceResolver {
             ...trackFields(item),
             'plugin': sourcePlugin.id,
             'identity': candidateSource.identity,
-            'quality': quality.musicFreeValue,
+            'quality': resolvedQuality.musicFreeValue,
             if (source.quality != null) 'actualQuality': source.quality!,
             'host': hostOf(source.url),
             // 完整地址：排查「上游给的文件本身有问题」时，需要把它拿到浏览器
@@ -204,7 +209,7 @@ class SourceResolver {
           },
         );
         remember(
-          mediaKey(item, quality, candidateSource),
+          mediaKey(item, resolvedQuality, candidateSource),
           source,
           cacheable: cacheable,
         );
@@ -233,7 +238,11 @@ class SourceResolver {
           exception: e,
         );
         // 与 MusicFree 一致：插件取链失败时，条目自带的直链仍然可用。
-        final direct = directSource(item, quality, source: candidateSource);
+        final direct = directSource(
+          item,
+          resolvedQuality,
+          source: candidateSource,
+        );
         if (direct != null) {
           AppLogger.instance.info(
             LogModule.resolve,
@@ -241,7 +250,7 @@ class SourceResolver {
             fields: {...trackFields(item), 'plugin': sourcePlugin.id},
           );
           remember(
-            mediaKey(item, quality, candidateSource),
+            mediaKey(item, resolvedQuality, candidateSource),
             direct,
             cacheable: cacheable,
           );
@@ -257,7 +266,7 @@ class SourceResolver {
     }
 
     // 没有任何可用来源（或全部失败）：退还条目自带直链。
-    final fallbackDirect = directSource(item, quality);
+    final fallbackDirect = directSource(item, resolvedQuality);
     if (fallbackDirect != null && sources.isEmpty) {
       AppLogger.instance.info(
         LogModule.resolve,
@@ -315,7 +324,7 @@ class SourceResolver {
             final source = await resolveWith(
               candidate,
               item,
-              quality,
+              resolvedQuality,
               sourceKey: key,
             );
             breaker.recordSuccess(BreakerKey(candidate.id, key));

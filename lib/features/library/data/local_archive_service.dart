@@ -124,6 +124,9 @@ class LocalArchiveService {
 
   /// 归档一首刚完成缓存（或已缓存）的曲目。
   ///
+  /// [force] 为 true 时忽略「边听边存」开关——显式下载必须归档；
+  /// [emitEvent] 为 false 时不向归档结果流推送（显式下载有独立的任务状态）。
+  ///
   /// 返回 null 表示本次未归档（文件不存在 / 归档失败）。
   Future<ArchiveOutcome?> archive({
     required String cacheKey,
@@ -131,6 +134,8 @@ class LocalArchiveService {
     required File audioFile,
     String? contentType,
     required Track track,
+    bool force = false,
+    bool emitEvent = true,
   }) {
     final existing = _inFlight[cacheKey];
     if (existing != null) return existing;
@@ -141,6 +146,8 @@ class LocalArchiveService {
           audioFile: audioFile,
           contentType: contentType,
           track: track,
+          force: force,
+          emitEvent: emitEvent,
         ).whenComplete(() {
           // 用块体丢弃 `Map.remove` 的返回值：直接 `=> _inFlight.remove(...)`
           // 会把同一个 Future 返回给 whenComplete，导致它等自己、永远不完成。
@@ -156,10 +163,12 @@ class LocalArchiveService {
     required File audioFile,
     String? contentType,
     required Track track,
+    bool force = false,
+    bool emitEvent = true,
   }) async {
     try {
       if (!await audioFile.exists()) return null;
-      if (!_isEnabled()) return null;
+      if (!force && !_isEnabled()) return null;
 
       final sniffed = await _sniffAudioType(audioFile);
       final extension = _extensionOf(sniffed, contentType, audioFile.path);
@@ -169,13 +178,15 @@ class LocalArchiveService {
           '缓存文件不是可识别的音频，跳过归档',
           fields: {'cacheKey': cacheKey, 'path': audioFile.path},
         );
-        _emit(
-          ArchiveTaskEvent(
-            title: track.title,
-            path: audioFile.path,
-            error: '不是可识别的音频',
-          ),
-        );
+        if (emitEvent) {
+          _emit(
+            ArchiveTaskEvent(
+              title: track.title,
+              path: audioFile.path,
+              error: '不是可识别的音频',
+            ),
+          );
+        }
         return null;
       }
 
@@ -220,13 +231,15 @@ class LocalArchiveService {
           '归档文件已保存但曲目未拿到本地 id',
           fields: {'cacheKey': cacheKey, 'path': target.path},
         );
-        _emit(
-          ArchiveTaskEvent(
-            title: track.title,
-            path: target.path,
-            error: '曲目未能入库',
-          ),
-        );
+        if (emitEvent) {
+          _emit(
+            ArchiveTaskEvent(
+              title: track.title,
+              path: target.path,
+              error: '曲目未能入库',
+            ),
+          );
+        }
         return ArchiveOutcome._(archivedPath: target.path);
       }
       await _repo.attachLocalSource(
@@ -254,7 +267,9 @@ class LocalArchiveService {
           'hasCover': '${cover != null}',
         },
       );
-      _emit(ArchiveTaskEvent(title: track.title, path: target.path));
+      if (emitEvent) {
+        _emit(ArchiveTaskEvent(title: track.title, path: target.path));
+      }
       return ArchiveOutcome._(archivedPath: target.path, trackId: trackId);
     } catch (e) {
       // 失败保留缓存：调用方不会删缓存，下次播放仍可命中。同时释放认领
@@ -266,13 +281,15 @@ class LocalArchiveService {
         fields: {'cacheKey': cacheKey, 'kind': describeError(e)},
         exception: e,
       );
-      _emit(
-        ArchiveTaskEvent(
-          title: track.title,
-          path: audioFile.path,
-          error: describeError(e),
-        ),
-      );
+      if (emitEvent) {
+        _emit(
+          ArchiveTaskEvent(
+            title: track.title,
+            path: audioFile.path,
+            error: describeError(e),
+          ),
+        );
+      }
       return null;
     }
   }

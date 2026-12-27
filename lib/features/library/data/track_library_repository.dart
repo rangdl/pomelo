@@ -699,6 +699,75 @@ class TrackLibraryRepository {
     return true;
   }
 
+  /// 删除曲目的本地来源（「已下载」删除用），返回是否删掉了整条曲目。
+  ///
+  /// - 只删 `origin_kind = 'file'` 的来源行；[path] 非空时只删对应路径的来源；
+  /// - 曲目没有任何剩余来源时整条删除，避免留下无法播放的幽灵曲目；
+  /// - 仍被其它来源引用的文件行保留，孤立的文件行一并清理。
+  Future<bool> removeLocalSources(int trackId, {String? path}) async {
+    if (trackId <= 0) return false;
+    final rows =
+        await (_db.select(_db.trackSources)..where(
+              (s) =>
+                  s.trackId.equals(trackId) &
+                  s.originKind.equals(kOriginKindFile),
+            ))
+            .get();
+    if (rows.isEmpty) return false;
+
+    final fileIds = rows.map((r) => r.fileId).whereType<int>().toSet();
+    final pathById = <int, String>{};
+    if (fileIds.isNotEmpty) {
+      final files = await (_db.select(
+        _db.files,
+      )..where((f) => f.id.isIn(fileIds.toList()))).get();
+      for (final f in files) {
+        pathById[f.id] = f.path;
+      }
+    }
+
+    final trimmed = path?.trim() ?? '';
+    final targets = <TrackSourceRow>[];
+    for (final r in rows) {
+      if (trimmed.isEmpty) {
+        targets.add(r);
+        continue;
+      }
+      final filePath = r.fileId == null ? null : pathById[r.fileId!];
+      if (filePath == trimmed ||
+          r.originKey == '$kLocalIdentityPrefix$trimmed') {
+        targets.add(r);
+      }
+    }
+    if (targets.isEmpty) return false;
+
+    final touchedFileIds = <int>{};
+    for (final r in targets) {
+      await (_db.delete(
+        _db.trackSources,
+      )..where((s) => s.id.equals(r.id))).go();
+      if (r.fileId != null) touchedFileIds.add(r.fileId!);
+    }
+
+    for (final fileId in touchedFileIds) {
+      final refs = await (_db.select(
+        _db.trackSources,
+      )..where((s) => s.fileId.equals(fileId))).get();
+      if (refs.isEmpty) {
+        await (_db.delete(_db.files)..where((f) => f.id.equals(fileId))).go();
+      }
+    }
+
+    final remaining = await (_db.select(
+      _db.trackSources,
+    )..where((s) => s.trackId.equals(trackId))).get();
+    if (remaining.isEmpty) {
+      await (_db.delete(_db.tracks)..where((t) => t.id.equals(trackId))).go();
+      return true;
+    }
+    return false;
+  }
+
   /// 按来源 identity 查本地曲目 id（与入库精确匹配同规则）。
   Future<int?> findTrackIdBySource(TrackSource source) async {
     if (source.id.isEmpty) return null;

@@ -30,6 +30,7 @@ part 'media_proxy/audio_stream_handler.dart';
 part 'media_proxy/cache_manager.dart';
 part 'media_proxy/cover_proxy.dart';
 part 'media_proxy/diagnostics.dart';
+part 'media_proxy/download_fetcher.dart';
 part 'media_proxy/file_source_proxy.dart';
 part 'media_proxy/resolve_tracker.dart';
 part 'media_proxy/track_registry.dart';
