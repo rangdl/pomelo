@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import '../../../shared/logging/app_logger.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/settings/audio_quality.dart';
 import '../../library/data/local_archive_service.dart';
@@ -105,8 +106,14 @@ class ProxyDownloadEngine implements DownloadEngine {
       final dir = await resolveDirectory();
       final file = _partFile(dir, cacheId);
       if (await file.exists()) await file.delete();
-    } catch (_) {
-      // 忽略。
+    } catch (e) {
+      // 删不掉（典型是 Windows 上句柄未关）要留痕，否则残片会默默占着磁盘。
+      AppLogger.instance.warn(
+        LogModule.storage,
+        '删除下载残片失败',
+        fields: {'cacheId': cacheId, 'kind': describeError(e)},
+        exception: e,
+      );
     }
   }
 
@@ -115,8 +122,13 @@ class ProxyDownloadEngine implements DownloadEngine {
     try {
       final file = File(path);
       if (await file.exists()) await file.delete();
-    } catch (_) {
-      // 忽略。
+    } catch (e) {
+      AppLogger.instance.warn(
+        LogModule.storage,
+        '删除已下载文件失败',
+        fields: {'path': path, 'kind': describeError(e)},
+        exception: e,
+      );
     }
   }
 

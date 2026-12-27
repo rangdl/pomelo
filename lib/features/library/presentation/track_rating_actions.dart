@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../shared/models/track.dart';
 import '../../plugins/presentation/library_providers.dart';
 import '../data/user_state_repository.dart';
+import '../domain/local_library.dart';
 import 'library_data_providers.dart';
 import 'local_library_providers.dart';
 
@@ -50,7 +51,11 @@ class TrackRatingActions {
     await _ref.read(userStateRepositoryProvider).setRating(trackId, rating);
     _ref.invalidate(trackRatingProvider(trackId));
     _ref.invalidate(trackRatingsProvider);
-    _ref.read(localLibraryRevisionProvider.notifier).bump();
+    // 评分不触发本地库列表 reset（否则列表会被打回第一页 / 顶部）：
+    // 列表本身不展示评分，只有「按评分排序」时顺序才会变，这时才需要重载。
+    if (_ref.read(localLibraryQueryProvider).sort == LocalTrackSort.rating) {
+      _ref.read(localLibraryRevisionProvider.notifier).bump();
+    }
   }
 }
 

@@ -26,8 +26,13 @@ class _RecordingTagWriter implements AudioTagWriter {
   final List<({String path, AudioTagMetadata metadata})> calls = [];
   bool fail = false;
 
+  /// 非空时写标签会等它完成，用于把归档挂在「进行中」状态。
+  Completer<void>? gate;
+
   @override
   Future<void> write(String path, AudioTagMetadata metadata) async {
+    final g = gate;
+    if (g != null) await g.future;
     if (fail) throw StateError('tag write failed');
     calls.add((path: path, metadata: metadata));
   }
@@ -134,6 +139,49 @@ void main() {
     }
     return null;
   }
+
+  test('显式下载与边听边存同曲目并发归档互不复用对方的在途 future', () async {
+    final srcDir = Directory('${tmp.path}/src');
+    await srcDir.create(recursive: true);
+    final dlFile = File('${srcDir.path}/dl.part');
+    final autoFile = File('${srcDir.path}/auto.audio');
+    await dlFile.writeAsBytes(audioBytes);
+    await autoFile.writeAsBytes(audioBytes);
+
+    final svc = service(isEnabled: () => true);
+    final events = <ArchiveTaskEvent>[];
+    final sub = svc.events.listen(events.add);
+    addTearDown(sub.cancel);
+    tagWriter.gate = Completer<void>();
+
+    // 显式下载先发起（force + 不推事件），边听边存在其未完成时到达。
+    final dlFuture = svc.archive(
+      cacheKey: 'k-concurrent',
+      cacheId: 'dl-id',
+      audioFile: dlFile,
+      contentType: 'audio/mpeg',
+      track: track(),
+      force: true,
+      emitEvent: false,
+    );
+    await Future<void>.delayed(Duration.zero);
+    final autoFuture = svc.archive(
+      cacheKey: 'k-concurrent',
+      cacheId: 'auto-id',
+      audioFile: autoFile,
+      contentType: 'audio/mpeg',
+      track: track(),
+    );
+    expect(identical(dlFuture, autoFuture), isFalse);
+
+    tagWriter.gate!.complete();
+    final results = await Future.wait([dlFuture, autoFuture]);
+    expect(results.every((r) => r != null), isTrue);
+    await Future<void>.delayed(Duration.zero);
+    // 边听边存仍按自己的参数推送事件；显式下载不推。
+    expect(events, hasLength(1));
+    expect(events.single.path, results[1]!.archivedPath);
+  });
 
   test('归档结果事件：成功发成功事件，异常发失败事件（供结果页汇总）', () async {
     final events = <ArchiveTaskEvent>[];

@@ -941,7 +941,9 @@ final lyricSecondaryAvailabilityProvider =
     });
 
 /// 某曲当前生效歌词行上的按曲偏移（`lyrics.offset_ms`）；无歌词时 0。
-final trackLyricOffsetProvider = FutureProvider.family<int, int>((
+///
+/// autoDispose：长会话里每切一首歌都会新增一个 family 实例，不释放会只增不减。
+final trackLyricOffsetProvider = FutureProvider.autoDispose.family<int, int>((
   ref,
   trackId,
 ) async {

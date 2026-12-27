@@ -289,8 +289,11 @@ void main() {
     expect(engine.deletedFiles, ['/archive/旧歌.mp3']);
     expect(store.records, isEmpty);
 
-    await controller.cancel(activeKey);
+    // 取消会先等引擎收尾再删残片：先发取消（同步生效），pump 推进假计时器
+    // 让引擎退出，再等取消完成。
+    final cancelling = controller.cancel(activeKey);
     await tester.pump(const Duration(milliseconds: 30));
+    await cancelling;
     await dismissToast(tester);
   });
 }

@@ -14,6 +14,8 @@ import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
+import '../../library/presentation/collection_favorite_providers.dart';
+import '../../library/presentation/playlist_providers.dart';
 import '../../plugins/data/plugin_repository.dart';
 import '../../plugins/presentation/library_providers.dart';
 import '../../plugins/presentation/plugin_providers.dart';
@@ -620,6 +622,10 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
       // tracks.id，后续收藏/入队可能写到不存在的行。
       ref.invalidate(trackLibraryRepositoryProvider);
       ref.invalidate(libraryStoreProvider);
+      // 集合条目收藏与歌单同样存在媒体库里：不重建会继续显示恢复前的旧列表。
+      ref.invalidate(collectionFavoritesProvider);
+      ref.invalidate(playlistsProvider);
+      ref.invalidate(playlistRevisionProvider);
       if (mounted) setState(() => _busy = false);
     }
   }

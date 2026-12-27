@@ -109,8 +109,9 @@ class SearchResults extends Notifier<AsyncValue<List<Object>>> {
         page: page,
         type: type,
       );
-      // 期间又发起了新的搜索，丢弃这次结果。
-      if (generation != _generation) return;
+      // 期间又发起了新的搜索，或已离开搜索页（autoDispose 已释放本
+      // Notifier），丢弃这次结果。
+      if (!ref.mounted || generation != _generation) return;
       final mapped = _dedupeItems(result.data);
       // 记录是否还有下一页，供「加载更多」判断。
       _hasMore = !result.isEnd && mapped.isNotEmpty;
@@ -121,7 +122,7 @@ class SearchResults extends Notifier<AsyncValue<List<Object>>> {
         state = AsyncValue.data([...prev, ...mapped]);
       }
     } catch (e, st) {
-      if (generation != _generation) return;
+      if (!ref.mounted || generation != _generation) return;
       if (page <= 1) {
         state = AsyncValue.error(e, st);
       } else {
@@ -193,7 +194,7 @@ class SearchResults extends Notifier<AsyncValue<List<Object>>> {
           },
         ),
     ]);
-    if (generation != _generation) return;
+    if (!ref.mounted || generation != _generation) return;
 
     final issues = <SearchSourceIssue>[];
     final incoming = <Object>[];

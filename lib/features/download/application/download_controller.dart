@@ -80,6 +80,9 @@ class DownloadController extends Notifier<DownloadState> {
   static const Duration progressThrottle = Duration(milliseconds: 100);
 
   final Map<String, _CancelFlag> _running = {};
+
+  /// 每个 cacheKey 当前在跑的下载 future（取消时先等引擎收尾再删残片）。
+  final Map<String, Future<void>> _runningFutures = {};
   final Map<String, Timer> _retryTimers = {};
   final Map<String, DateTime> _lastProgressAt = {};
   final Completer<void> _recordsReady = Completer<void>();
@@ -207,6 +210,7 @@ class DownloadController extends Notifier<DownloadState> {
     _cancelRetryTimer(cacheKey);
     final flag = _running.remove(cacheKey);
     flag?.cancelled = true;
+    final running = _runningFutures[cacheKey];
     if (_taskOf(cacheKey) != null) {
       state = DownloadState(
         tasks: state.tasks.where((t) => t.cacheKey != cacheKey).toList(),
@@ -214,10 +218,18 @@ class DownloadController extends Notifier<DownloadState> {
       );
     }
     _lastProgressAt.remove(cacheKey);
+    final engine = ref.read(downloadEngineProvider);
+    // 先等引擎收尾（关掉 `.part` 的文件句柄）再删：Windows 上删除仍被
+    // 打开的句柄会失败，残片就会一直留在磁盘上。
+    if (running != null) {
+      try {
+        await running;
+      } catch (_) {
+        // 引擎自己处理取消异常，这里只等它收尾。
+      }
+    }
     try {
-      await ref
-          .read(downloadEngineProvider)
-          .discardPartial(downloadCacheIdOf(cacheKey));
+      await engine.discardPartial(downloadCacheIdOf(cacheKey));
     } catch (_) {
       // 残片清理失败不影响取消本身。
     }
@@ -281,7 +293,17 @@ class DownloadController extends Notifier<DownloadState> {
       task.cacheKey,
       (t) => t.copyWith(status: DownloadStatus.downloading, clearError: true),
     );
-    unawaited(_run(task.cacheKey, flag));
+    final future = _run(task.cacheKey, flag);
+    _runningFutures[task.cacheKey] = future;
+    unawaited(
+      future
+          .whenComplete(() {
+            if (identical(_runningFutures[task.cacheKey], future)) {
+              _runningFutures.remove(task.cacheKey);
+            }
+          })
+          .catchError((Object _) {}),
+    );
   }
 
   Future<void> _run(String cacheKey, _CancelFlag flag) async {

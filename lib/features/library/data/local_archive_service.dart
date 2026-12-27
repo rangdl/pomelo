@@ -90,8 +90,21 @@ class LocalArchiveService {
     _events.add(event);
   }
 
-  /// 同一 cacheKey 的归档串行执行，避免同一首歌被并发归档两次。
+  /// 同一 cacheKey 的同一种归档串行执行，避免同一首歌被并发归档两次。
+  ///
+  /// key 包含 cacheKey + 参数：显式下载（`force: true` / `emitEvent: false`）
+  /// 与「边听边存」不是同一件事，复用对方的在途 future 会让 `emitEvent: false`
+  /// 失效，失败时也只会释放先发起方的认领标记与缓存。
   final Map<String, Future<ArchiveOutcome?>> _inFlight = {};
+
+  static String _inFlightKey({
+    required String cacheKey,
+    required String cacheId,
+    required bool force,
+    required bool emitEvent,
+  }) =>
+      '$cacheKey|$cacheId|${force ? 'force' : 'auto'}|'
+      '${emitEvent ? 'event' : 'silent'}';
 
   static Future<Directory> _defaultDirectory() async {
     return resolveLocalLibraryDirectory();
@@ -137,7 +150,13 @@ class LocalArchiveService {
     bool force = false,
     bool emitEvent = true,
   }) {
-    final existing = _inFlight[cacheKey];
+    final key = _inFlightKey(
+      cacheKey: cacheKey,
+      cacheId: cacheId,
+      force: force,
+      emitEvent: emitEvent,
+    );
+    final existing = _inFlight[key];
     if (existing != null) return existing;
     final future =
         _archiveInternal(
@@ -151,9 +170,9 @@ class LocalArchiveService {
         ).whenComplete(() {
           // 用块体丢弃 `Map.remove` 的返回值：直接 `=> _inFlight.remove(...)`
           // 会把同一个 Future 返回给 whenComplete，导致它等自己、永远不完成。
-          _inFlight.remove(cacheKey);
+          _inFlight.remove(key);
         });
-    _inFlight[cacheKey] = future;
+    _inFlight[key] = future;
     return future;
   }
 

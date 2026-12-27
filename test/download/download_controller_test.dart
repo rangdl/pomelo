@@ -278,6 +278,26 @@ void main() {
     expect(engine.downloadCalls, 1);
   });
 
+  test('取消先等引擎收尾再删残片（句柄关闭后才删）', () async {
+    final engine = _FakeEngine()..holdOpen = true;
+    final container = _containerWith(engine, _MemoryRecordStore());
+    final controller = container.read(downloadControllerProvider.notifier);
+    await controller.recordsLoaded;
+
+    await controller.enqueue([trackOf('cancel2')], quality: AudioQuality.low);
+    await waitFor(() => engine.started.length == 1);
+    final key = engine.started.single;
+
+    final cancelling = controller.cancel(key);
+    // 引擎还在退出，残片此刻尚未删除。
+    expect(engine.active, 1);
+    expect(engine.discarded, isEmpty);
+
+    await cancelling;
+    expect(engine.active, 0);
+    expect(engine.discarded, [downloadCacheIdOf(key)]);
+  });
+
   test('可重试失败自动退避重试，最终成功', () async {
     final engine = _FakeEngine()
       ..failQueue.addAll([

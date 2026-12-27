@@ -257,8 +257,14 @@ extension DownloadFetcherExt on MediaProxyServer {
   Future<void> _deleteDownloadFileQuietly(File file) async {
     try {
       if (await file.exists()) await file.delete();
-    } catch (_) {
-      // 忽略。
+    } catch (e) {
+      // 删不掉（典型是 Windows 上句柄未关）要留痕，否则残片会默默占着磁盘。
+      AppLogger.instance.warn(
+        LogModule.storage,
+        '删除下载临时文件失败',
+        fields: {'path': file.path, 'kind': describeError(e)},
+        exception: e,
+      );
     }
   }
 }

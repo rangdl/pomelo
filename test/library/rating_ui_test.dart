@@ -6,7 +6,9 @@ import 'package:pomelo/features/library/data/playlist_repository.dart';
 import 'package:pomelo/features/library/data/track_library_repository.dart';
 import 'package:pomelo/features/library/data/user_state_repository.dart';
 import 'package:pomelo/features/library/domain/library_item.dart';
+import 'package:pomelo/features/library/domain/local_library.dart';
 import 'package:pomelo/features/library/domain/track_rating.dart';
+import 'package:pomelo/features/library/presentation/local_library_providers.dart';
 import 'package:pomelo/features/library/presentation/local_library_view.dart';
 import 'package:pomelo/features/library/presentation/playlist_detail_screen.dart';
 import 'package:pomelo/features/library/presentation/track_rating_actions.dart';
@@ -105,6 +107,25 @@ void main() {
         isNull,
       );
       expect(await container.read(trackRatingsProvider.future), isEmpty);
+    });
+
+    test('评分不触发本地库列表 reset（仅按评分排序时才刷新）', () async {
+      final track = await savePluginTrack('r1');
+      final container = ProviderContainer(
+        overrides: [libraryDatabaseProvider.overrideWithValue(db)],
+      );
+      addTearDown(container.dispose);
+      final actions = container.read(trackRatingActionsProvider);
+      final before = container.read(localLibraryRevisionProvider);
+
+      await actions.setRating(track, 3);
+      expect(container.read(localLibraryRevisionProvider), before);
+
+      container
+          .read(localLibraryQueryProvider.notifier)
+          .setSort(LocalTrackSort.rating);
+      await actions.setRating(track, 5);
+      expect(container.read(localLibraryRevisionProvider), before + 1);
     });
 
     test('未入库曲目评分：先入库再写入 rating，不重复建曲目行', () async {

@@ -91,6 +91,24 @@ class EqualizerController extends Notifier<EqualizerUiState> {
   /// 在播放中会造成可闻的咔哒声）。
   String? _lastPushedAf;
 
+  /// 均衡器 / 响度归一探测各自单飞：同一滤镜的并发调用复用同一次在途探测。
+  Future<void>? _probeInFlight;
+  Future<void>? _loudnessProbeInFlight;
+
+  /// 两种滤镜的探测共用一条串行队列。
+  ///
+  /// 探测会临时改写 mpv 的 `af` 再恢复原值：均衡器探针与响度归一探针并发
+  /// 跑时，一方会把另一方写的探针值读成「写入成功」，`af` 还可能被留在
+  /// 对方的探针链上。因此不管哪种探测，都必须一个跑完再跑下一个。
+  Future<void> _probeQueue = Future<void>.value();
+
+  /// 把一次探测排进串行队列；前一个探测失败不阻断后面的探测。
+  Future<void> _serializedProbe(Future<void> Function() body) {
+    final next = _probeQueue.then((_) => body());
+    _probeQueue = next.catchError((Object _) {});
+    return next;
+  }
+
   @override
   EqualizerUiState build() {
     // 只读一次初值，**不能 watch**：本控制器每次改设置都会通过 _persist
@@ -128,16 +146,29 @@ class EqualizerController extends Notifier<EqualizerUiState> {
   /// 需要知道各自能不能用。
   Future<void> ensureProbed() async {
     if (!state.probed) {
-      final result = await _backend.probe();
-      state = state.copyWith(
-        support: result.support,
-        probeReason: result.reason,
-      );
+      await _singleFlightProbe();
     }
     await ensureLoudnessProbed();
     // 刻意不在这里下发：探测会临时改 af 再恢复，而调用方（打开开关 / 启动
     // 恢复）本来就紧跟一次 _push(force: true)。在这里再下发一次会让每次
     // 打开均衡器都重建两次滤波图。
+  }
+
+  /// 均衡器探测单飞：并发调用复用同一次在途探测。
+  Future<void> _singleFlightProbe() {
+    final existing = _probeInFlight;
+    if (existing != null) return existing;
+    late final Future<void> future;
+    future = _serializedProbe(_doProbe).whenComplete(() {
+      if (identical(_probeInFlight, future)) _probeInFlight = null;
+    });
+    _probeInFlight = future;
+    return future;
+  }
+
+  Future<void> _doProbe() async {
+    final result = await _backend.probe();
+    state = state.copyWith(support: result.support, probeReason: result.reason);
   }
 
   /// 单独探测响度归一（`dynaudnorm`）是否可用；同样只探一次。
@@ -146,6 +177,24 @@ class EqualizerController extends Notifier<EqualizerUiState> {
   /// 归一能不能用，开关才能按探测结果置灰并给出原因。
   Future<void> ensureLoudnessProbed() async {
     if (state.loudnessProbed) return;
+    await _singleFlightLoudnessProbe();
+  }
+
+  /// 响度归一探测单飞：与均衡器探测同理，并与它共用串行队列避免踩踏 af。
+  Future<void> _singleFlightLoudnessProbe() {
+    final existing = _loudnessProbeInFlight;
+    if (existing != null) return existing;
+    late final Future<void> future;
+    future = _serializedProbe(_doLoudnessProbe).whenComplete(() {
+      if (identical(_loudnessProbeInFlight, future)) {
+        _loudnessProbeInFlight = null;
+      }
+    });
+    _loudnessProbeInFlight = future;
+    return future;
+  }
+
+  Future<void> _doLoudnessProbe() async {
     final result = await _backend.probeLoudness();
     state = state.copyWith(
       loudnessSupport: result.support,
@@ -270,7 +319,6 @@ class EqualizerController extends Notifier<EqualizerUiState> {
   }
 
   Future<void> _push({bool force = false}) async {
-    if (!state.supported) return;
     // 响度归一与均衡器共用同一条 af 链：这里必须把它算进来，否则关掉均衡器
     // 时会连响度归一一起清掉，而用户并没有关它。
     //
@@ -278,9 +326,16 @@ class EqualizerController extends Notifier<EqualizerUiState> {
     // 连均衡器也会一起没声。
     final normalize =
         ref.read(loudnessNormalizationProvider) && state.loudnessSupported;
+    // 均衡器不支持不能当作总开关：内核可能只带 dynaudnorm 而不带 equalizer，
+    // 这时仍要下发仅含 dynaudnorm 的链。
     // 关闭时 gains 仍保留着用户上次的配置（下次打开要恢复），但**不能**
     // 下发——否则「关掉均衡器」在听感上毫无变化。这里按 enabled 折算成平坦。
-    final gains = state.enabled ? state.gains : const <double>[];
+    // 均衡器本身不支持时同样不能把增益拼进链里，否则整条 af 都会写失败。
+    // 两者都无可用滤镜时 af 为空串，照样走下面的清空路径：探测会把探针链
+    // 写进 af 再恢复，万一有残留必须清掉（与支持时的「全关即清空」一致）。
+    final gains = state.enabled && state.supported
+        ? state.gains
+        : const <double>[];
     final af = buildAudioFilter(gains, normalizeLoudness: normalize);
     if (!force && af == _lastPushedAf) return;
     _lastPushedAf = af;
