@@ -337,7 +337,7 @@ class LibraryBackupSections {
     };
   }
 
-  /// 收藏全量导出。
+  /// 收藏全量导出：曲目收藏（`track_user_state.loved`）+ 集合条目收藏。
   Future<List<Map<String, dynamic>>> exportFavorites() async {
     final rows = await (_db.select(
       _db.trackUserState,
@@ -348,11 +348,26 @@ class LibraryBackupSections {
       final byPos = pa.compareTo(pb);
       return byPos != 0 ? byPos : a.trackId.compareTo(b.trackId);
     });
+    final collectionRows =
+        await (_db.select(_db.collectionFavorites)..orderBy([
+              (r) => OrderingTerm.asc(r.createdAt),
+              (r) => OrderingTerm.asc(r.id),
+            ]))
+            .get();
     return [
       for (final r in rows)
         {
           'trackId': r.trackId,
           'position': r.favoritePosition ?? 0,
+          'createdAt': r.createdAt,
+        },
+      for (final r in collectionRows)
+        {
+          'collectionId': r.id,
+          'kind': r.kind,
+          'title': r.title,
+          'cover': r.cover,
+          'refJson': r.refJson,
           'createdAt': r.createdAt,
         },
     ];
@@ -442,6 +457,7 @@ class LibraryBackupSections {
       await _db.delete(_db.playHistory).go();
       await _db.delete(_db.playlistItems).go();
       await _db.delete(_db.playlists).go();
+      await _db.delete(_db.collectionFavorites).go();
       await _db.delete(_db.trackSearchKeys).go();
       await _db.delete(_db.trackArtists).go();
       await _db.delete(_db.trackGenres).go();
@@ -1044,7 +1060,7 @@ class LibraryBackupSections {
     return linked;
   }
 
-  /// 收藏全量恢复。
+  /// 收藏全量恢复（曲目收藏 + 集合条目收藏）。
   Future<void> importFavorites(List<dynamic> entries) async {
     await _db.transaction(() async {
       await (_db.update(
@@ -1055,6 +1071,7 @@ class LibraryBackupSections {
           favoritePosition: Value(null),
         ),
       );
+      await _db.delete(_db.collectionFavorites).go();
       var position = 0;
       final now = DateTime.now().millisecondsSinceEpoch;
       for (final item in entries) {
@@ -1062,6 +1079,30 @@ class LibraryBackupSections {
         final map = <String, dynamic>{
           for (final e in item.entries) '${e.key}': e.value,
         };
+        final collectionId = map['collectionId'];
+        if (collectionId is String && collectionId.isNotEmpty) {
+          final kind = map['kind'];
+          if (kind is! String ||
+              !const {'playlist', 'album', 'artist'}.contains(kind)) {
+            continue;
+          }
+          final title = map['title'];
+          final cover = map['cover'];
+          final refJson = map['refJson'];
+          await _db.customStatement(
+            'INSERT OR REPLACE INTO collection_favorites(id, kind, title, '
+            'cover, ref_json, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+            [
+              collectionId,
+              kind,
+              title is String ? title : '',
+              cover is String ? cover : '',
+              refJson is String && refJson.trim().isNotEmpty ? refJson : '{}',
+              (map['createdAt'] as num?)?.toInt() ?? 0,
+            ],
+          );
+          continue;
+        }
         final trackId = (map['trackId'] as num?)?.toInt();
         if (trackId == null || trackId <= 0) continue;
         final trackExists = await (_db.select(
@@ -1186,6 +1227,7 @@ class LibraryBackupSections {
           await _db.delete(_db.playHistory).go();
           await _db.delete(_db.playlistItems).go();
           await _db.delete(_db.playlists).go();
+          await _db.delete(_db.collectionFavorites).go();
           await _db.delete(_db.trackSearchKeys).go();
           await _db.delete(_db.trackArtists).go();
           await _db.delete(_db.trackGenres).go();
@@ -1206,6 +1248,7 @@ class LibraryBackupSections {
             favoritePosition: Value(null),
           ),
         );
+        await _db.delete(_db.collectionFavorites).go();
       case 'history':
         await _db.delete(_db.playHistory).go();
       case 'plugins':

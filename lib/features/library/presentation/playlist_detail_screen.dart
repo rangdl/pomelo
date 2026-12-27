@@ -16,9 +16,13 @@ import '../../playback/presentation/player_sheet.dart';
 import '../../plugins/presentation/track_list_view.dart' show CollectionHeader;
 import '../../plugins/presentation/track_more.dart';
 import '../data/database.dart';
+import '../domain/smart_playlist_rule.dart';
 import '../domain/track_rating.dart';
+import 'collection_favorite_actions.dart';
+import 'collection_favorite_button.dart';
 import 'playlist_picker.dart';
 import 'playlist_providers.dart';
+import 'smart_playlist_editor_screen.dart';
 import 'track_rating_actions.dart';
 
 /// 歌单详情：播放 / 移除曲目 / 拖动排序，以及重命名、清空、删除歌单。
@@ -63,15 +67,19 @@ class PlaylistDetailScreen extends ConsumerWidget {
     return _scaffold(
       title: playlist.name.isEmpty ? '未命名歌单' : playlist.name,
       actions: [
+        CollectionFavoriteButton(favorite: localPlaylistFavorite(playlist)),
         PopupMenuButton<String>(
           tooltip: '更多',
           icon: const Icon(Icons.more_vert_rounded),
           position: PopupMenuPosition.under,
           onSelected: (value) => _onMenu(context, ref, playlist, value),
-          itemBuilder: (context) => const [
-            PopupMenuItem(value: 'rename', child: Text('重命名')),
-            PopupMenuItem(value: 'clear', child: Text('清空曲目')),
-            PopupMenuItem(value: 'delete', child: Text('删除歌单')),
+          itemBuilder: (context) => [
+            if (playlist.kind == 'smart')
+              const PopupMenuItem(value: 'editRule', child: Text('编辑规则')),
+            const PopupMenuItem(value: 'rename', child: Text('重命名')),
+            if (playlist.kind != 'smart')
+              const PopupMenuItem(value: 'clear', child: Text('清空曲目')),
+            const PopupMenuItem(value: 'delete', child: Text('删除歌单')),
           ],
         ),
       ],
@@ -109,6 +117,17 @@ class PlaylistDetailScreen extends ConsumerWidget {
     final playlists = ref.read(playlistsProvider.notifier);
     final actions = ref.read(playlistActionsProvider);
     switch (value) {
+      case 'editRule':
+        await context.push(
+          '/smart-playlist-edit',
+          extra: SmartPlaylistEditorArgs(
+            playlistId: playlist.id,
+            name: playlist.name,
+            rule:
+                SmartPlaylistRule.decode(playlist.rulesJson) ??
+                const SmartPlaylistRule(),
+          ),
+        );
       case 'rename':
         final name = await showPlaylistNamePrompt(
           context,
@@ -197,16 +216,32 @@ class _PlaylistTracksState extends ConsumerState<_PlaylistTracks> {
     );
   }
 
+  void _openEditor() {
+    context.push(
+      '/smart-playlist-edit',
+      extra: SmartPlaylistEditorArgs(
+        playlistId: playlist.id,
+        name: playlist.name,
+        rule:
+            SmartPlaylistRule.decode(playlist.rulesJson) ??
+            const SmartPlaylistRule(),
+      ),
+    );
+  }
+
   Widget _buildList(BuildContext context, List<Track> tracks) {
     final playing = ref.watch(nowPlayingProvider);
     final scheme = Theme.of(context).colorScheme;
+    final isSmart = playlist.kind == 'smart';
     final name = playlist.name.isEmpty ? '未命名歌单' : playlist.name;
-    final ratings = _sortByRating
+    final rule = isSmart ? SmartPlaylistRule.decode(playlist.rulesJson) : null;
+    final ratings = !isSmart && _sortByRating
         ? ref.watch(trackRatingsProvider).value ?? const <int, int>{}
         : const <int, int>{};
-    final visibleTracks = _sortByRating
+    final visibleTracks = !isSmart && _sortByRating
         ? sortTracksByRating(tracks, ratings)
         : tracks;
+    final canReorder = !isSmart && !_sortByRating;
     return ContentFrame(
       child: ListView(
         padding: EdgeInsets.fromLTRB(
@@ -216,12 +251,41 @@ class _PlaylistTracksState extends ConsumerState<_PlaylistTracks> {
           pageBottomPadding(context, ref),
         ),
         children: [
-          CollectionHeader(title: name, subtitle: '共 ${tracks.length} 首'),
+          CollectionHeader(
+            title: name,
+            subtitle: isSmart
+                ? '智能歌单 · 共 ${tracks.length} 首'
+                : '共 ${tracks.length} 首',
+          ),
+          if (isSmart)
+            Padding(
+              padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+              child: Text(
+                '规则：${rule?.summary ?? '未设置条件'}',
+                style: TextStyle(
+                  fontSize: AppText.compact,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
           if (tracks.isEmpty)
-            const EmptyState(
-              icon: Icons.queue_music_rounded,
-              title: '歌单还是空的',
-              message: '在歌曲长按菜单里选择「加入歌单」，或在播放队列里「存为歌单」。',
+            EmptyState(
+              icon: isSmart
+                  ? Icons.auto_awesome_rounded
+                  : Icons.queue_music_rounded,
+              title: isSmart ? '没有符合条件的曲目' : '歌单还是空的',
+              message: isSmart
+                  ? '当前规则：${rule?.summary ?? '未设置条件'}。可编辑规则调整条件，或先收藏/播放一些本地音乐。'
+                  : '在歌曲长按菜单里选择「加入歌单」，或在播放队列里「存为歌单」。',
+              actions: isSmart
+                  ? [
+                      FilledButton.tonalIcon(
+                        onPressed: _openEditor,
+                        icon: const Icon(Icons.tune_rounded, size: 18),
+                        label: const Text('编辑规则'),
+                      ),
+                    ]
+                  : const [],
             )
           else ...[
             Row(
@@ -250,53 +314,42 @@ class _PlaylistTracksState extends ConsumerState<_PlaylistTracks> {
               ],
             ),
             const SizedBox(height: AppSpacing.sm),
-            Row(
-              children: [
-                Text(
-                  '排序',
-                  style: TextStyle(
-                    fontSize: AppText.compact,
-                    color: scheme.onSurfaceVariant,
+            if (!isSmart) ...[
+              Row(
+                children: [
+                  Text(
+                    '排序',
+                    style: TextStyle(
+                      fontSize: AppText.compact,
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
-                ),
-                const SizedBox(width: AppSpacing.xs),
-                TextFilterButton(
-                  key: const ValueKey('playlist-sort-manual'),
-                  label: '歌单顺序',
-                  selected: !_sortByRating,
-                  onTap: () => setState(() => _sortByRating = false),
-                ),
-                const SizedBox(width: AppSpacing.xs),
-                TextFilterButton(
-                  key: const ValueKey('playlist-sort-rating'),
-                  label: '按评分',
-                  selected: _sortByRating,
-                  onTap: () => setState(() => _sortByRating = true),
-                ),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.xs),
+                  const SizedBox(width: AppSpacing.xs),
+                  TextFilterButton(
+                    key: const ValueKey('playlist-sort-manual'),
+                    label: '歌单顺序',
+                    selected: !_sortByRating,
+                    onTap: () => setState(() => _sortByRating = false),
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                  TextFilterButton(
+                    key: const ValueKey('playlist-sort-rating'),
+                    label: '按评分',
+                    selected: _sortByRating,
+                    onTap: () => setState(() => _sortByRating = true),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.xs),
+            ],
             Material(
               color:
                   Theme.of(context).cardTheme.color ??
                   scheme.surfaceContainerHigh,
               borderRadius: AppRadius.cardBorder,
               clipBehavior: Clip.antiAlias,
-              child: _sortByRating
-                  ? Column(
-                      children: [
-                        for (final (index, item) in visibleTracks.indexed)
-                          _buildTile(
-                            context,
-                            item: item,
-                            index: index,
-                            playList: visibleTracks,
-                            playing: playing,
-                            dragIndex: null,
-                          ),
-                      ],
-                    )
-                  : ReorderableListView.builder(
+              child: canReorder
+                  ? ReorderableListView.builder(
                       shrinkWrap: true,
                       physics: const NeverScrollableScrollPhysics(),
                       buildDefaultDragHandles: false,
@@ -313,6 +366,19 @@ class _PlaylistTracksState extends ConsumerState<_PlaylistTracks> {
                         playing: playing,
                         dragIndex: index,
                       ),
+                    )
+                  : Column(
+                      children: [
+                        for (final (index, item) in visibleTracks.indexed)
+                          _buildTile(
+                            context,
+                            item: item,
+                            index: index,
+                            playList: visibleTracks,
+                            playing: playing,
+                            dragIndex: null,
+                          ),
+                      ],
                     ),
             ),
           ],
@@ -336,11 +402,12 @@ class _PlaylistTracksState extends ConsumerState<_PlaylistTracks> {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          IconButton(
-            tooltip: '从歌单移除',
-            icon: const Icon(Icons.remove_circle_outline_rounded, size: 20),
-            onPressed: () => _remove(ref, item),
-          ),
+          if (playlist.kind != 'smart')
+            IconButton(
+              tooltip: '从歌单移除',
+              icon: const Icon(Icons.remove_circle_outline_rounded, size: 20),
+              onPressed: () => _remove(ref, item),
+            ),
           if (dragIndex != null)
             // 桌面端用鼠标也能直接拖动排序。
             ReorderableDragStartListener(

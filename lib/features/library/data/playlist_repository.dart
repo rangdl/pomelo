@@ -52,6 +52,17 @@ class PlaylistRepository {
     );
   }
 
+  /// 更新智能歌单规则（写入 `rules_json` 并确保 `kind = 'smart'`）。
+  Future<void> updateSmartRule(int id, String rulesJson) async {
+    await (_db.update(_db.playlists)..where((p) => p.id.equals(id))).write(
+      PlaylistsCompanion(
+        kind: const Value('smart'),
+        rulesJson: Value(rulesJson),
+        updatedAt: Value(_now()),
+      ),
+    );
+  }
+
   /// 软删除歌单（只置 `deleted = 1`，曲目项保留，后续可恢复）。
   Future<void> softDelete(int id) async {
     await (_db.update(_db.playlists)..where((p) => p.id.equals(id))).write(

@@ -7,6 +7,7 @@ import '../features/library/presentation/library_task_result_screen.dart';
 import '../features/library/presentation/local_collection_screen.dart';
 import '../features/library/presentation/playlist_detail_screen.dart';
 import '../features/library/presentation/playlists_screen.dart';
+import '../features/library/presentation/smart_playlist_editor_screen.dart';
 import '../features/plugins/presentation/collection_screens.dart';
 import '../features/plugins/presentation/library_screen.dart';
 import '../features/plugins/presentation/fallback_chain_screen.dart';
@@ -286,6 +287,17 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => ShellDetailScaffold(
           child: PlaylistDetailScreen(
             playlistId: state.extra is int ? state.extra as int : null,
+          ),
+        ),
+      ),
+      // 智能歌单规则编辑：字段多于弹层承载量，用独立子页（extra 传入参）。
+      GoRoute(
+        path: '/smart-playlist-edit',
+        builder: (context, state) => ShellDetailScaffold(
+          child: SmartPlaylistEditorScreen(
+            args: state.extra is SmartPlaylistEditorArgs
+                ? state.extra as SmartPlaylistEditorArgs
+                : null,
           ),
         ),
       ),

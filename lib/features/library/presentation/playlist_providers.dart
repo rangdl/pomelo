@@ -4,6 +4,21 @@ import '../../../shared/models/track.dart';
 import '../../plugins/presentation/library_providers.dart';
 import '../data/database.dart';
 import '../data/playlist_repository.dart';
+import '../domain/smart_playlist_rule.dart';
+import 'local_library_providers.dart';
+
+/// 歌单规则 / 内容刷新版本号：智能歌单规则更新后自增，驱动求值与计数重算。
+class PlaylistRevisionNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void bump() => state = state + 1;
+}
+
+final playlistRevisionProvider =
+    NotifierProvider<PlaylistRevisionNotifier, int>(
+      PlaylistRevisionNotifier.new,
+    );
 
 /// 歌单仓库（drift `playlists` / `playlist_items`）。
 final playlistRepositoryProvider = Provider<PlaylistRepository>((ref) {
@@ -28,6 +43,24 @@ class PlaylistsNotifier extends AsyncNotifier<List<PlaylistRow>> {
     return id;
   }
 
+  /// 新建智能歌单，返回新歌单 id。
+  Future<int> createSmart(String name, SmartPlaylistRule rule) async {
+    final id = await ref
+        .read(playlistRepositoryProvider)
+        .create(name: name, kind: 'smart', rulesJson: rule.encode());
+    await _reload();
+    return id;
+  }
+
+  /// 更新智能歌单规则并刷新求值结果。
+  Future<void> updateRule(int id, SmartPlaylistRule rule) async {
+    await ref
+        .read(playlistRepositoryProvider)
+        .updateSmartRule(id, rule.encode());
+    await _reload();
+    ref.read(playlistRevisionProvider.notifier).bump();
+  }
+
   /// 重命名歌单。
   Future<void> rename(int id, String name) async {
     await ref.read(playlistRepositoryProvider).rename(id, name);
@@ -46,29 +79,47 @@ final playlistsProvider =
       PlaylistsNotifier.new,
     );
 
-/// 歌单内的曲目（按歌单内顺序）。
-final playlistTracksProvider = FutureProvider.family<List<Track>, int>((
-  ref,
-  playlistId,
-) async {
-  final repo = ref.watch(playlistRepositoryProvider);
-  final library = await ref.watch(trackLibraryRepositoryProvider.future);
-  final ids = await repo.trackIds(playlistId);
-  final out = <Track>[];
-  for (final id in ids) {
-    final track = await library.loadTrack(id);
-    if (track != null) out.add(track);
-  }
-  return out;
-});
+/// 歌单内的曲目（按歌单内顺序；智能歌单每次按规则动态求值）。
+final playlistTracksProvider = FutureProvider.autoDispose
+    .family<List<Track>, int>((ref, playlistId) async {
+      ref.watch(localLibraryRevisionProvider);
+      ref.watch(playlistRevisionProvider);
+      final playlists = await ref.watch(playlistsProvider.future);
+      final playlist = playlists.where((p) => p.id == playlistId).firstOrNull;
+      if (playlist != null && playlist.kind == 'smart') {
+        final rule = SmartPlaylistRule.decode(playlist.rulesJson);
+        if (rule == null || rule.isEmpty) return const <Track>[];
+        final library = await ref.watch(trackLibraryRepositoryProvider.future);
+        return library.loadSmartPlaylistTracks(rule);
+      }
+      final repo = ref.watch(playlistRepositoryProvider);
+      final library = await ref.watch(trackLibraryRepositoryProvider.future);
+      final ids = await repo.trackIds(playlistId);
+      final out = <Track>[];
+      for (final id in ids) {
+        final track = await library.loadTrack(id);
+        if (track != null) out.add(track);
+      }
+      return out;
+    });
 
-/// 各歌单的曲目数（列表页展示「N 首」）。
+/// 各歌单的曲目数（列表页展示「N 首」；智能歌单按规则估算）。
 final playlistTrackCountsProvider = FutureProvider<Map<int, int>>((ref) async {
+  ref.watch(localLibraryRevisionProvider);
+  ref.watch(playlistRevisionProvider);
   final playlists = await ref.watch(playlistsProvider.future);
   final repo = ref.watch(playlistRepositoryProvider);
+  final library = await ref.watch(trackLibraryRepositoryProvider.future);
   final counts = <int, int>{};
   for (final playlist in playlists) {
-    counts[playlist.id] = (await repo.trackIds(playlist.id)).length;
+    if (playlist.kind == 'smart') {
+      final rule = SmartPlaylistRule.decode(playlist.rulesJson);
+      counts[playlist.id] = rule == null || rule.isEmpty
+          ? 0
+          : (await library.loadSmartPlaylistTracks(rule)).length;
+    } else {
+      counts[playlist.id] = (await repo.trackIds(playlist.id)).length;
+    }
   }
   return counts;
 });

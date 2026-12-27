@@ -140,7 +140,8 @@ Future<int?> pickPlaylistOrCreate(
     title: title,
     description: description,
     options: [
-      for (final playlist in playlists)
+      // 智能歌单是动态求值结果，不允许手动加曲。
+      for (final playlist in playlists.where((p) => p.kind != 'smart'))
         SelectionOption<int>(
           value: playlist.id,
           label: playlist.name.isEmpty ? '未命名歌单' : playlist.name,

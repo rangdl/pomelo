@@ -11,6 +11,7 @@ import '../../library/domain/matcher.dart';
 import '../domain/library_item.dart';
 import '../domain/listening_stats.dart';
 import '../domain/local_library.dart';
+import '../domain/smart_playlist_rule.dart';
 import 'database.dart';
 
 /// 入库结果：这次是合并进已有实体，还是新建了一条。
@@ -322,6 +323,90 @@ class TrackLibraryRepository {
     return _hydrateTracks([for (final r in rows) r.read<int>('id')]);
   }
 
+  /// 智能歌单动态求值：按 [SmartPlaylistRule] 中的全部条件 AND 组合，
+  /// 查询本地媒体库中已入库的曲目（不限来源类型）。
+  ///
+  /// - 流派 / 歌手按名称匹配（忽略大小写，歌手只认主歌手）；
+  /// - 收藏 / 播放次数 / 最近播放读 `track_user_state`；
+  /// - 时长（毫秒）读 `tracks.duration_ms`，未知时长（0）不满足范围条件；
+  /// - [now] 可注入，便于测试「最近 N 天播放过」的边界；
+  /// - 返回顺序与本地库默认一致（标题排序）。
+  Future<List<Track>> loadSmartPlaylistTracks(
+    SmartPlaylistRule rule, {
+    DateTime? now,
+    int? limit,
+    int offset = 0,
+  }) async {
+    if (rule.isEmpty) return const <Track>[];
+    final where = <String>[];
+    final vars = <Variable<Object>>[];
+
+    final genre = rule.genre.trim();
+    if (genre.isNotEmpty) {
+      where.add(
+        'EXISTS (SELECT 1 FROM track_genres tg'
+        ' JOIN genres g ON g.id = tg.genre_id'
+        ' WHERE tg.track_id = t.id AND g.name = ? COLLATE NOCASE)',
+      );
+      vars.add(Variable.withString(genre));
+    }
+    final artist = rule.artist.trim();
+    if (artist.isNotEmpty) {
+      where.add(
+        'EXISTS (SELECT 1 FROM track_artists ta'
+        ' JOIN artists a ON a.id = ta.artist_id'
+        " WHERE ta.track_id = t.id AND ta.role = 'main'"
+        ' AND a.name = ? COLLATE NOCASE)',
+      );
+      vars.add(Variable.withString(artist));
+    }
+    if (rule.loved == true) {
+      where.add('COALESCE(s.loved, 0) = 1');
+    } else if (rule.loved == false) {
+      where.add('COALESCE(s.loved, 0) = 0');
+    }
+    final minPlayCount = rule.minPlayCount;
+    if (minPlayCount != null && minPlayCount > 0) {
+      where.add('COALESCE(s.play_count, 0) >= ?');
+      vars.add(Variable.withInt(minPlayCount));
+    }
+    final playedWithinDays = rule.playedWithinDays;
+    if (playedWithinDays != null && playedWithinDays > 0) {
+      final since =
+          (now ?? DateTime.now()).millisecondsSinceEpoch -
+          playedWithinDays * Duration.millisecondsPerDay;
+      where.add('s.last_played_at IS NOT NULL AND s.last_played_at >= ?');
+      vars.add(Variable.withInt(since));
+    }
+    final minDurationMs = rule.minDurationMs;
+    if (minDurationMs != null && minDurationMs > 0) {
+      where.add('t.duration_ms > 0 AND t.duration_ms >= ?');
+      vars.add(Variable.withInt(minDurationMs));
+    }
+    final maxDurationMs = rule.maxDurationMs;
+    if (maxDurationMs != null && maxDurationMs > 0) {
+      where.add('t.duration_ms > 0 AND t.duration_ms <= ?');
+      vars.add(Variable.withInt(maxDurationMs));
+    }
+
+    final rows = await _db
+        .customSelect(
+          'SELECT t.id AS id FROM tracks t'
+          ' LEFT JOIN track_user_state s ON s.track_id = t.id'
+          ' WHERE ${where.isEmpty ? '1 = 1' : where.join(' AND ')}'
+          ' ORDER BY t.title_sort_key ASC, t.title COLLATE NOCASE ASC,'
+          ' t.id ASC'
+          ' LIMIT ? OFFSET ?',
+          variables: [
+            ...vars,
+            Variable.withInt(limit ?? -1),
+            Variable.withInt(offset),
+          ],
+        )
+        .get();
+    return _hydrateTracks([for (final r in rows) r.read<int>('id')]);
+  }
+
   /// 本地音乐库专辑：只统计带本地来源的曲目，按专辑标题排序。
   ///
   /// [query] 非空时匹配专辑标题或专辑内任一首本地曲目的主歌手。
@@ -445,6 +530,36 @@ class TrackLibraryRepository {
           trackCount: r.read<int>('track_count'),
         ),
     ];
+  }
+
+  /// 全部流派名称（规则编辑器选项）；[localOnly] 为 true 时只统计带本地来源的曲目。
+  Future<List<String>> loadGenreNames({bool localOnly = false}) async {
+    final localFilter = localOnly ? ' AND ${_localTrackExists('t')}' : '';
+    final rows = await _db
+        .customSelect(
+          'SELECT g.name AS name FROM genres g'
+          ' WHERE EXISTS (SELECT 1 FROM track_genres tg'
+          ' JOIN tracks t ON t.id = tg.track_id'
+          ' WHERE tg.genre_id = g.id$localFilter)'
+          ' ORDER BY g.name COLLATE NOCASE ASC, g.id ASC',
+        )
+        .get();
+    return [for (final r in rows) r.read<String>('name')];
+  }
+
+  /// 全部主歌手名称（规则编辑器选项）；[localOnly] 为 true 时只统计本地来源曲目。
+  Future<List<String>> loadArtistNames({bool localOnly = false}) async {
+    final localFilter = localOnly ? ' AND ${_localTrackExists('t')}' : '';
+    final rows = await _db
+        .customSelect(
+          'SELECT a.name AS name FROM artists a'
+          ' WHERE EXISTS (SELECT 1 FROM track_artists ta'
+          ' JOIN tracks t ON t.id = ta.track_id'
+          " WHERE ta.artist_id = a.id AND ta.role = 'main'$localFilter)"
+          ' ORDER BY a.name COLLATE NOCASE ASC, a.id ASC',
+        )
+        .get();
+    return [for (final r in rows) r.read<String>('name')];
   }
 
   /// 「曲目带本地来源」的 SQL 条件（文件源扫描 + 边听边存归档）。

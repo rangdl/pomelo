@@ -22,11 +22,11 @@ import 'tables.dart';
 
 part 'database.g.dart';
 
-/// 本地媒体库数据库（schema v7）。
+/// 本地媒体库数据库（schema v8）。
 ///
 /// 规范实体模型：曲目（`tracks`）+ 实体表（`artists` / `albums` / `genres` /
 /// `artworks`），两类播放来源统一挂 `track_sources`（`plugin` / `file`），
-/// 用户数据（收藏 / 历史 / 歌单 / 播放队列）走各自规范表。
+/// 用户数据（收藏 / 历史 / 歌单 / 播放队列 / 条目收藏）走各自规范表。
 /// 语义见 `docs/local-library-model-refactor.md` §2。
 @DriftDatabase(
   tables: [
@@ -47,6 +47,7 @@ part 'database.g.dart';
     PlayHistory,
     Playlists,
     PlaylistItems,
+    CollectionFavorites,
     PlaybackQueueItems,
     PlaybackCursors,
     Plugins,
@@ -79,7 +80,7 @@ class LibraryDatabase extends _$LibraryDatabase {
   }
 
   @override
-  int get schemaVersion => 7;
+  int get schemaVersion => 8;
 
   /// 建表 + 索引。drift 的 `MigrationStrategy.onCreate` 默认按表定义建表，
   /// 这里额外补上手工索引（只在查询性能关键处建）。
@@ -114,9 +115,18 @@ class LibraryDatabase extends _$LibraryDatabase {
           await customStatement('PRAGMA foreign_keys = ON');
         }
       }
+      if (to >= 8) {
+        await transaction(() => _migrateToV8());
+      }
       await _createIndexes();
     },
   );
+
+  /// v7 → v8：新增集合条目收藏表。可重入（建表前先确认是否已存在）。
+  Future<void> _migrateToV8() async {
+    if (await _tableExists('collection_favorites')) return;
+    await createMigrator().createTable(collectionFavorites);
+  }
 
   /// 判断库是否已是完整的 v7 形态：v7 的 `tracks` 有 `uid` 列，v6 没有。
   Future<bool> _isAlreadyV7Shape() async {

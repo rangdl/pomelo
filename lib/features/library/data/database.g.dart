@@ -7069,7 +7069,7 @@ class LyricRow extends DataClass implements Insertable<LyricRow> {
   final String content;
   final String contentHash;
 
-  /// plugin:<id> / embedded / file / manual。
+  /// `plugin:<id>` / embedded / file / manual。
   final String source;
   final int offsetMs;
   final double confidence;
@@ -9250,6 +9250,414 @@ class PlaylistItemsCompanion extends UpdateCompanion<PlaylistItemRow> {
   }
 }
 
+class $CollectionFavoritesTable extends CollectionFavorites
+    with TableInfo<$CollectionFavoritesTable, CollectionFavoriteRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $CollectionFavoritesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _kindMeta = const VerificationMeta('kind');
+  @override
+  late final GeneratedColumn<String> kind = GeneratedColumn<String>(
+    'kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _titleMeta = const VerificationMeta('title');
+  @override
+  late final GeneratedColumn<String> title = GeneratedColumn<String>(
+    'title',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _coverMeta = const VerificationMeta('cover');
+  @override
+  late final GeneratedColumn<String> cover = GeneratedColumn<String>(
+    'cover',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _refJsonMeta = const VerificationMeta(
+    'refJson',
+  );
+  @override
+  late final GeneratedColumn<String> refJson = GeneratedColumn<String>(
+    'ref_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('{}'),
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<int> createdAt = GeneratedColumn<int>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    kind,
+    title,
+    cover,
+    refJson,
+    createdAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'collection_favorites';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<CollectionFavoriteRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('kind')) {
+      context.handle(
+        _kindMeta,
+        kind.isAcceptableOrUnknown(data['kind']!, _kindMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_kindMeta);
+    }
+    if (data.containsKey('title')) {
+      context.handle(
+        _titleMeta,
+        title.isAcceptableOrUnknown(data['title']!, _titleMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_titleMeta);
+    }
+    if (data.containsKey('cover')) {
+      context.handle(
+        _coverMeta,
+        cover.isAcceptableOrUnknown(data['cover']!, _coverMeta),
+      );
+    }
+    if (data.containsKey('ref_json')) {
+      context.handle(
+        _refJsonMeta,
+        refJson.isAcceptableOrUnknown(data['ref_json']!, _refJsonMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  CollectionFavoriteRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return CollectionFavoriteRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      kind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}kind'],
+      )!,
+      title: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}title'],
+      )!,
+      cover: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}cover'],
+      )!,
+      refJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}ref_json'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at'],
+      )!,
+    );
+  }
+
+  @override
+  $CollectionFavoritesTable createAlias(String alias) {
+    return $CollectionFavoritesTable(attachedDatabase, alias);
+  }
+}
+
+class CollectionFavoriteRow extends DataClass
+    implements Insertable<CollectionFavoriteRow> {
+  /// 全局稳定标识：本地 `local:<kind>:<id>`，插件 `plugin:<pluginId>:<kind>:<itemId>`。
+  final String id;
+
+  /// playlist / album / artist。
+  final String kind;
+  final String title;
+
+  /// 封面引用（URL / 本地路径）；空串表示无封面。
+  final String cover;
+
+  /// 重开详情所需的引用（本地数字 id / 插件原始条目），JSON。
+  final String refJson;
+  final int createdAt;
+  const CollectionFavoriteRow({
+    required this.id,
+    required this.kind,
+    required this.title,
+    required this.cover,
+    required this.refJson,
+    required this.createdAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['kind'] = Variable<String>(kind);
+    map['title'] = Variable<String>(title);
+    map['cover'] = Variable<String>(cover);
+    map['ref_json'] = Variable<String>(refJson);
+    map['created_at'] = Variable<int>(createdAt);
+    return map;
+  }
+
+  CollectionFavoritesCompanion toCompanion(bool nullToAbsent) {
+    return CollectionFavoritesCompanion(
+      id: Value(id),
+      kind: Value(kind),
+      title: Value(title),
+      cover: Value(cover),
+      refJson: Value(refJson),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory CollectionFavoriteRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return CollectionFavoriteRow(
+      id: serializer.fromJson<String>(json['id']),
+      kind: serializer.fromJson<String>(json['kind']),
+      title: serializer.fromJson<String>(json['title']),
+      cover: serializer.fromJson<String>(json['cover']),
+      refJson: serializer.fromJson<String>(json['refJson']),
+      createdAt: serializer.fromJson<int>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'kind': serializer.toJson<String>(kind),
+      'title': serializer.toJson<String>(title),
+      'cover': serializer.toJson<String>(cover),
+      'refJson': serializer.toJson<String>(refJson),
+      'createdAt': serializer.toJson<int>(createdAt),
+    };
+  }
+
+  CollectionFavoriteRow copyWith({
+    String? id,
+    String? kind,
+    String? title,
+    String? cover,
+    String? refJson,
+    int? createdAt,
+  }) => CollectionFavoriteRow(
+    id: id ?? this.id,
+    kind: kind ?? this.kind,
+    title: title ?? this.title,
+    cover: cover ?? this.cover,
+    refJson: refJson ?? this.refJson,
+    createdAt: createdAt ?? this.createdAt,
+  );
+  CollectionFavoriteRow copyWithCompanion(CollectionFavoritesCompanion data) {
+    return CollectionFavoriteRow(
+      id: data.id.present ? data.id.value : this.id,
+      kind: data.kind.present ? data.kind.value : this.kind,
+      title: data.title.present ? data.title.value : this.title,
+      cover: data.cover.present ? data.cover.value : this.cover,
+      refJson: data.refJson.present ? data.refJson.value : this.refJson,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CollectionFavoriteRow(')
+          ..write('id: $id, ')
+          ..write('kind: $kind, ')
+          ..write('title: $title, ')
+          ..write('cover: $cover, ')
+          ..write('refJson: $refJson, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(id, kind, title, cover, refJson, createdAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is CollectionFavoriteRow &&
+          other.id == this.id &&
+          other.kind == this.kind &&
+          other.title == this.title &&
+          other.cover == this.cover &&
+          other.refJson == this.refJson &&
+          other.createdAt == this.createdAt);
+}
+
+class CollectionFavoritesCompanion
+    extends UpdateCompanion<CollectionFavoriteRow> {
+  final Value<String> id;
+  final Value<String> kind;
+  final Value<String> title;
+  final Value<String> cover;
+  final Value<String> refJson;
+  final Value<int> createdAt;
+  final Value<int> rowid;
+  const CollectionFavoritesCompanion({
+    this.id = const Value.absent(),
+    this.kind = const Value.absent(),
+    this.title = const Value.absent(),
+    this.cover = const Value.absent(),
+    this.refJson = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  CollectionFavoritesCompanion.insert({
+    required String id,
+    required String kind,
+    required String title,
+    this.cover = const Value.absent(),
+    this.refJson = const Value.absent(),
+    required int createdAt,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       kind = Value(kind),
+       title = Value(title),
+       createdAt = Value(createdAt);
+  static Insertable<CollectionFavoriteRow> custom({
+    Expression<String>? id,
+    Expression<String>? kind,
+    Expression<String>? title,
+    Expression<String>? cover,
+    Expression<String>? refJson,
+    Expression<int>? createdAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (kind != null) 'kind': kind,
+      if (title != null) 'title': title,
+      if (cover != null) 'cover': cover,
+      if (refJson != null) 'ref_json': refJson,
+      if (createdAt != null) 'created_at': createdAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  CollectionFavoritesCompanion copyWith({
+    Value<String>? id,
+    Value<String>? kind,
+    Value<String>? title,
+    Value<String>? cover,
+    Value<String>? refJson,
+    Value<int>? createdAt,
+    Value<int>? rowid,
+  }) {
+    return CollectionFavoritesCompanion(
+      id: id ?? this.id,
+      kind: kind ?? this.kind,
+      title: title ?? this.title,
+      cover: cover ?? this.cover,
+      refJson: refJson ?? this.refJson,
+      createdAt: createdAt ?? this.createdAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (kind.present) {
+      map['kind'] = Variable<String>(kind.value);
+    }
+    if (title.present) {
+      map['title'] = Variable<String>(title.value);
+    }
+    if (cover.present) {
+      map['cover'] = Variable<String>(cover.value);
+    }
+    if (refJson.present) {
+      map['ref_json'] = Variable<String>(refJson.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<int>(createdAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('CollectionFavoritesCompanion(')
+          ..write('id: $id, ')
+          ..write('kind: $kind, ')
+          ..write('title: $title, ')
+          ..write('cover: $cover, ')
+          ..write('refJson: $refJson, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $PlaybackQueueItemsTable extends PlaybackQueueItems
     with TableInfo<$PlaybackQueueItemsTable, PlaybackQueueItemRow> {
   @override
@@ -10106,6 +10514,8 @@ abstract class _$LibraryDatabase extends GeneratedDatabase {
   late final $PlayHistoryTable playHistory = $PlayHistoryTable(this);
   late final $PlaylistsTable playlists = $PlaylistsTable(this);
   late final $PlaylistItemsTable playlistItems = $PlaylistItemsTable(this);
+  late final $CollectionFavoritesTable collectionFavorites =
+      $CollectionFavoritesTable(this);
   late final $PlaybackQueueItemsTable playbackQueueItems =
       $PlaybackQueueItemsTable(this);
   late final $PlaybackCursorsTable playbackCursors = $PlaybackCursorsTable(
@@ -10135,6 +10545,7 @@ abstract class _$LibraryDatabase extends GeneratedDatabase {
     playHistory,
     playlists,
     playlistItems,
+    collectionFavorites,
     playbackQueueItems,
     playbackCursors,
     meta,
@@ -19038,6 +19449,252 @@ typedef $$PlaylistItemsTableProcessedTableManager =
       PlaylistItemRow,
       PrefetchHooks Function({bool playlistId, bool trackId})
     >;
+typedef $$CollectionFavoritesTableCreateCompanionBuilder =
+    CollectionFavoritesCompanion Function({
+      required String id,
+      required String kind,
+      required String title,
+      Value<String> cover,
+      Value<String> refJson,
+      required int createdAt,
+      Value<int> rowid,
+    });
+typedef $$CollectionFavoritesTableUpdateCompanionBuilder =
+    CollectionFavoritesCompanion Function({
+      Value<String> id,
+      Value<String> kind,
+      Value<String> title,
+      Value<String> cover,
+      Value<String> refJson,
+      Value<int> createdAt,
+      Value<int> rowid,
+    });
+
+class $$CollectionFavoritesTableFilterComposer
+    extends Composer<_$LibraryDatabase, $CollectionFavoritesTable> {
+  $$CollectionFavoritesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get cover => $composableBuilder(
+    column: $table.cover,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get refJson => $composableBuilder(
+    column: $table.refJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$CollectionFavoritesTableOrderingComposer
+    extends Composer<_$LibraryDatabase, $CollectionFavoritesTable> {
+  $$CollectionFavoritesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get cover => $composableBuilder(
+    column: $table.cover,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get refJson => $composableBuilder(
+    column: $table.refJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$CollectionFavoritesTableAnnotationComposer
+    extends Composer<_$LibraryDatabase, $CollectionFavoritesTable> {
+  $$CollectionFavoritesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get kind =>
+      $composableBuilder(column: $table.kind, builder: (column) => column);
+
+  GeneratedColumn<String> get title =>
+      $composableBuilder(column: $table.title, builder: (column) => column);
+
+  GeneratedColumn<String> get cover =>
+      $composableBuilder(column: $table.cover, builder: (column) => column);
+
+  GeneratedColumn<String> get refJson =>
+      $composableBuilder(column: $table.refJson, builder: (column) => column);
+
+  GeneratedColumn<int> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+}
+
+class $$CollectionFavoritesTableTableManager
+    extends
+        RootTableManager<
+          _$LibraryDatabase,
+          $CollectionFavoritesTable,
+          CollectionFavoriteRow,
+          $$CollectionFavoritesTableFilterComposer,
+          $$CollectionFavoritesTableOrderingComposer,
+          $$CollectionFavoritesTableAnnotationComposer,
+          $$CollectionFavoritesTableCreateCompanionBuilder,
+          $$CollectionFavoritesTableUpdateCompanionBuilder,
+          (
+            CollectionFavoriteRow,
+            BaseReferences<
+              _$LibraryDatabase,
+              $CollectionFavoritesTable,
+              CollectionFavoriteRow
+            >,
+          ),
+          CollectionFavoriteRow,
+          PrefetchHooks Function()
+        > {
+  $$CollectionFavoritesTableTableManager(
+    _$LibraryDatabase db,
+    $CollectionFavoritesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$CollectionFavoritesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$CollectionFavoritesTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$CollectionFavoritesTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> kind = const Value.absent(),
+                Value<String> title = const Value.absent(),
+                Value<String> cover = const Value.absent(),
+                Value<String> refJson = const Value.absent(),
+                Value<int> createdAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => CollectionFavoritesCompanion(
+                id: id,
+                kind: kind,
+                title: title,
+                cover: cover,
+                refJson: refJson,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String kind,
+                required String title,
+                Value<String> cover = const Value.absent(),
+                Value<String> refJson = const Value.absent(),
+                required int createdAt,
+                Value<int> rowid = const Value.absent(),
+              }) => CollectionFavoritesCompanion.insert(
+                id: id,
+                kind: kind,
+                title: title,
+                cover: cover,
+                refJson: refJson,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$CollectionFavoritesTable, CollectionFavoriteRow>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$LibraryDatabase,
+                    $CollectionFavoritesTable,
+                    CollectionFavoriteRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$CollectionFavoritesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$LibraryDatabase,
+      $CollectionFavoritesTable,
+      CollectionFavoriteRow,
+      $$CollectionFavoritesTableFilterComposer,
+      $$CollectionFavoritesTableOrderingComposer,
+      $$CollectionFavoritesTableAnnotationComposer,
+      $$CollectionFavoritesTableCreateCompanionBuilder,
+      $$CollectionFavoritesTableUpdateCompanionBuilder,
+      (
+        CollectionFavoriteRow,
+        BaseReferences<
+          _$LibraryDatabase,
+          $CollectionFavoritesTable,
+          CollectionFavoriteRow
+        >,
+      ),
+      CollectionFavoriteRow,
+      PrefetchHooks Function()
+    >;
 typedef $$PlaybackQueueItemsTableCreateCompanionBuilder =
     PlaybackQueueItemsCompanion Function({
       Value<int> position,
@@ -19718,6 +20375,8 @@ class $LibraryDatabaseManager {
       $$PlaylistsTableTableManager(_db, _db.playlists);
   $$PlaylistItemsTableTableManager get playlistItems =>
       $$PlaylistItemsTableTableManager(_db, _db.playlistItems);
+  $$CollectionFavoritesTableTableManager get collectionFavorites =>
+      $$CollectionFavoritesTableTableManager(_db, _db.collectionFavorites);
   $$PlaybackQueueItemsTableTableManager get playbackQueueItems =>
       $$PlaybackQueueItemsTableTableManager(_db, _db.playbackQueueItems);
   $$PlaybackCursorsTableTableManager get playbackCursors =>

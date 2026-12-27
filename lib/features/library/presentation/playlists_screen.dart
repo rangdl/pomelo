@@ -9,6 +9,7 @@ import '../../../shared/widgets/widgets.dart';
 import '../data/database.dart';
 import 'playlist_picker.dart';
 import 'playlist_providers.dart';
+import 'smart_playlist_editor_screen.dart';
 
 /// 歌单列表页（二级页面，路由 `/playlists`）。
 ///
@@ -62,20 +63,36 @@ class PlaylistsView extends ConsumerWidget {
               pageBottomPadding(context, ref, hasNavigation: hasNavigation),
             ),
             children: [
-              Align(
-                alignment: Alignment.centerLeft,
-                child: FilledButton.tonalIcon(
-                  onPressed: () => createPlaylistFlow(context, ref),
-                  icon: const Icon(Icons.add_rounded, size: 20),
-                  label: const Text('新建歌单'),
-                ),
+              Wrap(
+                spacing: AppSpacing.sm,
+                runSpacing: AppSpacing.xs,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  FilledButton.tonalIcon(
+                    key: const ValueKey('new-playlist-button'),
+                    onPressed: () => createPlaylistFlow(context, ref),
+                    icon: const Icon(Icons.add_rounded, size: 20),
+                    label: const Text('新建歌单'),
+                  ),
+                  TextButton.icon(
+                    key: const ValueKey('new-smart-playlist-button'),
+                    onPressed: () => context.push(
+                      '/smart-playlist-edit',
+                      extra: const SmartPlaylistEditorArgs(),
+                    ),
+                    icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+                    label: const Text('新建智能歌单'),
+                  ),
+                ],
               ),
               const SizedBox(height: AppSpacing.sm),
               if (playlists.isEmpty)
                 const EmptyState(
                   icon: Icons.queue_music_rounded,
                   title: '还没有歌单',
-                  message: '点「新建歌单」创建一个，或在歌曲菜单里选择「加入歌单」。',
+                  message:
+                      '点「新建歌单」创建一个，或用「新建智能歌单」按条件自动选曲；'
+                      '在歌曲菜单里也可以「加入歌单」。',
                 )
               else
                 GroupCard(
@@ -114,6 +131,7 @@ class _PlaylistRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final isSmart = playlist.kind == 'smart';
     return ListTile(
       leading: Container(
         width: AppIconBadge.size,
@@ -123,7 +141,7 @@ class _PlaylistRow extends StatelessWidget {
           borderRadius: AppRadius.badgeBorder,
         ),
         child: Icon(
-          Icons.queue_music_rounded,
+          isSmart ? Icons.auto_awesome_rounded : Icons.queue_music_rounded,
           size: AppIconBadge.glyphSize,
           color: AppIconBadge.foreground(scheme),
         ),
@@ -138,7 +156,7 @@ class _PlaylistRow extends StatelessWidget {
         ),
       ),
       subtitle: Text(
-        '$trackCount 首',
+        isSmart ? '智能歌单 · $trackCount 首' : '$trackCount 首',
         style: TextStyle(
           fontSize: AppText.rowSubtitle,
           color: scheme.onSurfaceVariant,

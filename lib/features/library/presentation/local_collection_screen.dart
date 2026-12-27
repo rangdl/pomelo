@@ -6,6 +6,8 @@ import '../../../shared/widgets/widgets.dart';
 import '../../plugins/presentation/library_providers.dart';
 import '../../plugins/presentation/track_list_view.dart';
 import '../domain/local_library.dart';
+import 'collection_favorite_actions.dart';
+import 'collection_favorite_button.dart';
 
 /// 本地库合集（专辑 / 歌手 / 流派）的类型。
 enum LocalCollectionKind {
@@ -83,8 +85,14 @@ class LocalCollectionScreen extends ConsumerWidget {
       );
     }
 
+    final favorite = localCollectionFavorite(args);
     return Scaffold(
-      appBar: AppBar(title: Text(title)),
+      appBar: AppBar(
+        title: Text(title),
+        actions: [
+          if (favorite != null) CollectionFavoriteButton(favorite: favorite),
+        ],
+      ),
       body: TrackListView(
         header: CollectionHeader(
           title: title,

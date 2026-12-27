@@ -465,6 +465,32 @@ class PlaylistItems extends Table {
   Set<Column> get primaryKey => {playlistId, position};
 }
 
+/// 集合条目收藏（歌单 / 专辑 / 歌手）：独立于曲目收藏的条目模型。
+///
+/// 只存条目身份、类型、标题、封面引用与重开详情所需的最小引用；
+/// 曲目收藏仍由 `track_user_state.loved` 承载。
+@DataClassName('CollectionFavoriteRow')
+class CollectionFavorites extends Table {
+  /// 全局稳定标识：本地 `local:<kind>:<id>`，插件 `plugin:<pluginId>:<kind>:<itemId>`。
+  TextColumn get id => text()();
+
+  /// playlist / album / artist。
+  TextColumn get kind => text()();
+
+  TextColumn get title => text()();
+
+  /// 封面引用（URL / 本地路径）；空串表示无封面。
+  TextColumn get cover => text().withDefault(const Constant(''))();
+
+  /// 重开详情所需的引用（本地数字 id / 插件原始条目），JSON。
+  TextColumn get refJson => text().withDefault(const Constant('{}'))();
+
+  IntColumn get createdAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
 /// 播放队列：已入库曲目只存 `track_id`，未入库曲目暂存 `track_json`。
 @DataClassName('PlaybackQueueItemRow')
 class PlaybackQueueItems extends Table {
