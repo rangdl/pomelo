@@ -38,6 +38,7 @@ const List<String> resettableSettingsKeys = [
   'speed',
   'volume',
   'openPlayerOnPlay',
+  'autoCheckUpdate',
   'lockScreenLyricMode',
   'lyricAlignment',
   'lyricOffsetMs',

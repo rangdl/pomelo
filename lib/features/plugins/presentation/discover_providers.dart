@@ -18,7 +18,9 @@ final sheetPluginProvider = Provider<PluginRecord?>((ref) {
       )
       .toList();
   if (list.isEmpty) return null;
-  final selectedId = ref.watch(selectedSearchPluginProvider);
+  final selectedId = singleSelectedSearchPluginId(
+    ref.watch(selectedSearchPluginProvider),
+  );
   if (selectedId == null) return list.first;
   return list.where((p) => p.id == selectedId).firstOrNull;
 });
@@ -31,7 +33,9 @@ final recommendPluginProvider = Provider<PluginRecord?>((ref) {
       .where((p) => p.enabled && p.supportedMethods.contains('getRecommend'))
       .toList();
   if (list.isEmpty) return null;
-  final selectedId = ref.watch(selectedSearchPluginProvider);
+  final selectedId = singleSelectedSearchPluginId(
+    ref.watch(selectedSearchPluginProvider),
+  );
   if (selectedId == null) return list.first;
   return list.where((p) => p.id == selectedId).firstOrNull;
 });

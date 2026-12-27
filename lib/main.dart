@@ -173,6 +173,8 @@ Future<void> main() async {
         ),
       );
       MediaProxyServer.instance?.onAudioCached = archiveService.claim;
+      // 界面侧（app/ 装配层）订阅归档结果，汇总到任务结果页。
+      LocalArchiveService.instance = archiveService;
       // 注册网络文件源（WebDAV / SFTP / SMB / NFS）的构建工厂；
       // 文件源读取器在请求时按配置行构建实例，未注册会抛 UnsupportedError。
       registerNetworkFileSources();

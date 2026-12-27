@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../shared/responsive/app_responsive.dart';
+import '../../../shared/models/local_source.dart';
 import '../../../shared/models/media_item.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
@@ -20,7 +21,8 @@ import 'search_providers.dart';
 
 /// 搜索页主体:搜索框 + 类型筛选 + 结果列表。
 ///
-/// 插件切换已上移到标题栏左侧(见 `PluginPickerButton`),这里只展示当前音源。
+/// 音源切换已上移到标题栏左侧(见 `PluginPickerButton`)。选中「全部音源」时
+/// 并行请求所有可搜索插件并合并去重；选中单个插件时保持原有行为。
 class SearchView extends ConsumerStatefulWidget {
   const SearchView({super.key});
 
@@ -33,9 +35,9 @@ class _SearchViewState extends ConsumerState<SearchView> {
   String _query = '';
   String _type = 'music';
 
-  /// 上一次应用过 `defaultSearchType` 的插件 id。
+  /// 上一次应用过默认类型的音源范围（插件 id 或「全部音源」哨兵值）。
   ///
-  /// 用于区分「换了插件」（要按新插件的默认类型重置）与「用户手动切类型」
+  /// 用于区分「换了音源范围」（要按新范围重置类型）与「用户手动切类型」
   /// （不要被 build 里的纠正逻辑覆盖）。
   String? _typePluginId;
   int _page = 1;
@@ -64,26 +66,43 @@ class _SearchViewState extends ConsumerState<SearchView> {
     return _allTypes.where((t) => allowed.contains(t.$1)).toList();
   }
 
-  /// 换插件后，把当前类型纠正为插件支持的类型。
+  /// 聚合模式下可用的搜索类型：取所有插件支持类型的并集；
+  /// 任一插件未声明限制（空列表 = 全部支持）时直接展示全部类型。
+  List<(String, String)> _typesForAll(List<PluginRecord> plugins) {
+    final allowed = <String>{};
+    for (final plugin in plugins) {
+      final declared = plugin.supportedSearchTypes;
+      if (declared.isEmpty) return _allTypes;
+      allowed.addAll(declared);
+    }
+    final types = _allTypes.where((t) => allowed.contains(t.$1)).toList();
+    return types.isEmpty ? _allTypes : types;
+  }
+
+  /// 换音源范围后，把当前类型纠正为支持的类型。
   ///
-  /// 优先用插件声明的 `defaultSearchType`（对齐 MusicFree），未声明或声明了
-  /// 不支持的类型时才退回第一个可用类型。只在**切换插件**时应用，用户在同
-  /// 一插件内手动选过的类型不会被重置。
-  void _ensureTypeSupported(PluginRecord plugin) {
-    final types = _typesFor(plugin);
+  /// 单插件模式优先用插件声明的 `defaultSearchType`（对齐 MusicFree），
+  /// 聚合模式取第一个可用类型。只在**切换音源范围**时应用，用户在同一范围内
+  /// 手动选过的类型不会被重置。
+  void _ensureTypeSupported({
+    required String scopeId,
+    required List<(String, String)> types,
+    String? preferred,
+  }) {
     if (types.isEmpty) return;
-    final switched = _typePluginId != plugin.id;
+    final switched = _typePluginId != scopeId;
     if (!switched && types.any((t) => t.$1 == _type)) return;
-    final declared = plugin.defaultSearchType;
-    final preferred = types.any((t) => t.$1 == declared)
+    final declared = preferred ?? '';
+    final chosen = types.any((t) => t.$1 == declared)
         ? declared
         : types.first.$1;
-    _typePluginId = plugin.id;
-    if (_type == preferred) return;
-    _type = preferred;
+    _typePluginId = scopeId;
+    if (_type == chosen) return;
+    _type = chosen;
     ref
         .read(searchResultsProvider.notifier)
         .set(const AsyncValue.data(<Object>[]));
+    ref.read(searchSourceIssuesProvider.notifier).clear();
   }
 
   String get _typeLabel => _allTypes
@@ -110,24 +129,31 @@ class _SearchViewState extends ConsumerState<SearchView> {
   }
 
   Future<void> _search({bool unfocus = true}) async {
+    // 手动搜索会取消还没触发的防抖，避免同一查询在 450ms 后再发一遍。
+    _debounce?.cancel();
     final q = _controller.text.trim();
     if (q.isEmpty) return;
     final plugins = ref.read(searchablePluginsProvider);
     if (plugins.isEmpty) return;
     final selectedId = ref.read(selectedSearchPluginProvider);
-    final plugin = plugins.firstWhere(
-      (p) => p.id == selectedId,
-      orElse: () => plugins.first,
-    );
+    final allMode =
+        isAllSearchSourcesSelected(selectedId) && plugins.length > 1;
     if (unfocus) FocusScope.of(context).unfocus();
     setState(() {
       _query = q;
       _page = 1;
     });
     unawaited(ref.read(searchHistoryProvider.notifier).add(q));
-    await ref
-        .read(searchResultsProvider.notifier)
-        .search(plugin, q, page: 1, type: _type);
+    final notifier = ref.read(searchResultsProvider.notifier);
+    if (allMode) {
+      await notifier.searchAll(plugins, q, page: 1, type: _type);
+    } else {
+      final plugin = plugins.firstWhere(
+        (p) => p.id == selectedId,
+        orElse: () => plugins.first,
+      );
+      await notifier.search(plugin, q, page: 1, type: _type);
+    }
   }
 
   /// 切换搜索类型：清空旧结果；已有词则立即按新类型重搜。
@@ -147,20 +173,28 @@ class _SearchViewState extends ConsumerState<SearchView> {
     final plugins = ref.read(searchablePluginsProvider);
     if (plugins.isEmpty) return;
     final selectedId = ref.read(selectedSearchPluginProvider);
-    final plugin = plugins.firstWhere(
-      (p) => p.id == selectedId,
-      orElse: () => plugins.first,
-    );
+    final allMode =
+        isAllSearchSourcesSelected(selectedId) && plugins.length > 1;
     setState(() => _loadingMore = true);
     final next = _page + 1;
-    await ref
-        .read(searchResultsProvider.notifier)
-        .search(plugin, _query, page: next, type: _type);
-    if (mounted) {
-      setState(() {
-        _page = next;
-        _loadingMore = false;
-      });
+    final notifier = ref.read(searchResultsProvider.notifier);
+    try {
+      if (allMode) {
+        await notifier.searchAll(plugins, _query, page: next, type: _type);
+      } else {
+        final plugin = plugins.firstWhere(
+          (p) => p.id == selectedId,
+          orElse: () => plugins.first,
+        );
+        await notifier.search(plugin, _query, page: next, type: _type);
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _page = next;
+          _loadingMore = false;
+        });
+      }
     }
   }
 
@@ -178,6 +212,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
     final plugins = ref.watch(searchablePluginsProvider);
     final selectedId = ref.watch(selectedSearchPluginProvider);
     final results = ref.watch(searchResultsProvider);
+    final issues = ref.watch(searchSourceIssuesProvider);
 
     if (plugins.isEmpty) {
       return const EmptyState(
@@ -186,13 +221,19 @@ class _SearchViewState extends ConsumerState<SearchView> {
         message: '先到「插件管理」安装或启用一个支持搜索的插件。',
       );
     }
+    final allMode =
+        isAllSearchSourcesSelected(selectedId) && plugins.length > 1;
     final current = plugins.firstWhere(
       (p) => p.id == selectedId,
       orElse: () => plugins.first,
     );
-    // 插件切换后可能不再支持当前类型：在 build 前纠正，避免请求注定为空。
-    _ensureTypeSupported(current);
-    final types = _typesFor(current);
+    final types = allMode ? _typesForAll(plugins) : _typesFor(current);
+    // 音源范围切换后可能不再支持当前类型：在 build 前纠正，避免请求注定为空。
+    _ensureTypeSupported(
+      scopeId: allMode ? kAllSearchSourcesId : current.id,
+      types: types,
+      preferred: allMode ? '' : current.defaultSearchType,
+    );
 
     return ContentFrame(
       child: Column(
@@ -273,7 +314,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
                   ),
                 const Spacer(),
                 Text(
-                  current.displayName,
+                  allMode ? '全部音源 · ${plugins.length} 个' : current.displayName,
                   style: TextStyle(
                     fontSize: AppText.compact,
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -282,6 +323,7 @@ class _SearchViewState extends ConsumerState<SearchView> {
               ],
             ),
           ),
+          if (issues.isNotEmpty) _issueBanner(issues),
           if (_query.isEmpty) _historyBar(),
           Expanded(
             child: results.when(
@@ -320,10 +362,40 @@ class _SearchViewState extends ConsumerState<SearchView> {
                         );
                 }
                 return switch (_type) {
-                  'music' => _trackResults(items),
+                  'music' => _trackResults(
+                    items,
+                    plugins: plugins,
+                    allMode: allMode,
+                  ),
                   _ => _collectionResults(items),
                 };
               },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 聚合搜索里不可用音源的提示条。
+  Widget _issueBanner(List<SearchSourceIssue> issues) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.page,
+        0,
+        AppSpacing.page,
+        AppSpacing.xs,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.warning_amber_rounded, size: 16, color: scheme.error),
+          const SizedBox(width: AppSpacing.xs),
+          Expanded(
+            child: Text(
+              '不可用来源：${issues.map((e) => '${e.pluginName}（${e.message}）').join('、')}',
+              style: TextStyle(fontSize: AppText.compact, color: scheme.error),
             ),
           ),
         ],
@@ -405,7 +477,11 @@ class _SearchViewState extends ConsumerState<SearchView> {
   }
 
   /// 单曲结果：分组卡片 + 点击播放。
-  Widget _trackResults(List<Object> items) {
+  Widget _trackResults(
+    List<Object> items, {
+    required List<PluginRecord> plugins,
+    required bool allMode,
+  }) {
     final tracks = items.whereType<Track>().toList();
     final playing = ref.watch(nowPlayingProvider);
     return _withAutoLoad(
@@ -424,6 +500,10 @@ class _SearchViewState extends ConsumerState<SearchView> {
                 TrackTile(
                   item: item,
                   isPlaying: _isSameTrack(item, playing),
+                  // 聚合模式始终标出来源；单插件模式只有多来源才需要标。
+                  sourceLabels: allMode || item.trackSources.length > 1
+                      ? _sourceLabels(item, plugins)
+                      : const <String>[],
                   trailing: TrackMoreButton(item: item),
                   onTap: () => _play(tracks, i),
                 ),
@@ -436,9 +516,43 @@ class _SearchViewState extends ConsumerState<SearchView> {
     );
   }
 
-  /// 判断结果项是否为当前播放曲目。
+  /// 结果行上的来源标记：按曲目实际挂载的来源展示插件名。
+  List<String> _sourceLabels(Track track, List<PluginRecord> plugins) {
+    final names = <String>[];
+    final byId = {for (final plugin in plugins) plugin.id: plugin.displayName};
+    for (final source in track.trackSources) {
+      if (source.isFileSource) {
+        if (!names.contains('文件源')) names.add('文件源');
+        continue;
+      }
+      final pluginId = source.pluginId ?? '';
+      if (pluginId == kLocalPluginId) {
+        if (!names.contains('本地音乐库')) names.add('本地音乐库');
+        continue;
+      }
+      final key = source.sourceKey;
+      final name =
+          byId[pluginId] ??
+          (key != null && key.isNotEmpty
+              ? key
+              : (pluginId.isEmpty ? '未知来源' : pluginId));
+      if (!names.contains(name)) names.add(name);
+    }
+    return names;
+  }
+
+  /// 判断结果项是否为当前播放曲目（多来源曲目任一来源命中即可）。
   bool _isSameTrack(Track item, Track? playing) {
     if (playing == null) return false;
+    final playingIds = {
+      for (final source in playing.trackSources)
+        if (source.identity.isNotEmpty) source.identity,
+    };
+    for (final source in item.trackSources) {
+      if (source.identity.isNotEmpty && playingIds.contains(source.identity)) {
+        return true;
+      }
+    }
     if ((item.pluginId ?? '') != (playing.pluginId ?? '')) return false;
     final id = item.identity.isNotEmpty ? item.identity : item.title;
     return id.isNotEmpty &&

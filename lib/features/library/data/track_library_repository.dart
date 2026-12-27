@@ -10,6 +10,7 @@ import '../../plugins/compat/track_adapter.dart';
 import '../../library/domain/matcher.dart';
 import '../domain/library_item.dart';
 import '../domain/listening_stats.dart';
+import '../domain/local_library.dart';
 import 'database.dart';
 
 /// 入库结果：这次是合并进已有实体，还是新建了一条。
@@ -67,36 +68,27 @@ class TrackLibraryRepository {
 
   /// 读全部来源（含档位），按 priority 升序、同优先级按写入顺序。
   Future<List<TrackSource>> loadSources(int trackId) async {
+    final byTrack = await _loadSourcesBulk([trackId]);
+    return byTrack[trackId] ?? const <TrackSource>[];
+  }
+
+  /// 批量读多条曲目的来源（一次查 `track_sources` / `track_variants` / `files`）。
+  Future<Map<int, List<TrackSource>>> _loadSourcesBulk(
+    List<int> trackIds,
+  ) async {
+    if (trackIds.isEmpty) return const <int, List<TrackSource>>{};
     final rows =
         await (_db.select(_db.trackSources)
-              ..where((t) => t.trackId.equals(trackId))
+              ..where((t) => t.trackId.isIn(trackIds))
               ..orderBy([
                 (t) => OrderingTerm.asc(t.priority),
                 (t) => OrderingTerm.asc(t.id),
               ]))
             .get();
-    final variants =
-        await (_db.select(_db.trackVariants)..where(
-              (v) => v.sourceId.isIn(
-                rows.isEmpty ? const <int>[-1] : rows.map((r) => r.id),
-              ),
-            ))
-            .get();
-    final bySource = <int, List<TrackVariant>>{};
-    for (final v in variants) {
-      bySource
-          .putIfAbsent(v.sourceId, () => [])
-          .add(
-            TrackVariant(
-              qualityKey: v.qualityKey,
-              bitrate: v.bitrate,
-              sampleRate: v.sampleRate,
-              bitDepth: v.bitDepth,
-              format: v.format,
-              available: v.available,
-            ),
-          );
-    }
+    if (rows.isEmpty) return const <int, List<TrackSource>>{};
+    final variantsBySource = await _loadVariantsBulk(
+      rows.map((r) => r.id).toList(),
+    );
     // file 来源的文件路径从 files 表读；插件来源从 payload_json 还原 raw。
     final fileIds = rows.map((r) => r.fileId).whereType<int>().toSet().toList();
     final pathById = <int, String>{};
@@ -108,63 +100,101 @@ class TrackLibraryRepository {
         pathById[f.id] = f.path;
       }
     }
-    final out = <TrackSource>[];
+    final out = <int, List<TrackSource>>{};
     for (final r in rows) {
-      final variantsOfRow = bySource[r.id] ?? const <TrackVariant>[];
-      if (r.originKind == kOriginKindFile) {
-        final path = r.fileId == null ? '' : pathById[r.fileId!] ?? '';
-        if (path.isEmpty) continue;
-        // 文件来源以 `file:<fileSourceId>:<path>` 作为 identity（与写入时一致），
-        // 跨文件源的同路径文件互不冲突；旧数据的 `file:<path>` 在此规范化。
-        // 本地归档/旧数据在 files.path 里是绝对路径，仍可被代理识别为本地文件。
-        final isArchive =
-            r.fileSourceId == null ||
-            r.originKey.startsWith(kLocalIdentityPrefix);
-        // 非归档行：旧格式 `file:<path>` 在此规范化为 `file:<id>:<path>`，
-        // 保证 loadSources 输出的 identity 与写入时一致。
-        final key = isArchive
-            ? '$kLocalIdentityPrefix$path'
-            : _fileOriginKey(path, fileSourceId: r.fileSourceId);
-        out.add(
-          TrackSource(
-            id: path,
-            pluginId: isArchive ? kLocalPluginId : null,
-            variants: variantsOfRow,
-            originKind: kOriginKindFile,
-            fileSourceId: r.fileSourceId,
-            fileId: r.fileId,
-            filePath: path,
-            originKey: key,
-            startMs: r.startMs,
-            endMs: r.endMs,
-            cuePath: r.cuePath,
-            qualityScore: r.qualityScore,
-            priority: r.priority,
-          ),
-        );
-        continue;
-      }
-      final payload = r.payloadJson;
-      out.add(
-        TrackSource(
-          id: r.externalId ?? '',
-          pluginId: r.pluginId,
-          sourceKey: r.sourceKey,
-          raw: payload.isEmpty || payload == '{}'
-              ? const <String, Object?>{}
-              : rawFromStorage(payload),
-          variants: variantsOfRow,
-          originKind: kOriginKindPlugin,
-          originKey: r.originKey,
-          startMs: r.startMs,
-          endMs: r.endMs,
-          cuePath: r.cuePath,
-          qualityScore: r.qualityScore,
-          priority: r.priority,
-        ),
+      final source = _sourceFromRow(
+        r,
+        variants: variantsBySource[r.id] ?? const <TrackVariant>[],
+        pathById: pathById,
       );
+      if (source == null) continue;
+      out.putIfAbsent(r.trackId, () => <TrackSource>[]).add(source);
     }
     return out;
+  }
+
+  /// 批量读音质档位（按来源 id 分组）。
+  Future<Map<int, List<TrackVariant>>> _loadVariantsBulk(
+    List<int> sourceIds,
+  ) async {
+    if (sourceIds.isEmpty) return const <int, List<TrackVariant>>{};
+    final variants = await (_db.select(
+      _db.trackVariants,
+    )..where((v) => v.sourceId.isIn(sourceIds))).get();
+    final out = <int, List<TrackVariant>>{};
+    for (final v in variants) {
+      out
+          .putIfAbsent(v.sourceId, () => <TrackVariant>[])
+          .add(
+            TrackVariant(
+              qualityKey: v.qualityKey,
+              bitrate: v.bitrate,
+              sampleRate: v.sampleRate,
+              bitDepth: v.bitDepth,
+              format: v.format,
+              available: v.available,
+            ),
+          );
+    }
+    return out;
+  }
+
+  /// 把一条 `track_sources` 行还原成 [TrackSource]。
+  ///
+  /// 文件来源缺路径（`files` 行缺失或路径为空）时返回 null，与旧实现跳过
+  /// 该来源的行为一致。
+  static TrackSource? _sourceFromRow(
+    TrackSourceRow r, {
+    required List<TrackVariant> variants,
+    required Map<int, String> pathById,
+  }) {
+    if (r.originKind == kOriginKindFile) {
+      final path = r.fileId == null ? '' : pathById[r.fileId!] ?? '';
+      if (path.isEmpty) return null;
+      // 文件来源以 `file:<fileSourceId>:<path>` 作为 identity（与写入时一致），
+      // 跨文件源的同路径文件互不冲突；旧数据的 `file:<path>` 在此规范化。
+      // 本地归档/旧数据在 files.path 里是绝对路径，仍可被代理识别为本地文件。
+      final isArchive =
+          r.fileSourceId == null ||
+          r.originKey.startsWith(kLocalIdentityPrefix);
+      // 非归档行：旧格式 `file:<path>` 在此规范化为 `file:<id>:<path>`，
+      // 保证 loadSources 输出的 identity 与写入时一致。
+      final key = isArchive
+          ? '$kLocalIdentityPrefix$path'
+          : _fileOriginKey(path, fileSourceId: r.fileSourceId);
+      return TrackSource(
+        id: path,
+        pluginId: isArchive ? kLocalPluginId : null,
+        variants: variants,
+        originKind: kOriginKindFile,
+        fileSourceId: r.fileSourceId,
+        fileId: r.fileId,
+        filePath: path,
+        originKey: key,
+        startMs: r.startMs,
+        endMs: r.endMs,
+        cuePath: r.cuePath,
+        qualityScore: r.qualityScore,
+        priority: r.priority,
+      );
+    }
+    final payload = r.payloadJson;
+    return TrackSource(
+      id: r.externalId ?? '',
+      pluginId: r.pluginId,
+      sourceKey: r.sourceKey,
+      raw: payload.isEmpty || payload == '{}'
+          ? const <String, Object?>{}
+          : rawFromStorage(payload),
+      variants: variants,
+      originKind: kOriginKindPlugin,
+      originKey: r.originKey,
+      startMs: r.startMs,
+      endMs: r.endMs,
+      cuePath: r.cuePath,
+      qualityScore: r.qualityScore,
+      priority: r.priority,
+    );
   }
 
   /// 收藏列表，按 position 升序。
@@ -199,6 +229,379 @@ class TrackLibraryRepository {
     for (final row in rows) {
       final track = await loadTrack(row.read<int>('track_id'));
       if (track != null) out.add(track);
+    }
+    return out;
+  }
+
+  // ---- 本地音乐库浏览 ----
+
+  /// 本地音乐库曲目：只含带本地来源（`origin_kind='file'`）的已入库曲目，
+  /// 不混插件在线内容。
+  ///
+  /// - [query] 非空时按标题 / 歌手 / 专辑模糊过滤（英文不区分大小写，
+  ///   用户输入的 `%` `_` `\` 按字面匹配）；
+  /// - [sort] 排序方式，标题走 `tracks.title_sort_key`；
+  /// - [albumId] / [artistId] / [genreId] 用于专辑 / 歌手 / 流派详情页过滤；
+  /// - [limit] 为 null 时返回全部匹配曲目（「播放全部」用），否则按
+  ///   [offset] 分页。
+  Future<List<Track>> loadLocalTracks({
+    String query = '',
+    LocalTrackSort sort = LocalTrackSort.title,
+    int? albumId,
+    int? artistId,
+    int? genreId,
+    int? limit,
+    int offset = 0,
+  }) async {
+    final where = <String>[_localTrackExists('t')];
+    final vars = <Variable<Object>>[];
+    final pattern = _likePattern(query);
+    if (pattern != null) {
+      where.add(
+        '(t.title LIKE ?$_likeEscape'
+        ' OR EXISTS (SELECT 1 FROM track_artists ta'
+        ' JOIN artists a ON a.id = ta.artist_id'
+        ' WHERE ta.track_id = t.id AND a.name LIKE ?$_likeEscape)'
+        ' OR EXISTS (SELECT 1 FROM albums al'
+        ' WHERE al.id = t.album_id AND al.title LIKE ?$_likeEscape))',
+      );
+      vars
+        ..add(Variable.withString(pattern))
+        ..add(Variable.withString(pattern))
+        ..add(Variable.withString(pattern));
+    }
+    if (albumId != null) {
+      where.add('t.album_id = ?');
+      vars.add(Variable.withInt(albumId));
+    }
+    if (artistId != null) {
+      where.add(
+        "EXISTS (SELECT 1 FROM track_artists ta WHERE ta.track_id = t.id"
+        " AND ta.artist_id = ? AND ta.role = 'main')",
+      );
+      vars.add(Variable.withInt(artistId));
+    }
+    if (genreId != null) {
+      where.add(
+        'EXISTS (SELECT 1 FROM track_genres tg WHERE tg.track_id = t.id'
+        ' AND tg.genre_id = ?)',
+      );
+      vars.add(Variable.withInt(genreId));
+    }
+    final orderBy = switch (sort) {
+      LocalTrackSort.title =>
+        't.title_sort_key ASC, t.title COLLATE NOCASE ASC, t.id ASC',
+      LocalTrackSort.artist =>
+        'artist_name COLLATE NOCASE ASC, t.title_sort_key ASC, t.id ASC',
+      LocalTrackSort.album =>
+        'album_title COLLATE NOCASE ASC, t.disc_no ASC, t.track_no ASC,'
+            ' t.title_sort_key ASC, t.id ASC',
+      LocalTrackSort.addedAt => 'added_at DESC, t.id DESC',
+    };
+    final rows = await _db
+        .customSelect(
+          'SELECT t.id AS id,'
+          ' $_mainArtistSql AS artist_name,'
+          ' $_albumTitleSql AS album_title,'
+          ' $_localAddedAtSql AS added_at'
+          ' FROM tracks t'
+          ' WHERE ${where.join(' AND ')}'
+          ' ORDER BY $orderBy'
+          ' LIMIT ? OFFSET ?',
+          variables: [
+            ...vars,
+            Variable.withInt(limit ?? -1),
+            Variable.withInt(offset),
+          ],
+        )
+        .get();
+    return _hydrateTracks([for (final r in rows) r.read<int>('id')]);
+  }
+
+  /// 本地音乐库专辑：只统计带本地来源的曲目，按专辑标题排序。
+  ///
+  /// [query] 非空时匹配专辑标题或专辑内任一首本地曲目的主歌手。
+  Future<List<LocalAlbum>> loadLocalAlbums({String query = ''}) async {
+    final where = <String>[
+      'EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = al.id'
+          ' AND ${_localTrackExists('t')})',
+    ];
+    final vars = <Variable<Object>>[];
+    final pattern = _likePattern(query);
+    if (pattern != null) {
+      where.add(
+        '(al.title LIKE ?$_likeEscape'
+        ' OR EXISTS (SELECT 1 FROM tracks t'
+        ' JOIN track_artists ta ON ta.track_id = t.id AND ta.role = \'main\''
+        ' JOIN artists a ON a.id = ta.artist_id'
+        ' WHERE t.album_id = al.id AND a.name LIKE ?$_likeEscape))',
+      );
+      vars
+        ..add(Variable.withString(pattern))
+        ..add(Variable.withString(pattern));
+    }
+    final rows = await _db
+        .customSelect(
+          'SELECT al.id AS id, al.title AS title, al.year AS year,'
+          ' (SELECT ar.url FROM artworks ar WHERE ar.id = $_albumCoverIdSql)'
+          ' AS artwork_url,'
+          ' $_albumArtistSql AS artist_name,'
+          ' (SELECT COUNT(*) FROM tracks t WHERE t.album_id = al.id'
+          ' AND ${_localTrackExists('t')}) AS track_count'
+          ' FROM albums al'
+          ' WHERE ${where.join(' AND ')}'
+          ' ORDER BY al.title COLLATE NOCASE ASC, al.id ASC',
+          variables: vars,
+        )
+        .get();
+    return [
+      for (final r in rows)
+        LocalAlbum(
+          id: r.read<int>('id'),
+          title: r.read<String>('title'),
+          artist: r.readNullable<String>('artist_name') ?? '',
+          artwork: r.readNullable<String>('artwork_url') ?? '',
+          trackCount: r.read<int>('track_count'),
+          year: r.readNullable<int>('year'),
+        ),
+    ];
+  }
+
+  /// 本地音乐库歌手：只统计以该歌手为主歌手的本地曲目，按名字排序。
+  Future<List<LocalArtist>> loadLocalArtists({String query = ''}) async {
+    final where = <String>[
+      'EXISTS (SELECT 1 FROM track_artists ta'
+          ' JOIN tracks t ON t.id = ta.track_id'
+          " WHERE ta.artist_id = a.id AND ta.role = 'main'"
+          ' AND ${_localTrackExists('t')})',
+    ];
+    final vars = <Variable<Object>>[];
+    final pattern = _likePattern(query);
+    if (pattern != null) {
+      where.add('a.name LIKE ?$_likeEscape');
+      vars.add(Variable.withString(pattern));
+    }
+    final rows = await _db
+        .customSelect(
+          'SELECT a.id AS id, a.name AS name,'
+          ' (SELECT COUNT(DISTINCT t.id) FROM track_artists ta'
+          ' JOIN tracks t ON t.id = ta.track_id'
+          " WHERE ta.artist_id = a.id AND ta.role = 'main'"
+          ' AND ${_localTrackExists('t')}) AS track_count,'
+          ' (SELECT ar.url FROM artworks ar WHERE ar.id = $_artistCoverIdSql)'
+          ' AS artwork_url'
+          ' FROM artists a'
+          ' WHERE ${where.join(' AND ')}'
+          ' ORDER BY a.name COLLATE NOCASE ASC, a.id ASC',
+          variables: vars,
+        )
+        .get();
+    return [
+      for (final r in rows)
+        LocalArtist(
+          id: r.read<int>('id'),
+          name: r.read<String>('name'),
+          artwork: r.readNullable<String>('artwork_url') ?? '',
+          trackCount: r.read<int>('track_count'),
+        ),
+    ];
+  }
+
+  /// 本地音乐库流派：只统计带本地来源的曲目，按名字排序。
+  Future<List<LocalGenre>> loadLocalGenres({String query = ''}) async {
+    final where = <String>[
+      'EXISTS (SELECT 1 FROM track_genres tg'
+          ' JOIN tracks t ON t.id = tg.track_id'
+          ' WHERE tg.genre_id = g.id AND ${_localTrackExists('t')})',
+    ];
+    final vars = <Variable<Object>>[];
+    final pattern = _likePattern(query);
+    if (pattern != null) {
+      where.add('g.name LIKE ?$_likeEscape');
+      vars.add(Variable.withString(pattern));
+    }
+    final rows = await _db
+        .customSelect(
+          'SELECT g.id AS id, g.name AS name,'
+          ' (SELECT COUNT(*) FROM track_genres tg'
+          ' JOIN tracks t ON t.id = tg.track_id'
+          ' WHERE tg.genre_id = g.id AND ${_localTrackExists('t')})'
+          ' AS track_count'
+          ' FROM genres g'
+          ' WHERE ${where.join(' AND ')}'
+          ' ORDER BY g.name COLLATE NOCASE ASC, g.id ASC',
+          variables: vars,
+        )
+        .get();
+    return [
+      for (final r in rows)
+        LocalGenre(
+          id: r.read<int>('id'),
+          name: r.read<String>('name'),
+          trackCount: r.read<int>('track_count'),
+        ),
+    ];
+  }
+
+  /// 「曲目带本地来源」的 SQL 条件（文件源扫描 + 边听边存归档）。
+  static String _localTrackExists(String alias) =>
+      'EXISTS (SELECT 1 FROM track_sources ts WHERE ts.track_id = $alias.id'
+      " AND ts.origin_kind = 'file')";
+
+  /// SQL `LIKE` 的转义子句：用 `\` 作转义符，关键词里的通配符按字面匹配。
+  static const String _likeEscape = r" ESCAPE '\'";
+
+  /// 曲目首歌手名（按 position 顺序的第一位主歌手）。
+  static const String _mainArtistSql =
+      "COALESCE((SELECT a.name FROM track_artists ta"
+      ' JOIN artists a ON a.id = ta.artist_id'
+      " WHERE ta.track_id = t.id AND ta.role = 'main'"
+      " ORDER BY ta.position ASC, a.id ASC LIMIT 1), '')";
+
+  /// 曲目所属专辑标题。
+  static const String _albumTitleSql =
+      "COALESCE((SELECT al.title FROM albums al WHERE al.id = t.album_id), '')";
+
+  /// 曲目加入本地库的时间：本地来源里最早的一条 `added_at`。
+  static const String _localAddedAtSql =
+      'COALESCE((SELECT MIN(ts.added_at) FROM track_sources ts'
+      " WHERE ts.track_id = t.id AND ts.origin_kind = 'file'), t.created_at)";
+
+  /// 专辑封面：专辑自身封面优先，没有时回落到专辑内第一首本地曲目的封面。
+  static const String _albumCoverIdSql =
+      'COALESCE(al.artwork_id, (SELECT t2.artwork_id FROM tracks t2'
+      ' WHERE t2.album_id = al.id AND t2.artwork_id IS NOT NULL'
+      " AND EXISTS (SELECT 1 FROM track_sources ts WHERE ts.track_id = t2.id"
+      " AND ts.origin_kind = 'file')"
+      ' ORDER BY t2.disc_no ASC, t2.track_no ASC, t2.id ASC LIMIT 1))';
+
+  /// 专辑展示艺人：专辑内第一首本地曲目的主歌手。
+  static const String _albumArtistSql =
+      '(SELECT a.name FROM tracks t2'
+      ' JOIN track_artists ta ON ta.track_id = t2.id AND ta.role = \'main\''
+      ' JOIN artists a ON a.id = ta.artist_id'
+      ' WHERE t2.album_id = al.id'
+      " AND EXISTS (SELECT 1 FROM track_sources ts WHERE ts.track_id = t2.id"
+      " AND ts.origin_kind = 'file')"
+      ' ORDER BY t2.disc_no ASC, t2.track_no ASC, ta.position ASC, a.id ASC'
+      ' LIMIT 1)';
+
+  /// 歌手封面：歌手自身头像优先，没有时回落到其第一首本地曲目的封面。
+  static const String _artistCoverIdSql =
+      'COALESCE(a.artwork_id, (SELECT t2.artwork_id FROM track_artists ta2'
+      ' JOIN tracks t2 ON t2.id = ta2.track_id'
+      ' WHERE ta2.artist_id = a.id AND ta2.role = \'main\''
+      ' AND t2.artwork_id IS NOT NULL'
+      " AND EXISTS (SELECT 1 FROM track_sources ts WHERE ts.track_id = t2.id"
+      " AND ts.origin_kind = 'file')"
+      ' ORDER BY t2.id ASC LIMIT 1))';
+
+  /// 构造 SQL `LIKE` 的模糊匹配串；关键词为空时返回 null（不过滤）。
+  static String? _likePattern(String query) {
+    final text = query.trim();
+    if (text.isEmpty) return null;
+    final escaped = text
+        .replaceAll('\\', '\\\\')
+        .replaceAll('%', '\\%')
+        .replaceAll('_', '\\_');
+    return '%$escaped%';
+  }
+
+  /// 批量还原曲目（来源 / 歌手 / 专辑 / 流派 / 封面各查一次），按 [ids] 顺序返回。
+  ///
+  /// 列表页一次加载上百首，逐条 [loadTrack] 会把查询放大成 N 倍。
+  Future<List<Track>> _hydrateTracks(List<int> ids) async {
+    if (ids.isEmpty) return const <Track>[];
+    final rows = await (_db.select(
+      _db.tracks,
+    )..where((t) => t.id.isIn(ids))).get();
+    if (rows.isEmpty) return const <Track>[];
+    final rowById = {for (final r in rows) r.id: r};
+    final trackIds = rowById.keys.toList();
+    final sources = await _loadSourcesBulk(trackIds);
+    final artists = await _loadMainArtistsBulk(trackIds);
+    final genres = await _loadFirstGenresBulk(trackIds);
+
+    final albumTitles = <int, String>{};
+    final albumIds = rows.map((r) => r.albumId).whereType<int>().toSet();
+    if (albumIds.isNotEmpty) {
+      final albumRows = await (_db.select(
+        _db.albums,
+      )..where((a) => a.id.isIn(albumIds))).get();
+      for (final a in albumRows) {
+        albumTitles[a.id] = a.title;
+      }
+    }
+    final artworkUrls = <int, String>{};
+    final artworkIds = rows.map((r) => r.artworkId).whereType<int>().toSet();
+    if (artworkIds.isNotEmpty) {
+      final artworkRows = await (_db.select(
+        _db.artworks,
+      )..where((a) => a.id.isIn(artworkIds))).get();
+      for (final a in artworkRows) {
+        artworkUrls[a.id] = a.url;
+      }
+    }
+    final out = <Track>[];
+    for (final id in ids) {
+      final row = rowById[id];
+      if (row == null) continue;
+      out.add(
+        _trackFrom(
+          row,
+          sources: sources[id] ?? const <TrackSource>[],
+          artists: artists[id] ?? const <String>[],
+          album: row.albumId == null ? '' : albumTitles[row.albumId!] ?? '',
+          genre: genres[id] ?? '',
+          artwork: row.artworkId == null
+              ? ''
+              : artworkUrls[row.artworkId!] ?? '',
+        ),
+      );
+    }
+    return out;
+  }
+
+  /// 批量读主歌手名（按 position 顺序）。
+  Future<Map<int, List<String>>> _loadMainArtistsBulk(
+    List<int> trackIds,
+  ) async {
+    if (trackIds.isEmpty) return const <int, List<String>>{};
+    final placeholders = List.filled(trackIds.length, '?').join(', ');
+    final rows = await _db
+        .customSelect(
+          'SELECT ta.track_id AS track_id, a.name AS name FROM track_artists ta'
+          ' JOIN artists a ON a.id = ta.artist_id'
+          " WHERE ta.role = 'main' AND ta.track_id IN ($placeholders)"
+          ' ORDER BY ta.track_id ASC, ta.position ASC, a.id ASC',
+          variables: [for (final id in trackIds) Variable.withInt(id)],
+        )
+        .get();
+    final out = <int, List<String>>{};
+    for (final r in rows) {
+      out
+          .putIfAbsent(r.read<int>('track_id'), () => <String>[])
+          .add(r.read<String>('name'));
+    }
+    return out;
+  }
+
+  /// 批量读每首曲目的第一个流派（按流派 id 升序，与 [loadTrack] 一致）。
+  Future<Map<int, String>> _loadFirstGenresBulk(List<int> trackIds) async {
+    if (trackIds.isEmpty) return const <int, String>{};
+    final placeholders = List.filled(trackIds.length, '?').join(', ');
+    final rows = await _db
+        .customSelect(
+          'SELECT tg.track_id AS track_id, g.name AS name FROM track_genres tg'
+          ' JOIN genres g ON g.id = tg.genre_id'
+          ' WHERE tg.track_id IN ($placeholders)'
+          ' ORDER BY tg.track_id ASC, g.id ASC',
+          variables: [for (final id in trackIds) Variable.withInt(id)],
+        )
+        .get();
+    final out = <int, String>{};
+    for (final r in rows) {
+      out.putIfAbsent(r.read<int>('track_id'), () => r.read<String>('name'));
     }
     return out;
   }
@@ -508,11 +911,17 @@ class TrackLibraryRepository {
       // 没有来源信息：只能按 identity 退化处理，不入库来源。
       throw ArgumentError('曲目没有播放来源，无法入库：${track.title}');
     }
-    final identity = _sourceIdentity(source);
+    // 聚合搜索合并出的曲目会挂着多条来源：任一来源命中已有曲目都要并进去，
+    // 否则另一条来源会被当成新曲目重复入库（或撞来源唯一索引）。
+    final sources = track.trackSources.isEmpty
+        ? <TrackSource>[source]
+        : track.trackSources;
 
     // ① 内存索引
-    final cachedId = _identityIndex[identity];
-    if (cachedId != null) {
+    for (final candidate in sources) {
+      final candidateIdentity = _sourceIdentity(candidate);
+      final cachedId = _identityIndex[candidateIdentity];
+      if (cachedId == null) continue;
       final existing = await loadTrack(cachedId);
       if (existing != null) {
         // 命中内存索引也要**落库**，不能只返回合并结果：
@@ -520,16 +929,18 @@ class TrackLibraryRepository {
         // 时长等）如果只存在于返回值里，UI 看着是对的，重启就没了。
         // 直接复用 _mergeInto，与「精确查库」路径保持同一套写入语义。
         final merged = await _mergeInto(cachedId, track, MatchKind.exact, 1.0);
+        _rememberSources(track, cachedId);
         return SaveResult(track: merged, kind: MatchKind.exact, score: 1.0);
       }
-      _identityIndex.remove(identity);
+      _identityIndex.remove(candidateIdentity);
     }
 
     // ② 精确查库
-    final exact = await _findBySource(source);
-    if (exact != null) {
+    for (final candidate in sources) {
+      final exact = await _findBySource(candidate);
+      if (exact == null) continue;
       final merged = await _mergeInto(exact, track, MatchKind.exact, 1.0);
-      _remember(identity, exact);
+      _rememberSources(track, exact);
       return SaveResult(track: merged, kind: MatchKind.exact, score: 1.0);
     }
 
@@ -576,7 +987,7 @@ class TrackLibraryRepository {
         bestResult.kind,
         bestResult.score,
       );
-      _remember(identity, bestTrackId);
+      _rememberSources(track, bestTrackId);
       return SaveResult(
         track: merged,
         kind: bestResult.kind,
@@ -586,7 +997,7 @@ class TrackLibraryRepository {
 
     // ⑤ 新建
     final id = await _insertTrack(track);
-    _remember(identity, id);
+    _rememberSources(track, id);
     final created = await loadTrack(id);
     return SaveResult(
       track: created ?? track.copyWith(id: id),
@@ -806,15 +1217,18 @@ class TrackLibraryRepository {
     await _syncTrackArtists(trackId, artists);
     await _syncTrackGenre(trackId, genreId);
 
-    // 追加这次带来的来源（同 identity 已存在则跳过）。
+    // 追加这次带来的全部来源（同 identity 已存在则跳过）。
     // 注意要查库而不是看合并后的内存对象：incoming 的来源本来就在 merged 里，
     // 需要判断的是它是否「已经在库里」。
     final existingIdentities = {
       for (final s in existing.trackSources) s.identity,
     };
-    final incomingSource = incoming.primarySource!;
-    if (!existingIdentities.contains(_sourceIdentity(incomingSource))) {
-      await _insertSource(trackId, incomingSource, 1);
+    var nextPriority = existing.trackSources.length;
+    for (final incomingSource in incoming.trackSources) {
+      final sourceIdentity = _sourceIdentity(incomingSource);
+      if (existingIdentities.contains(sourceIdentity)) continue;
+      await _insertSource(trackId, incomingSource, nextPriority++);
+      existingIdentities.add(sourceIdentity);
     }
     await _refreshSearchKeys(trackId, merged);
     return merged;
@@ -871,7 +1285,9 @@ class TrackLibraryRepository {
           ? null
           : await _resolveGenre(track.genre.trim()),
     );
-    await _insertSource(id, track.primarySource!, 0);
+    for (final (index, source) in track.trackSources.indexed) {
+      await _insertSource(id, source, index);
+    }
     await _refreshSearchKeys(id, track);
     return id;
   }
@@ -1350,6 +1766,13 @@ class TrackLibraryRepository {
     _identityIndex[identity] = trackId;
   }
 
+  /// 把曲目的全部来源 identity 记入内存索引。
+  void _rememberSources(Track track, int trackId) {
+    for (final source in track.trackSources) {
+      _remember(_sourceIdentity(source), trackId);
+    }
+  }
+
   // ---- 实体解析 ----
 
   Future<int> _ensurePluginRow(String pluginId, int now) async {
@@ -1581,6 +2004,25 @@ class TrackLibraryRepository {
         ? ''
         : artworkRows.first.read<String>('url');
 
+    return _trackFrom(
+      row,
+      sources: sources,
+      artists: artists,
+      album: album,
+      genre: genre,
+      artwork: artwork,
+    );
+  }
+
+  /// 用已经查好的关联数据拼出一条 [Track]。
+  static Track _trackFrom(
+    TrackRow row, {
+    required List<TrackSource> sources,
+    required List<String> artists,
+    required String album,
+    required String genre,
+    required String artwork,
+  }) {
     return Track(
       id: row.id,
       uid: row.uid,

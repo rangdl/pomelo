@@ -81,6 +81,73 @@ void main() {
     });
   });
 
+  test('多来源曲目入库时全部来源都落库（聚合搜索结果场景）', () async {
+    final saved = await repo.save(
+      Track(
+        title: '晴天',
+        artists: const ['周杰伦'],
+        album: '叶惠美',
+        duration: const Duration(seconds: 269),
+        trackSources: [
+          TrackSource(
+            id: 'abc',
+            pluginId: 'pm.kugou',
+            sourceKey: 'kg',
+            raw: {'id': 'abc'},
+          ),
+          TrackSource(
+            id: 'xyz',
+            pluginId: 'pm.qq',
+            sourceKey: 'tx',
+            raw: {'id': 'xyz'},
+          ),
+        ],
+      ),
+    );
+
+    final loaded = await repo.loadTrack(saved.track.id!);
+    expect(loaded!.trackSources.map((s) => s.identity).toList(), [
+      'kg:abc',
+      'tx:xyz',
+    ]);
+  });
+
+  test('多来源曲目任一来源命中已有曲目时合并，不重复建曲', () async {
+    final first = await repo.save(
+      track(pluginId: 'pm.qq', sourceKey: 'tx', sourceId: 'xyz'),
+    );
+    final merged = await repo.save(
+      Track(
+        title: '晴天',
+        artists: const ['周杰伦'],
+        album: '叶惠美',
+        duration: const Duration(seconds: 269),
+        trackSources: [
+          TrackSource(
+            id: 'abc',
+            pluginId: 'pm.kugou',
+            sourceKey: 'kg',
+            raw: {'id': 'abc'},
+          ),
+          TrackSource(
+            id: 'xyz',
+            pluginId: 'pm.qq',
+            sourceKey: 'tx',
+            raw: {'id': 'xyz'},
+          ),
+        ],
+      ),
+    );
+
+    expect(merged.created, isFalse);
+    expect(merged.track.id, first.track.id);
+    final loaded = await repo.loadTrack(first.track.id!);
+    expect(loaded!.trackSources.map((s) => s.identity).toSet(), {
+      'kg:abc',
+      'tx:xyz',
+    });
+  });
+
   test('Live 版与原版不合并', () async {
     final first = await repo.save(
       track(pluginId: 'pm.kugou', sourceKey: 'kg', sourceId: 'abc'),

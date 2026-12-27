@@ -408,15 +408,18 @@ bool canShowComments(WidgetRef ref, Track item) {
 }
 
 /// 来源在 UI 上的展示名：优先音源 key（插件不内置平台映射，显示 key 原文），
-/// 没有 key 时退回插件 id。
-String _sourceLabel(TrackSource? source) {
+/// 没有 key 时退回插件展示名，插件未找到才退回插件 id。
+String _sourceLabel(WidgetRef ref, TrackSource? source) {
   if (source == null) return '未知来源';
   if (source.pluginId == kLocalPluginId) return '本地音乐库';
   if (source.isFileSource) return '文件源';
   final key = source.sourceKey;
   if (key != null && key.isNotEmpty) return key;
-  final plugin = source.pluginId;
-  return (plugin == null || plugin.isEmpty) ? '未知来源' : plugin;
+  final pluginId = source.pluginId;
+  if (pluginId == null || pluginId.isEmpty) return '未知来源';
+  final plugins = ref.read(pluginRepositoryProvider).value?.plugins ?? const [];
+  final plugin = plugins.where((p) => p.id == pluginId).firstOrNull;
+  return plugin?.displayName ?? pluginId;
 }
 
 /// 可切换的远端播放来源：本地音乐库与文件源来源不是「另一个音源」，不能
@@ -512,7 +515,7 @@ void showMoreSheet(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.swap_horiz_rounded),
             title: const Text('切换播放来源'),
-            subtitle: Text('当前：${_sourceLabel(current.primarySource)}'),
+            subtitle: Text('当前：${_sourceLabel(ref, current.primarySource)}'),
             onTap: () async {
               final track = current;
               Navigator.pop(ctx);
@@ -524,7 +527,7 @@ void showMoreSheet(
                   for (final source in _switchableSources(track))
                     SelectionOption(
                       value: source.identity,
-                      label: _sourceLabel(source),
+                      label: _sourceLabel(ref, source),
                     ),
                 ],
               );

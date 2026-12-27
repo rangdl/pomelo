@@ -12,6 +12,9 @@ import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../../library/data/database.dart';
+import '../../library/domain/library_task_result.dart';
+import '../../library/presentation/library_task_providers.dart';
+import '../../library/presentation/local_library_providers.dart';
 import '../../plugins/presentation/library_providers.dart';
 import '../data/file_source_config.dart';
 import '../data/file_source_repository.dart';
@@ -135,6 +138,10 @@ class _FileSourcesScreenState extends ConsumerState<FileSourcesScreen> {
   }
 
   Future<void> _showActions(FileSourceRow row) async {
+    final scanResult = ref
+        .read(libraryTaskResultsProvider)
+        .where((r) => r.key == _scanKeyOf(row.id))
+        .firstOrNull;
     await showAppModal<void>(
       context: context,
       title: row.name,
@@ -181,6 +188,14 @@ class _FileSourcesScreenState extends ConsumerState<FileSourcesScreen> {
                 },
           child: const Text('扫描'),
         ),
+        if (scanResult != null)
+          TextButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              context.push('/library-task-result', extra: scanResult);
+            },
+            child: const Text('上次扫描结果'),
+          ),
         TextButton(
           onPressed: () {
             Navigator.pop(ctx);
@@ -195,6 +210,9 @@ class _FileSourcesScreenState extends ConsumerState<FileSourcesScreen> {
       ],
     );
   }
+
+  /// 扫描结果的去重 key：同一文件源重扫覆盖旧结果。
+  static String _scanKeyOf(int sourceId) => 'scan:$sourceId';
 
   Future<void> _testConnection(FileSourceRow row) async {
     try {
@@ -217,13 +235,32 @@ class _FileSourcesScreenState extends ConsumerState<FileSourcesScreen> {
       final result = await scanner.scan(source);
       ref.invalidate(fileSourceListProvider);
       if (!mounted) return;
+      // 结果不只报个数：完整记录进任务结果页（成功 / 跳过 / 失败文件列表），
+      // toast 只做摘要，点一下展开结果页。
+      final task = LibraryTaskResult(
+        kind: LibraryTaskKind.scan,
+        key: _scanKeyOf(row.id),
+        title: '扫描「${row.name}」',
+        successCount: result.importedTracks,
+        skippedCount: result.skippedFiles,
+        failures: [
+          for (final error in result.errors) LibraryTaskFailure.parse(error),
+        ],
+        finishedAt: DateTime.now().millisecondsSinceEpoch,
+      );
+      ref.read(libraryTaskResultsProvider.notifier).recordScan(task);
+      refreshLocalLibrary(ref);
+      final router = GoRouter.maybeOf(context);
+      void openResult() => router?.push('/library-task-result', extra: task);
       if (result.errors.isEmpty) {
         TopToast.success(
           '扫描完成：新增/更新 ${result.importedTracks} 首，跳过 ${result.skippedFiles} 个',
+          onTap: router == null ? null : openResult,
         );
       } else {
         TopToast.error(
-          '扫描完成但有 ${result.errors.length} 个错误：${result.errors.first}',
+          '扫描完成：新增/更新 ${result.importedTracks} 首，${result.errors.length} 个文件失败',
+          onTap: router == null ? null : openResult,
         );
       }
     } catch (e) {

@@ -28,6 +28,7 @@ import '../../playback/data/media_proxy_http_utils.dart';
 import '../../playback/data/media_proxy_server.dart';
 import 'audio_tag_writer.dart';
 import 'audiotags_tag_writer.dart';
+import '../domain/library_task_result.dart';
 import 'track_library_repository.dart';
 
 /// 归档结果（供日志与测试断言）。
@@ -67,6 +68,27 @@ class LocalArchiveService {
   final bool Function() _isEnabled;
   final AudioTagWriter _tagWriter;
   final Future<Directory> Function() _resolveDirectory;
+
+  /// 当前进程的归档服务实例。
+  ///
+  /// 归档发生在播放代理的后台回调里（不经过 Riverpod），装配层（`main`）
+  /// 把它挂在这里，界面侧的监听器（`app/` 装配层）订阅 [events] 把结果
+  /// 汇入任务结果页。未装配时为 null（单测 / 未启用时）。
+  static LocalArchiveService? instance;
+
+  /// 归档结果事件流（每次归档成功/失败推一条）。
+  Stream<ArchiveTaskEvent> get events => _events.stream;
+  final StreamController<ArchiveTaskEvent> _events =
+      StreamController<ArchiveTaskEvent>.broadcast();
+
+  void dispose() {
+    if (!_events.isClosed) _events.close();
+  }
+
+  void _emit(ArchiveTaskEvent event) {
+    if (_events.isClosed) return;
+    _events.add(event);
+  }
 
   /// 同一 cacheKey 的归档串行执行，避免同一首歌被并发归档两次。
   final Map<String, Future<ArchiveOutcome?>> _inFlight = {};
@@ -112,13 +134,18 @@ class LocalArchiveService {
   }) {
     final existing = _inFlight[cacheKey];
     if (existing != null) return existing;
-    final future = _archiveInternal(
-      cacheKey: cacheKey,
-      cacheId: cacheId,
-      audioFile: audioFile,
-      contentType: contentType,
-      track: track,
-    ).whenComplete(() => _inFlight.remove(cacheKey));
+    final future =
+        _archiveInternal(
+          cacheKey: cacheKey,
+          cacheId: cacheId,
+          audioFile: audioFile,
+          contentType: contentType,
+          track: track,
+        ).whenComplete(() {
+          // 用块体丢弃 `Map.remove` 的返回值：直接 `=> _inFlight.remove(...)`
+          // 会把同一个 Future 返回给 whenComplete，导致它等自己、永远不完成。
+          _inFlight.remove(cacheKey);
+        });
     _inFlight[cacheKey] = future;
     return future;
   }
@@ -141,6 +168,13 @@ class LocalArchiveService {
           LogModule.storage,
           '缓存文件不是可识别的音频，跳过归档',
           fields: {'cacheKey': cacheKey, 'path': audioFile.path},
+        );
+        _emit(
+          ArchiveTaskEvent(
+            title: track.title,
+            path: audioFile.path,
+            error: '不是可识别的音频',
+          ),
         );
         return null;
       }
@@ -186,6 +220,13 @@ class LocalArchiveService {
           '归档文件已保存但曲目未拿到本地 id',
           fields: {'cacheKey': cacheKey, 'path': target.path},
         );
+        _emit(
+          ArchiveTaskEvent(
+            title: track.title,
+            path: target.path,
+            error: '曲目未能入库',
+          ),
+        );
         return ArchiveOutcome._(archivedPath: target.path);
       }
       await _repo.attachLocalSource(
@@ -213,6 +254,7 @@ class LocalArchiveService {
           'hasCover': '${cover != null}',
         },
       );
+      _emit(ArchiveTaskEvent(title: track.title, path: target.path));
       return ArchiveOutcome._(archivedPath: target.path, trackId: trackId);
     } catch (e) {
       // 失败保留缓存：调用方不会删缓存，下次播放仍可命中。同时释放认领
@@ -223,6 +265,13 @@ class LocalArchiveService {
         '边听边存归档失败，保留缓存',
         fields: {'cacheKey': cacheKey, 'kind': describeError(e)},
         exception: e,
+      );
+      _emit(
+        ArchiveTaskEvent(
+          title: track.title,
+          path: audioFile.path,
+          error: describeError(e),
+        ),
       );
       return null;
     }

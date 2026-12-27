@@ -6,6 +6,7 @@ import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
+import '../../library/presentation/local_library_view.dart';
 import '../../library/presentation/playlists_screen.dart';
 import '../../playback/application/player_actions.dart';
 import '../../playback/presentation/player_sheet.dart';
@@ -13,7 +14,7 @@ import 'library_providers.dart';
 import 'track_more.dart';
 import '../../../shared/settings/open_player_on_play.dart';
 
-/// 我的：收藏、最近播放与歌单。
+/// 我的：收藏、最近播放、歌单与本地音乐。
 ///
 /// 外壳 [AdaptiveAppShell] 已提供 AppBar（标题「我的」），此页不再自套
 /// Scaffold 的 AppBar，只放 TabBar + 内容。
@@ -23,7 +24,7 @@ class LibraryScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return DefaultTabController(
-      length: 3,
+      length: 4,
       // Builder 提供 DefaultTabController 之下的 context，
       // 否则在 build 里直接 DefaultTabController.of(context) 会找不到控制器。
       child: Builder(
@@ -37,17 +38,18 @@ class LibraryScreen extends ConsumerWidget {
                       Tab(text: '收藏'),
                       Tab(text: '最近播放'),
                       Tab(text: '歌单'),
+                      Tab(text: '本地'),
                     ],
                   ),
                 ),
-                // 「清空」只对当前 tab 有意义:收藏页清收藏,历史页清历史。
+                // 「清空」只对收藏 / 历史两个 tab 有意义:收藏页清收藏,历史页清历史。
                 // 收进更多菜单并二次确认,避免误触清空全部数据。
-                // 歌单 Tab 自己提供新建/管理入口,不显示清空菜单。
+                // 歌单 / 本地 tab 自己提供入口,不显示清空菜单。
                 AnimatedBuilder(
                   animation: DefaultTabController.of(context),
                   builder: (context, _) {
                     final index = DefaultTabController.of(context).index;
-                    if (index == 2) return const SizedBox.shrink();
+                    if (index >= 2) return const SizedBox.shrink();
                     final onHistory = index == 1;
                     return Padding(
                       padding: const EdgeInsets.only(right: AppSpacing.sm),
@@ -93,6 +95,7 @@ class LibraryScreen extends ConsumerWidget {
                   _SongList(tab: _ListTab.favorites),
                   _SongList(tab: _ListTab.history),
                   PlaylistsView(hasNavigation: true),
+                  LocalLibraryView(hasNavigation: true),
                 ],
               ),
             ),

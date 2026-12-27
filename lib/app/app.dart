@@ -1,17 +1,24 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../features/library/data/local_archive_service.dart';
+import '../features/library/domain/library_task_result.dart';
+import '../features/library/presentation/library_task_providers.dart';
+import '../features/library/presentation/local_library_providers.dart';
 import '../shared/app_keys.dart';
 import '../shared/responsive/app_responsive.dart';
 import '../shared/widgets/top_toast.dart';
 import 'player_shortcuts.dart';
+import 'router.dart';
 import 'scroll_behavior.dart';
 import '../shared/settings/app_font.dart';
 import '../shared/settings/theme_color.dart';
 import '../shared/settings/theme_mode.dart';
 import '../features/playback/presentation/playback_providers.dart';
 import '../features/playback/application/listening_stats_tracker.dart';
-import 'router.dart';
+import '../features/settings/presentation/startup_update_checker.dart';
 import 'theme.dart';
 
 class PomeloApp extends ConsumerWidget {
@@ -53,11 +60,71 @@ class PomeloApp extends ConsumerWidget {
         child: MirroredSideInsets(
           child: AppResponsiveScope(
             child: TopToastHost(
-              child: PlayerShortcuts(child: child ?? const SizedBox.shrink()),
+              child: StartupUpdateChecker(
+                child: ArchiveOutcomeListener(
+                  child: PlayerShortcuts(
+                    child: child ?? const SizedBox.shrink(),
+                  ),
+                ),
+              ),
             ),
           ),
         ),
       ),
     );
   }
+}
+
+/// 订阅「边听边存」归档结果：汇入任务结果列表，失败时弹可展开的提示。
+///
+/// 归档发生在播放代理的后台回调里（`LocalArchiveService`，不经过 Riverpod），
+/// 装配层在这里把它的结果流接到 provider 与 Toast 上。
+class ArchiveOutcomeListener extends ConsumerStatefulWidget {
+  const ArchiveOutcomeListener({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  ConsumerState<ArchiveOutcomeListener> createState() =>
+      _ArchiveOutcomeListenerState();
+}
+
+class _ArchiveOutcomeListenerState
+    extends ConsumerState<ArchiveOutcomeListener> {
+  StreamSubscription<ArchiveTaskEvent>? _subscription;
+
+  @override
+  void initState() {
+    super.initState();
+    _subscription = LocalArchiveService.instance?.events.listen(_onEvent);
+  }
+
+  @override
+  void dispose() {
+    _subscription?.cancel();
+    super.dispose();
+  }
+
+  void _onEvent(ArchiveTaskEvent event) {
+    if (!mounted) return;
+    ref.read(libraryTaskResultsProvider.notifier).recordArchive(event);
+    refreshLocalLibrary(ref);
+    // 成功静默（边听边存开着时每首歌都会归档，逐条弹提示会吵）；
+    // 失败才提示，且点一下可展开结果页看失败文件列表。
+    if (event.succeeded) return;
+    final result = ref
+        .read(libraryTaskResultsProvider)
+        .where((r) => r.key == kArchiveTaskKey)
+        .firstOrNull;
+    final router = ref.read(appRouterProvider);
+    TopToast.error(
+      '归档失败：${event.title.isEmpty ? event.path : event.title}',
+      onTap: result == null
+          ? null
+          : () => router.push('/library-task-result', extra: result),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

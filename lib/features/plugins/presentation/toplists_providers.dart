@@ -13,7 +13,9 @@ final toplistPluginProvider = Provider<PluginRecord?>((ref) {
       .where((p) => p.enabled && p.supportedMethods.contains('getTopLists'))
       .toList();
   if (list.isEmpty) return null;
-  final selectedId = ref.watch(selectedSearchPluginProvider);
+  final selectedId = singleSelectedSearchPluginId(
+    ref.watch(selectedSearchPluginProvider),
+  );
   // 未选插件时默认第一个；选了就严格跟随（不支持榜单则留空，避免展示别的插件内容）。
   if (selectedId == null) return list.first;
   return list.where((p) => p.id == selectedId).firstOrNull;

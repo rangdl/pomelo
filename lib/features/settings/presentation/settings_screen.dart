@@ -1,14 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 
+import '../application/app_update_controller.dart';
 import '../application/settings_reset_service.dart';
+import '../../../shared/platform/platform_capabilities.dart';
 import '../../../shared/responsive/app_responsive.dart';
+import '../../../shared/settings/auto_check_update.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
+import 'app_update_dialog.dart';
 
 /// 设置页:分组卡片列表(iOS 设置风格)。
 ///
@@ -22,6 +25,9 @@ class SettingsScreen extends ConsumerWidget {
     // 底部留白统一由 pageBottomPadding 计算：跟随导航胶囊高度、计入安全区，
     // 并且只在实际显示浮层时才留空间。
     final bottomInset = pageBottomPadding(context, ref, hasNavigation: true);
+    final updateState = ref.watch(appUpdateControllerProvider);
+    final autoCheckUpdate = ref.watch(autoCheckUpdateProvider);
+    final installedVersion = ref.watch(packageInfoProvider).value?.version;
     return ContentFrame(
       child: ListView(
         // 固定 PageStorageKey：底部留白随导航胶囊高度变化时会重建列表，
@@ -115,6 +121,35 @@ class SettingsScreen extends ConsumerWidget {
                 subtitle: '本地优先的 Flutter 音乐播放器',
               ),
               SettingsItem(
+                icon: Icons.system_update_rounded,
+                title: '检查更新',
+                subtitle: _updateSubtitle(updateState, installedVersion),
+                trailing: updateState.isChecking
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : null,
+                onTap: updateState.isChecking
+                    ? null
+                    : () => _checkUpdate(context, ref),
+              ),
+              SettingsItem(
+                icon: Icons.update_rounded,
+                title: '启动时自动检查更新',
+                subtitle: autoCheckUpdate ? '开启' : '关闭',
+                showChevron: false,
+                trailing: Switch(
+                  value: autoCheckUpdate,
+                  onChanged: (v) =>
+                      ref.read(autoCheckUpdateProvider.notifier).set(v),
+                ),
+                onTap: () => ref
+                    .read(autoCheckUpdateProvider.notifier)
+                    .set(!autoCheckUpdate),
+              ),
+              SettingsItem(
                 icon: Icons.article_rounded,
                 title: '运行日志',
                 subtitle: '查看最近的错误与运行记录',
@@ -132,6 +167,48 @@ class SettingsScreen extends ConsumerWidget {
         ],
       ),
     );
+  }
+
+  /// 检查更新入口的副标题：检查中/结果/当前版本。
+  String _updateSubtitle(UpdateCheckState state, String? version) {
+    switch (state.status) {
+      case UpdateCheckStatus.checking:
+        return '正在检查更新…';
+      case UpdateCheckStatus.available:
+        return '发现新版本 ${state.release?.version ?? ''}';
+      case UpdateCheckStatus.upToDate:
+        return '已是最新版本';
+      case UpdateCheckStatus.failed:
+        return '检查失败，点击重试';
+      case UpdateCheckStatus.idle:
+        return version == null || version.isEmpty
+            ? '检查是否有新版本'
+            : '当前版本 $version';
+    }
+  }
+
+  /// 手动检查更新：结果用提示或更新弹层反馈，不崩溃。
+  Future<void> _checkUpdate(BuildContext context, WidgetRef ref) async {
+    final state = await ref.read(appUpdateControllerProvider.notifier).check();
+    if (!context.mounted) return;
+    switch (state.status) {
+      case UpdateCheckStatus.available:
+        final release = state.release;
+        if (release == null) return;
+        await showAppUpdateDialog(
+          context,
+          release: release,
+          installedVersion: state.installedVersion ?? '',
+          platform: updatePlatformOf(ref.read(platformCapabilitiesProvider)),
+        );
+      case UpdateCheckStatus.upToDate:
+        TopToast.success('已是最新版本');
+      case UpdateCheckStatus.failed:
+        TopToast.error(state.errorMessage ?? '检查更新失败，请稍后重试');
+      case UpdateCheckStatus.idle:
+      case UpdateCheckStatus.checking:
+        break;
+    }
   }
 
   /// 一键还原：二次确认后重置**界面偏好类**设置。
@@ -158,34 +235,29 @@ class SettingsScreen extends ConsumerWidget {
 }
 
 /// 页面最底部的版本号。
-class _VersionFooter extends StatelessWidget {
+class _VersionFooter extends ConsumerWidget {
   const _VersionFooter();
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
-    return FutureBuilder<PackageInfo>(
-      future: PackageInfo.fromPlatform(),
-      builder: (context, snap) {
-        final info = snap.data;
-        if (info == null) return const SizedBox(height: AppSpacing.xl);
-        // 只显示「版本号（构建号）」，与安装包一致。
-        final version = info.buildNumber.isEmpty
-            ? info.version
-            : '${info.version} (${info.buildNumber})';
-        return Padding(
-          padding: const EdgeInsets.only(top: AppSpacing.lg),
-          child: Center(
-            child: Text(
-              '柚子音乐 $version',
-              style: TextStyle(
-                fontSize: AppText.compact,
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
+    final info = ref.watch(packageInfoProvider).value;
+    if (info == null) return const SizedBox(height: AppSpacing.xl);
+    // 只显示「版本号（构建号）」，与安装包一致。
+    final version = info.buildNumber.isEmpty
+        ? info.version
+        : '${info.version} (${info.buildNumber})';
+    return Padding(
+      padding: const EdgeInsets.only(top: AppSpacing.lg),
+      child: Center(
+        child: Text(
+          '柚子音乐 $version',
+          style: TextStyle(
+            fontSize: AppText.compact,
+            color: scheme.onSurfaceVariant,
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }

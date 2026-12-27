@@ -29,15 +29,30 @@ class TrackListView extends ConsumerStatefulWidget {
     required this.loader,
     this.header,
     this.emptyHint = '这里还没有歌曲',
+    this.emptyMessage = '换个歌单或稍后重试。',
     this.resetKey,
+    this.hasNavigation = false,
+    this.playAllLoader,
   });
 
   final TrackPageLoader loader;
   final Widget? header;
   final String emptyHint;
 
+  /// 空态下的补充说明。
+  final String emptyMessage;
+
   /// 值变化时清空已加载数据并从第一页重来（如切换到另一个歌手）。
   final Object? resetKey;
+
+  /// 一级页面（「我的」页 Tab）传 true：底部还要避开导航胶囊。
+  final bool hasNavigation;
+
+  /// 「播放全部 / 随机播放」的数据源；不传时播放已加载的条目。
+  ///
+  /// 分页列表默认只拿到前几页；本地库这类「全量都在库里」的场景，
+  /// 播放全部要按当前条件取全部曲目。
+  final Future<List<Track>> Function()? playAllLoader;
 
   @override
   ConsumerState<TrackListView> createState() => _TrackListViewState();
@@ -74,7 +89,7 @@ class _TrackListViewState extends ConsumerState<TrackListView> {
       empty: EmptyState(
         icon: Icons.music_note_rounded,
         title: widget.emptyHint,
-        message: '换个歌单或稍后重试。',
+        message: widget.emptyMessage,
       ),
       builder: (context, state) {
         final items = state.items;
@@ -84,22 +99,24 @@ class _TrackListViewState extends ConsumerState<TrackListView> {
               AppSpacing.page,
               AppSpacing.sm,
               AppSpacing.page,
-              pageBottomPadding(context, ref),
+              pageBottomPadding(
+                context,
+                ref,
+                hasNavigation: widget.hasNavigation,
+              ),
             ),
             children: [
               if (widget.header != null) widget.header!,
               Row(
                 children: [
                   FilledButton.tonalIcon(
-                    onPressed: () =>
-                        ref.read(playerActionsProvider).playAll(items),
+                    onPressed: () => _playAll(items, shuffle: false),
                     icon: const Icon(Icons.play_arrow_rounded, size: 20),
                     label: const Text('播放全部'),
                   ),
                   const SizedBox(width: AppSpacing.sm),
                   TextButton.icon(
-                    onPressed: () =>
-                        ref.read(playerActionsProvider).shufflePlay(items),
+                    onPressed: () => _playAll(items, shuffle: true),
                     icon: const Icon(Icons.shuffle_rounded, size: 18),
                     label: const Text('随机播放'),
                   ),
@@ -146,6 +163,23 @@ class _TrackListViewState extends ConsumerState<TrackListView> {
         );
       },
     );
+  }
+
+  /// 播放全部 / 随机播放；配了 [TrackListView.playAllLoader] 时先取全量曲目。
+  Future<void> _playAll(List<Track> loaded, {required bool shuffle}) async {
+    try {
+      final loader = widget.playAllLoader;
+      final items = loader == null ? loaded : await loader();
+      if (items.isEmpty) return;
+      final actions = ref.read(playerActionsProvider);
+      if (shuffle) {
+        await actions.shufflePlay(items);
+      } else {
+        await actions.playAll(items);
+      }
+    } catch (e) {
+      if (mounted) TopToast.error('播放失败: $e');
+    }
   }
 
   /// 判断列表项是否就是当前正在播放的曲目（插件 id + 曲目 id）。

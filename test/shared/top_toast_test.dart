@@ -147,5 +147,29 @@ void main() {
       expect(find.text('点我关掉'), findsNothing);
       await settle(tester);
     });
+
+    testWidgets('带 onTap 的提示尾部显示「查看」，点一下收起并执行回调', (tester) async {
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(_app());
+      var tapped = 0;
+      TopToast.success('扫描完成', onTap: () => tapped++);
+      await tester.pumpAndSettle();
+      expect(find.text('查看'), findsOneWidget);
+
+      await tester.tap(find.text('查看'));
+      await tester.pumpAndSettle();
+      expect(tapped, 1);
+      expect(find.text('扫描完成'), findsNothing);
+      await settle(tester);
+
+      // 不带 onTap 的提示不显示「查看」。
+      TopToast.info('普通提示');
+      await tester.pumpAndSettle();
+      expect(find.text('查看'), findsNothing);
+      await settle(tester);
+    });
   });
 }

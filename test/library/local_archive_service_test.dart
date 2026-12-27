@@ -7,6 +7,7 @@ import 'package:pomelo/features/library/data/audio_tag_writer.dart';
 import 'package:pomelo/features/library/data/database.dart';
 import 'package:pomelo/features/library/data/local_archive_service.dart';
 import 'package:pomelo/features/library/data/track_library_repository.dart';
+import 'package:pomelo/features/library/domain/library_task_result.dart';
 import 'package:pomelo/features/playback/data/media_proxy_server.dart';
 import 'package:pomelo/shared/models/local_source.dart';
 import 'package:pomelo/shared/models/track.dart';
@@ -133,6 +134,60 @@ void main() {
     }
     return null;
   }
+
+  test('归档结果事件：成功发成功事件，异常发失败事件（供结果页汇总）', () async {
+    final events = <ArchiveTaskEvent>[];
+    final audioFile = File('${tmp.path}/cache.audio');
+    await audioFile.writeAsBytes(audioBytes);
+
+    final ok = service(isEnabled: () => true);
+    final sub = ok.events.listen(events.add);
+    final outcome = await ok.archive(
+      cacheKey: 'evt-ok',
+      cacheId: 'evt-ok',
+      audioFile: audioFile,
+      contentType: 'audio/mpeg',
+      track: track(),
+    );
+    expect(outcome, isNotNull);
+    await Future<void>.delayed(Duration.zero);
+    expect(events, hasLength(1));
+    expect(events.single.succeeded, isTrue);
+    expect(events.single.title, '晴天');
+    expect(events.single.path, endsWith('晴天 - 周杰伦.mp3'));
+    await sub.cancel();
+
+    // 目标目录解析失败 → 归档失败事件带原因。
+    final failing = LocalArchiveService(
+      repo: repo,
+      proxy: proxy,
+      isEnabled: () => true,
+      tagWriter: tagWriter,
+      resolveDirectory: () async => throw StateError('磁盘已满'),
+    );
+    final failSub = failing.events.listen(events.add);
+    final failed = await failing.archive(
+      cacheKey: 'evt-fail',
+      cacheId: 'evt-fail',
+      audioFile: audioFile,
+      contentType: 'audio/mpeg',
+      track: Track(
+        title: '稻香',
+        artists: const ['周杰伦'],
+        trackSources: const [
+          TrackSource(id: 'def', pluginId: 'pm.kugou', sourceKey: 'kg'),
+        ],
+      ),
+    );
+    expect(failed, isNull);
+    await Future<void>.delayed(Duration.zero);
+    expect(events, hasLength(2));
+    expect(events.last.succeeded, isFalse);
+    expect(events.last.title, '稻香');
+    // 失败原因走 describeError 归一成短文案（与日志一致）。
+    expect(events.last.error, isNotEmpty);
+    await failSub.cancel();
+  });
 
   test('开关关闭时不认领：缓存保持原样，不产生归档文件', () async {
     final archive = service(isEnabled: () => false);

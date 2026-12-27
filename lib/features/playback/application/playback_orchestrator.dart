@@ -349,7 +349,7 @@ class PlaybackOrchestrator {
     if (item.identity == identity) return false;
 
     final trackId = item.id;
-    if (trackId == null) return false;
+    if (trackId == null) return _switchInMemorySource(item, identity);
 
     final repo = await ref.read(trackLibraryRepositoryProvider.future);
     final changed = await repo.selectSource(trackId, identity);
@@ -369,6 +369,56 @@ class PlaybackOrchestrator {
     }
 
     // 用更新后的曲目对象重播；队列里的引用会在下一轮刷新时同步。
+    ref.read(nowPlayingProvider.notifier).set(updated);
+    await safePlay(updated);
+    AppLogger.instance.info(
+      LogModule.playback,
+      '已切换播放来源',
+      fields: {
+        ...trackFields(updated),
+        'from': previousSource?.identity ?? '',
+        'to': identity,
+      },
+    );
+    return true;
+  }
+
+  /// 未入库曲目（如聚合搜索结果）切换来源：直接在内存里重排来源并重播。
+  ///
+  /// 入库曲目走 [switchSource] 的持久化分支；未入库曲目没有媒体库 id，
+  /// 无法写 `track_sources.priority`，但同一份 `trackSources` 已经在队列 /
+  /// 当前曲目里，重排后直接重播即可。播放入库时会把全部来源一并写入库。
+  Future<bool> _switchInMemorySource(Track item, String identity) async {
+    final target = item.trackSources
+        .where((s) => s.identity == identity)
+        .firstOrNull;
+    if (target == null) return false;
+    // 本地音乐库与文件源不是「另一个音源」，不能拿来切换首选来源。
+    if (target.isFileSource || target.pluginId == kLocalPluginId) return false;
+
+    final updated = item.copyWith(
+      trackSources: List.unmodifiable([
+        target,
+        for (final source in item.trackSources)
+          if (source.identity != identity) source,
+      ]),
+    );
+    final previousSource = item.primarySource;
+    // 新旧来源的缓存键必须分别失效：共用旧键会继续命中已经过期的地址。
+    for (final source in [previousSource, target]) {
+      if (source == null) continue;
+      final key = resolver.mediaKey(item, null, source);
+      _links?.remove(key);
+      await proxy?.evictAudio(key);
+    }
+
+    final oldIdentity = item.identity;
+    ref
+        .read(playQueueProvider.notifier)
+        .replaceWhere(
+          (queued) => queued.id == null && queued.identity == oldIdentity,
+          (_) => updated,
+        );
     ref.read(nowPlayingProvider.notifier).set(updated);
     await safePlay(updated);
     AppLogger.instance.info(

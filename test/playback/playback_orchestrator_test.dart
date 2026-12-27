@@ -836,6 +836,47 @@ void main() {
     });
   });
 
+  group('未入库曲目切换来源', () {
+    test('重排来源并重播，队列与当前曲目同步', () async {
+      MediaLinkCache.instance = null;
+      addTearDown(() => MediaLinkCache.instance = null);
+      final item = track(
+        sources: [
+          TrackSource(id: 'a1', pluginId: 'p1'),
+          TrackSource(id: 'b1', pluginId: 'p2'),
+        ],
+      );
+      container.read(playQueueProvider.notifier).setAll([item]);
+      container.read(nowPlayingProvider.notifier).set(item);
+
+      final ok = await orchestrator.switchSource(item, 'p2:b1');
+      expect(ok, isTrue);
+
+      final current = container.read(nowPlayingProvider)!;
+      expect(current.identity, 'p2:b1');
+      expect(current.trackSources.map((s) => s.identity).toList(), [
+        'p2:b1',
+        'p1:a1',
+      ]);
+      expect(container.read(playQueueProvider).single.identity, 'p2:b1');
+      // 新旧来源的缓存键都要淘汰。
+      expect(proxy.evicted, hasLength(2));
+      expect(host.openedUrls, isNotEmpty);
+    });
+
+    test('目标来源不存在时返回 false 且不重播', () async {
+      final item = track(
+        sources: [
+          TrackSource(id: 'a1', pluginId: 'p1'),
+          TrackSource(id: 'b1', pluginId: 'p2'),
+        ],
+      );
+      final ok = await orchestrator.switchSource(item, 'p9:zz');
+      expect(ok, isFalse);
+      expect(host.openedUrls, isEmpty);
+    });
+  });
+
   group('注入链接缓存端口', () {
     test('刷新与链接过期淘汰写入注入端口，不依赖全局单例', () async {
       MediaLinkCache.instance = null;
