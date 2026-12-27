@@ -186,7 +186,8 @@ StatefulShellRoute.indexedStack        # 一级导航壳(3 个入口)
 
 把设置、收藏、历史、插件等用户数据备份到任意 WebDAV（坚果云 / Nextcloud / 群晖 / Alist），支持从远端恢复。
 
-- **分层**：`domain/backup_manifest.dart`（备份包结构与格式版本校验）、`data/backup_archive.dart`（zip 打包/解包）、`data/webdav_client.dart`（自研 WebDAV 客户端）、`data/backup_repository.dart`（按范围打包/全量还原）、`data/library_backup_sections.dart`（库内 section 与 SQLite 的双向转换）、`data/backup_config.dart`（非敏感配置，存 `settings.json` 的 `webdav` 字段）、`data/backup_secrets.dart`（密码走 `flutter_secure_storage`）、`data/backup_service.dart`（编排）、`presentation/backup_settings_screen.dart`（UI，路由 `/settings/backup`）。
+- **分层**：`domain/backup_manifest.dart`（备份包结构与格式版本校验）、`data/backup_archive.dart`（zip 打包/解包）、`data/webdav_client.dart`（自研 WebDAV 客户端）、`data/backup_repository.dart`（按范围打包/全量还原）、`data/library_backup_sections.dart`（库内 section 与 SQLite 的双向转换）、`data/backup_config.dart`（非敏感配置，存 `settings.json` 的 `webdav` 字段）、`data/backup_secrets.dart`（密码走 `flutter_secure_storage`）、`data/backup_service.dart`（WebDAV 编排）、`data/local_backup_service.dart`（本地 zip 导出/恢复编排）、`presentation/backup_settings_screen.dart`（UI，路由 `/settings/backup`）。
+- **本地文件导出/恢复**：备份设置页的「导出到本地文件 / 从本地文件恢复」复用同一份范围配置与 `BackupArchive` / `BackupRepository`（含恢复失败回滚），只是不经过网络。桌面端走系统「另存为」/ 打开文件对话框；移动端没有另存为对话框，导出先写临时文件再弹系统分享面板（与日志导出做法一致）。
 - **备份包格式**：单个 zip，`manifest.json` 记格式版本与每个文件的 SHA-256；每类数据一个独立文件。`BackupManifest.currentFormat = 4`：zip 清单必须为 format 4，其他版本的 zip 在解码时直接拒绝。非 zip 的旧版单 JSON 包（format 1）仍由 `BackupArchive.decodeLegacyJson` 识别，`BackupService` 恢复时按 `zip 正式名 → zip .tmp → 旧 JSON 正式名 → 旧 JSON .tmp` 兜底；备份成功后尽力清理远端遗留的旧 JSON。
 - **备份范围**：设置 / 媒体库 / 收藏 / 播放记录 / 插件 / 播放队列 / 自定义字体。收藏、播放记录、播放队列的 `track_id` 指向媒体库数字 id，配置层 `effectiveSections` / `effectiveRestoreSections` 在勾选这三项时会强制联动 `library`。
 - **不引 WebDAV 第三方包**：pub.dev 上的包都强依赖 dio 且不暴露证书回调，与现有原生 `HttpClient` 网络栈和 `tlsPolicy` 不符；自研 `WebDavClient` 实现 PROPFIND / MKCOL / PUT / GET / MOVE / DELETE，MOVE 覆盖返回 409 时先 DELETE 再重试，服务器不支持 MOVE（405/501）时回退为直接 PUT。
