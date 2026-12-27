@@ -17,6 +17,7 @@ import '../shared/settings/app_font.dart';
 import '../shared/settings/theme_color.dart';
 import '../shared/settings/theme_mode.dart';
 import '../features/playback/presentation/playback_providers.dart';
+import '../features/playback/presentation/desktop_lyric_sync_provider.dart';
 import '../features/playback/application/listening_stats_tracker.dart';
 import '../features/settings/presentation/startup_update_checker.dart';
 import 'theme.dart';
@@ -30,6 +31,8 @@ class PomeloApp extends ConsumerWidget {
     ref.watch(playbackPersistenceProvider);
     // iOS 控制中心 / 锁屏歌词联动。
     ref.watch(lockScreenLyricSyncProvider);
+    // Windows 桌面歌词独立窗口：同步歌词、播放位置、样式与窗口开关。
+    ref.watch(desktopLyricSyncProvider);
     // 冷启动后把已保存的均衡器设置重新下发到新的播放器实例。
     ref.watch(equalizerBootstrapProvider);
     // 听歌统计：累计播放时长并节流落库。

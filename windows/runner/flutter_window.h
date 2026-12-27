@@ -7,6 +7,7 @@
 #include <memory>
 
 #include "win32_window.h"
+#include "desktop_lyric_bridge.h"
 #include "window_features.h"
 
 // A window that does nothing but host a Flutter view.
@@ -32,6 +33,9 @@ class FlutterWindow : public Win32Window {
 
   // 托盘与任务栏能力。模板生成的类只加这一个成员，便于跟上游对齐。
   std::unique_ptr<WindowFeatures> window_features_;
+
+  // Windows 桌面歌词独立窗口（按需为主引擎注册 pomelo/desktop_lyric）。
+  std::unique_ptr<DesktopLyricBridge> desktop_lyric_bridge_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

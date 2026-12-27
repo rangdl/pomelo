@@ -32,6 +32,16 @@ const List<String> resettableSettingsKeys = [
   'navIconTopPadding',
   'homeSectionOrder',
 
+  // 桌面歌词窗口（Windows）
+  'desktopLyricEnabled',
+  'desktopLyricLocked',
+  'desktopLyricClickThrough',
+  'desktopLyricFontSize',
+  'desktopLyricTextColor',
+  'desktopLyricStrokeColor',
+  'desktopLyricX',
+  'desktopLyricY',
+
   // ---- 播放 ----
   'audioQuality',
   'equalizer',

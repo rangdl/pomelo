@@ -34,6 +34,9 @@ class PlatformCapabilities {
 
   /// 是否有系统目录选择器（file_selector 的 getDirectoryPath）。
   bool get hasDirectoryPicker => !isIOS;
+
+  /// 是否有桌面歌词独立窗口能力（仅 Windows runner 实现）。
+  bool get hasDesktopLyricWindow => isWindows;
 }
 
 /// 当前运行环境的平台能力；测试可用 `overrideWithValue` 替换。

@@ -6,6 +6,7 @@ import '../../../shared/logging/app_logger.dart';
 import '../../../shared/settings/app_font.dart';
 import '../../../shared/settings/auto_check_update.dart';
 import '../../../shared/settings/cache_limit.dart';
+import '../../../shared/settings/desktop_lyric.dart';
 import '../../../shared/settings/equalizer.dart';
 import '../../../shared/settings/home_section_order.dart';
 import '../../../shared/settings/lock_screen_lyric.dart';
@@ -59,6 +60,7 @@ class SettingsResetService {
     _ref.read(openPlayerOnPlayProvider.notifier).resetToDefault();
     _ref.read(autoCheckUpdateProvider.notifier).resetToDefault();
     _ref.read(lockScreenLyricModeProvider.notifier).resetToDefault();
+    await _ref.read(desktopLyricSettingsProvider.notifier).resetToDefault();
     _ref.read(lyricAlignmentProvider.notifier).resetToDefault();
     _ref.read(lyricOffsetProvider.notifier).resetToDefault();
     _ref.read(loudnessNormalizationProvider.notifier).resetToDefault();

@@ -263,6 +263,34 @@ abstract final class AppLayout {
   static const double searchSuffixWidth = 96;
 }
 
+/// 桌面歌词独立窗口（Windows）的尺寸与呈现令牌。
+///
+/// 数值是**逻辑像素**：原生侧按窗口所在显示器的 DPI 换算成物理像素。
+abstract final class AppDesktopLyricWindow {
+  /// 默认窗口宽。
+  static const double width = 960;
+
+  /// 默认窗口高（一行大字号歌词 + 边距，折行两行也放得下）。
+  static const double height = 150;
+
+  /// 窗口尺寸与默认边距是**逻辑像素**，原生侧按窗口所在显示器的 DPI 换算。
+
+  /// 歌词行高倍率。
+  static const double lineHeight = 1.22;
+
+  /// 未唱字相对已唱字的透明度（扫光后半段）。
+  static const double unsungAlpha = 0.55;
+
+  /// 载荷缺失时的兜底字号。
+  static const double defaultFontSize = 30;
+
+  /// 不透明深色底板：不依赖平台透明窗口支持，任何壁纸上都清晰可读。
+  static const Color background = Color(0xFF121318);
+
+  /// 没有歌词时的占位文案。
+  static const String emptyText = '暂无歌词';
+}
+
 /// 顶部提示浮层(`TopToast`)的结构尺寸与节奏。
 ///
 /// 与 [AppEqualizer] 同理:这些是某个具体控件的尺寸,不是通用间距,

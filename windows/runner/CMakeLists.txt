@@ -12,6 +12,8 @@ add_executable(${BINARY_NAME} WIN32
   "utils.cpp"
   "win32_window.cpp"
   "window_features.cpp"
+  "desktop_lyric_window.cpp"
+  "desktop_lyric_bridge.cpp"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
   "Runner.rc"
   "runner.exe.manifest"
@@ -43,6 +45,8 @@ target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
 target_link_libraries(${BINARY_NAME} PRIVATE "shell32.lib")
 # 任务栏进度条：ITaskbarList3 需要 ole32（CoCreateInstance）与 uuid（CLSID/IID）。
 target_link_libraries(${BINARY_NAME} PRIVATE "ole32.lib" "uuid.lib")
+# 桌面歌词窗口：MonitorFromWindow/GetMonitorInfo/SetWindowLongPtr 等窗口 API。
+target_link_libraries(${BINARY_NAME} PRIVATE "user32.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.

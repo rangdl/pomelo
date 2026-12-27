@@ -20,6 +20,7 @@ import 'features/dlna/application/dlna_cast_controller.dart';
 import 'features/playback/application/source_plan.dart';
 import 'features/playback/application/source_resolver.dart';
 import 'features/playback/data/audio_player_service.dart';
+import 'features/playback/presentation/desktop_lyric_window.dart';
 import 'features/playback/data/media_kit_hot_restart_guard.dart';
 import 'features/playback/data/media_proxy_server.dart';
 import 'features/playback/data/playback_store.dart';
@@ -59,7 +60,13 @@ const _windowStateFileName = 'window_state.json';
 /// 单实例锁文件句柄：持有到进程退出，由系统释放。
 RandomAccessFile? _instanceLock;
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
+  // 桌面歌词独立窗口：同一份 bundle 的第二个 Flutter 引擎由原生以该参数启动，
+  // 不初始化数据库/音频/插件，只渲染原生转发的歌词。
+  if (args.contains('--desktop-lyric')) {
+    runDesktopLyricWindow();
+    return;
+  }
   // 全局兜底：未捕获的异步异常也写入日志，桌面端不至于无痕退出。
   runZonedGuarded(
     () async {
