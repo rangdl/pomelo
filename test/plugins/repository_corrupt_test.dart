@@ -81,4 +81,71 @@ void main() {
     // 库内容必须原样保留。
     expect(await readIds(), ['1', '2']);
   });
+
+  test('占位插件行不显示在插件列表里，也不触发只读保护', () async {
+    await seed([
+      {'id': 'ok-1', 'name': '正常插件', 'source': '// a', 'platform': 'p1'},
+    ]);
+    await db
+        .into(db.plugins)
+        .insert(
+          PluginsCompanion.insert(
+            id: 'pm.ghost',
+            payload: jsonEncode(placeholderPluginPayload('pm.ghost')),
+            position: const Value(1),
+          ),
+        );
+
+    final repo = await PluginRepository.open();
+    expect(repo.plugins.map((p) => p.id), ['ok-1']);
+    expect(repo.writeProtected, isFalse);
+  });
+
+  test('只有占位行时正常加载为空列表，不进入只读保护', () async {
+    await db
+        .into(db.plugins)
+        .insert(
+          PluginsCompanion.insert(
+            id: 'pm.ghost',
+            payload: jsonEncode(placeholderPluginPayload('pm.ghost')),
+          ),
+        );
+
+    final repo = await PluginRepository.open();
+    expect(repo.plugins, isEmpty);
+    expect(repo.writeProtected, isFalse);
+  });
+
+  test('插件保存不删除占位行，来源引用保持有效', () async {
+    await db
+        .into(db.plugins)
+        .insert(
+          PluginsCompanion.insert(
+            id: 'pm.ghost',
+            payload: jsonEncode(placeholderPluginPayload('pm.ghost')),
+            position: const Value(1),
+          ),
+        );
+    // 一条引用占位插件的来源。
+    await db.customStatement(
+      'INSERT INTO tracks(id, uid, title, created_at, updated_at) '
+      "VALUES (1, 'uid-1', '晴天', 0, 0)",
+    );
+    await db.customStatement(
+      'INSERT INTO track_sources(track_id, origin_kind, plugin_id, '
+      'external_id, origin_key, added_at) '
+      "VALUES (1, 'plugin', 'pm.ghost', 'abc', 'kg:abc', 0)",
+    );
+
+    final repo = await PluginRepository.open();
+    await repo.setEnabled('pm.ghost', true);
+
+    // 占位行必须还在，来源的 plugin_id 不能被 SET NULL 清空。
+    final pluginRow = await (db.select(
+      db.plugins,
+    )..where((p) => p.id.equals('pm.ghost'))).getSingleOrNull();
+    expect(pluginRow, isNotNull);
+    final source = await db.select(db.trackSources).getSingle();
+    expect(source.pluginId, 'pm.ghost');
+  });
 }

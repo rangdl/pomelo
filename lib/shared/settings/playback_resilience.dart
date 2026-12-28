@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'settings_store.dart';
@@ -95,12 +97,24 @@ final consecutiveFailureLimitInitializerProvider =
 
 class ConsecutiveFailureLimitNotifier
     extends Notifier<ConsecutiveFailureLimit> {
+  /// 连续步进时的落盘防抖：长按一次可能产生多档，不要每档都写盘。
+  static const Duration _saveDebounce = Duration(milliseconds: 300);
+
+  Timer? _saveTimer;
+
   @override
-  ConsecutiveFailureLimit build() =>
-      ref.watch(consecutiveFailureLimitInitializerProvider);
+  ConsecutiveFailureLimit build() {
+    ref.onDispose(() {
+      _saveTimer?.cancel();
+      _saveTimer = null;
+    });
+    return ref.watch(consecutiveFailureLimitInitializerProvider);
+  }
 
   /// 恢复默认值并清掉持久化键（一键还原用）。
   Future<void> resetToDefault() async {
+    _saveTimer?.cancel();
+    _saveTimer = null;
     state = const ConsecutiveFailureLimit(3);
     await ref.read(settingsStoreProvider).removeKeys([
       'consecutiveFailureLimit',
@@ -111,8 +125,14 @@ class ConsecutiveFailureLimitNotifier
     final next = ConsecutiveFailureLimit(value.clamp(0, 10));
     if (next.value == state.value) return;
     state = next;
-    await ref.read(settingsStoreProvider).patch({
-      'consecutiveFailureLimit': next.value,
+    _saveTimer?.cancel();
+    _saveTimer = Timer(_saveDebounce, () {
+      _saveTimer = null;
+      unawaited(
+        ref.read(settingsStoreProvider).patch({
+          'consecutiveFailureLimit': state.value,
+        }),
+      );
     });
   }
 }

@@ -2,17 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/models/comment.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/models/track_source.dart';
 import '../../../shared/paging/paged_controller.dart';
+import '../../../shared/share/share_actions.dart';
 import '../../../shared/ui/duration_fmt.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/adaptive_dialog.dart';
 import '../../../shared/widgets/context_menu.dart';
 import '../../../shared/widgets/cover_image.dart';
 import '../../../shared/widgets/paged_view.dart';
+import '../../download/presentation/download_actions.dart';
+import '../../library/presentation/playlist_picker.dart';
+import '../../library/presentation/track_rating.dart';
 import '../../playback/application/player_actions.dart';
 import '../application/plugin_content_service.dart';
 import '../compat/media_adapter.dart';
@@ -61,8 +64,8 @@ class TrackMoreButton extends ConsumerWidget {
 
 /// 曲目右键 / 长按菜单（规范 §5.1）：移动端底部弹层、桌面端跟随指针。
 ///
-/// 菜单项固定为「播放 / 下一首播放 / 查看专辑 / 查看歌手」，专辑与歌手项只在
-/// 曲目带有对应 id 时出现。
+/// 菜单项固定为「播放 / 下一首播放 / 加入歌单 / 评分 / 下载 / 分享 /
+/// 查看专辑 / 查看歌手」，专辑与歌手项只在曲目带有对应 id 时出现。
 void showTrackContextMenu(
   BuildContext context,
   WidgetRef ref,
@@ -85,6 +88,26 @@ void showTrackContextMenu(
         label: '下一首播放',
         icon: Icons.queue_play_next_rounded,
         onTap: () => ref.read(playerActionsProvider).playNext([item]),
+      ),
+      AppMenuItem(
+        label: '加入歌单',
+        icon: Icons.playlist_add_rounded,
+        onTap: () => showAddToPlaylistSheet(context, ref, item),
+      ),
+      AppMenuItem(
+        label: '评分',
+        icon: Icons.star_outline_rounded,
+        onTap: () => showTrackRatingSheet(context, item),
+      ),
+      AppMenuItem(
+        label: '下载',
+        icon: Icons.download_rounded,
+        onTap: () => showDownloadQualitySheet(context, ref, [item]),
+      ),
+      AppMenuItem(
+        label: '分享',
+        icon: Icons.share_rounded,
+        onTap: () => shareTrack(context, item, link: shareLinkOfTrack(item)),
       ),
       if (album != null)
         AppMenuItem(
@@ -111,7 +134,6 @@ Future<void> showTrackInfoSheet(
   return showAppModal<void>(
     context: context,
     title: '歌曲详情',
-    isScrollControlled: true,
     body: (ctx) => _TrackInfoSheet(item: item),
   );
 }
@@ -294,26 +316,15 @@ Future<void> showTrackCommentsSheet(
   WidgetRef ref,
   Track item,
 ) {
-  // 桌面端从右侧滑出面板，移动端仍用底部弹层。
-  if (context.tier != DeviceTier.mobile) {
-    return showRightPanel<void>(
-      context: context,
-      title: '评论',
-      body: (ctx) => _CommentsSheet(item: item),
-    );
-  }
-  return showAppModal<void>(
+  // 统一走 showAppPanel：桌面右侧面板、移动端底部 sheet，由框架按 tier 分流。
+  // 移动端用框架的上限语义 `maxHeightFactor`：评论少 / 空态按内容收缩，
+  // 长列表才封顶到 AppLayout.mobileListSheetHeightFactor 并在内部滚动（规范 §6）；
+  // 桌面右侧面板是紧约束，仍铺满高度。
+  return showAppPanel<void>(
     context: context,
     title: '评论',
-    isScrollControlled: true,
-    // 移动端底部弹层不做宽度限制；高度由可用约束驱动（72%），
-    // 不写死像素，避免小屏溢出、大屏留白过多（规范 §6）。
-    body: (ctx) => LayoutBuilder(
-      builder: (ctx, constraints) => SizedBox(
-        height: constraints.maxHeight * 0.72,
-        child: _CommentsSheet(item: item),
-      ),
-    ),
+    maxHeightFactor: AppLayout.mobileListSheetHeightFactor,
+    body: (ctx) => _CommentsSheet(item: item),
   );
 }
 
@@ -359,7 +370,11 @@ class _CommentsSheetState extends ConsumerState<_CommentsSheet> {
       builder: (context, async, _) {
         final state = async.value;
         final comments = state?.items ?? const <Comment>[];
+        // mainAxisSize.min + 列表 shrinkWrap：内容少时按内容高度收缩，
+        // 超出上限（框架 maxHeightFactor）时由列表自己滚动。
         return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
               padding: const EdgeInsets.only(bottom: AppSpacing.xs),
@@ -384,24 +399,34 @@ class _CommentsSheetState extends ConsumerState<_CommentsSheet> {
                 ],
               ),
             ),
-            Expanded(
+            Flexible(
               child: PagedView<Comment>(
                 controller: _paged,
                 errorTitle: '加载评论失败',
-                loading: const Center(
-                  child: SizedBox(
-                    width: 22,
-                    height: 22,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+                // 空态 / 加载态也用内容高度，不撑满上限。
+                loading: const Padding(
+                  padding: EdgeInsets.symmetric(vertical: AppSpacing.xl),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    ],
                   ),
                 ),
-                empty: Center(
+                empty: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: AppSpacing.xl),
                   child: Text(
                     '暂无评论',
+                    textAlign: TextAlign.center,
                     style: TextStyle(color: scheme.onSurfaceVariant),
                   ),
                 ),
                 builder: (context, state) => ListView.builder(
+                  shrinkWrap: true,
                   itemCount: state.items.length + 1,
                   itemBuilder: (context, index) {
                     if (index == state.items.length) {

@@ -1,6 +1,12 @@
+import 'dart:io';
+
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 
+import '../../../shared/platform/platform_capabilities.dart';
 import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/settings/settings_store.dart';
 import '../../../shared/settings/tls_policy.dart';
@@ -8,12 +14,15 @@ import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
+import '../../library/presentation/collection_favorite_providers.dart';
+import '../../library/presentation/playlist_providers.dart';
 import '../../plugins/data/plugin_repository.dart';
 import '../../plugins/presentation/library_providers.dart';
 import '../../plugins/presentation/plugin_providers.dart';
 import '../data/backup_config.dart';
 import '../data/backup_secrets.dart';
 import '../data/backup_service.dart';
+import '../data/local_backup_service.dart';
 import '../data/webdav_client.dart';
 import '../domain/backup_manifest.dart';
 
@@ -181,6 +190,21 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
                   showChevron: false,
                   danger: true,
                   onTap: _busy ? null : _restore,
+                ),
+                SettingsItem(
+                  icon: Icons.save_alt_rounded,
+                  title: '导出到本地文件',
+                  subtitle: '把所选数据保存为 zip 备份文件',
+                  showChevron: false,
+                  onTap: _busy ? null : _exportLocal,
+                ),
+                SettingsItem(
+                  icon: Icons.folder_open_rounded,
+                  title: '从本地文件恢复',
+                  subtitle: '选择本地 zip 备份文件并覆盖本地所选数据',
+                  showChevron: false,
+                  danger: true,
+                  onTap: _busy ? null : _restoreLocal,
                 ),
               ],
             ),
@@ -422,6 +446,120 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
     if (!mounted) return;
     setState(() => _busy = false);
 
+    await _restoreBundleFlow(
+      bundle,
+      sourceName: '远端',
+      restore: (sections) => service.restoreBundle(bundle, sections: sections),
+    );
+  }
+
+  /// 导出到本地 zip 文件。
+  ///
+  /// 备份范围与 WebDAV 备份共用同一份配置（[BackupConfig.effectiveSections]
+  /// 与 includeCredentials），只是不经过网络：桌面端弹系统「另存为」选位置，
+  /// 移动端没有另存为对话框，写到临时文件后走系统分享面板（与日志导出一致）。
+  Future<void> _exportLocal() async {
+    final config = ref.read(backupConfigProvider);
+    if (config.effectiveSections.isEmpty) {
+      TopToast.error('请至少选择一项备份范围');
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final bytes = await _localService().export(
+        sections: config.effectiveSections,
+        includeCredentials: config.includeCredentials,
+      );
+      final fileName = 'pomelo-backup-${_fileTimestamp()}.zip';
+      final summary =
+          '上次导出到本地：${config.effectiveSections.length} 项 · '
+          '${_formatNow()}';
+      if (_hasSaveDialog) {
+        // 桌面端：系统「另存为」对话框，用户自己选位置。
+        final location = await getSaveLocation(
+          suggestedName: fileName,
+          acceptedTypeGroups: const [_backupZipTypeGroup],
+        );
+        if (location == null || !mounted) return;
+        await File(location.path).writeAsBytes(bytes, flush: true);
+        if (!mounted) return;
+        setState(() => _lastResult = summary);
+        TopToast.success('已导出到本地文件');
+      } else {
+        // 移动端没有「另存为」对话框（file_selector 在 Android/iOS 上
+        // 未实现 getSaveLocation）：写临时文件再弹系统分享面板，
+        // 由用户在面板里选择「存储到文件」等目标位置。
+        final dir = await getTemporaryDirectory();
+        final file = File('${dir.path}${Platform.pathSeparator}$fileName');
+        await file.writeAsBytes(bytes, flush: true);
+        if (!mounted) return;
+        final box = context.findRenderObject() as RenderBox?;
+        final origin = box != null && box.hasSize
+            ? box.localToGlobal(Offset.zero) & box.size
+            : null;
+        await SharePlus.instance.share(
+          ShareParams(
+            files: [XFile(file.path, mimeType: 'application/zip')],
+            subject: '柚子音乐备份',
+            sharePositionOrigin: origin,
+          ),
+        );
+        if (!mounted) return;
+        setState(() => _lastResult = summary);
+        TopToast.success('已生成备份文件');
+      }
+    } catch (e) {
+      if (mounted) TopToast.error('导出失败：${_msg(e)}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 从本地 zip 备份文件恢复：选文件 → 解析 → 走与远端恢复相同的范围选择、
+  /// 二次确认与失败回滚流程。
+  Future<void> _restoreLocal() async {
+    XFile? file;
+    try {
+      file = await openFile(acceptedTypeGroups: const [_backupZipTypeGroup]);
+    } catch (e) {
+      if (mounted) TopToast.error('打开文件选择器失败：${_msg(e)}');
+      return;
+    }
+    if (file == null || !mounted) return;
+
+    final service = _localService();
+    setState(() => _busy = true);
+    final BackupBundle bundle;
+    try {
+      final bytes = await file.readAsBytes();
+      bundle = service.decode(bytes);
+    } catch (e) {
+      if (mounted) {
+        TopToast.error('读取备份文件失败：${_msg(e)}');
+        setState(() => _busy = false);
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+
+    await _restoreBundleFlow(
+      bundle,
+      sourceName: '本地文件',
+      restore: (sections) => service.restoreBundle(bundle, sections: sections),
+    );
+  }
+
+  /// 恢复流程后半段（远端与本地文件共用）：
+  /// 选恢复范围 → 记住选择 → 二次确认 → 暂停写盘执行恢复 → 重建内存态。
+  Future<void> _restoreBundleFlow(
+    BackupBundle bundle, {
+    required String sourceName,
+    required Future<({List<String> written, List<String> failed})> Function(
+      Set<String> sections,
+    )
+    restore,
+  }) async {
     // ② 选恢复范围。默认预勾选「上次的恢复范围 ∩ 包内实际内容」。
     final picked = await _pickRestoreSections(bundle);
     if (picked == null || picked.isEmpty || !mounted) return;
@@ -436,9 +574,9 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
     ].join('、');
     final confirmed = await showAppConfirm(
       context: context,
-      title: '从远端恢复',
+      title: '从$sourceName恢复',
       message:
-          '将用远端备份**覆盖**本地以下数据：$labels。\n'
+          '将用$sourceName备份**覆盖**本地以下数据：$labels。\n'
           '本地独有的收藏与历史会被删除，且不可撤销。恢复后需重启应用生效。',
       confirmLabel: '恢复',
       danger: true,
@@ -451,7 +589,7 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
     final settingsStore = ref.read(settingsStoreProvider);
     settingsStore.suspendWrites();
     try {
-      final result = await service.restoreBundle(bundle, sections: picked);
+      final result = await restore(picked);
       if (!mounted) return;
       if (result.failed.isNotEmpty) {
         TopToast.error(
@@ -484,9 +622,28 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
       // tracks.id，后续收藏/入队可能写到不存在的行。
       ref.invalidate(trackLibraryRepositoryProvider);
       ref.invalidate(libraryStoreProvider);
+      // 集合条目收藏与歌单同样存在媒体库里：不重建会继续显示恢复前的旧列表。
+      ref.invalidate(collectionFavoritesProvider);
+      ref.invalidate(playlistsProvider);
+      ref.invalidate(playlistRevisionProvider);
       if (mounted) setState(() => _busy = false);
     }
   }
+
+  LocalBackupService _localService() =>
+      LocalBackupService(database: ref.read(libraryDatabaseProvider));
+
+  /// 只有桌面端才有真正的「另存为」对话框。
+  bool get _hasSaveDialog =>
+      ref.read(platformCapabilitiesProvider).hasDesktopWindow;
+
+  /// 备份文件的类型约束：三个平台各取所需字段（iOS 只认 UTI）。
+  static const _backupZipTypeGroup = XTypeGroup(
+    label: '备份文件',
+    extensions: ['zip'],
+    uniformTypeIdentifiers: ['public.zip-archive'],
+    mimeTypes: ['application/zip', 'application/x-zip-compressed'],
+  );
 
   /// 弹「选择恢复范围」：只列出包内实际包含的项，其余置灰说明。
   ///
@@ -587,7 +744,18 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
     );
   }
 
-  String _msg(Object e) => e is WebDavException ? e.message : '$e';
+  String _msg(Object e) {
+    if (e is WebDavException) return e.message;
+    if (e is BackupFormatException) return e.message;
+    return '$e';
+  }
+
+  String _fileTimestamp() {
+    final n = DateTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${n.year}${two(n.month)}${two(n.day)}-'
+        '${two(n.hour)}${two(n.minute)}${two(n.second)}';
+  }
 
   String _formatNow() {
     final n = DateTime.now();

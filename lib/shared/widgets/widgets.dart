@@ -16,5 +16,6 @@ export 'section_header.dart';
 export 'selection_sheet.dart';
 export 'settings_item.dart';
 export 'settings_select.dart';
+export 'settings_stepper.dart';
 export 'text_filter_button.dart';
 export 'track_tile.dart';

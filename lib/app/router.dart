@@ -3,6 +3,11 @@ import 'package:go_router/go_router.dart';
 
 import '../features/home/presentation/home_screen.dart';
 import '../features/home/presentation/recommend_browse_screen.dart';
+import '../features/library/presentation/library_task_result_screen.dart';
+import '../features/library/presentation/local_collection_screen.dart';
+import '../features/library/presentation/playlist_detail_screen.dart';
+import '../features/library/presentation/playlists_screen.dart';
+import '../features/library/presentation/smart_playlist_editor_screen.dart';
 import '../features/plugins/presentation/collection_screens.dart';
 import '../features/plugins/presentation/library_screen.dart';
 import '../features/plugins/presentation/fallback_chain_screen.dart';
@@ -15,6 +20,11 @@ import '../features/plugins/presentation/sheets_browse_screen.dart';
 import '../features/plugins/presentation/toplists_screen.dart';
 import '../features/plugins/presentation/toplist_detail_screen.dart';
 import '../features/backup/presentation/backup_settings_screen.dart';
+import '../features/download/presentation/downloads_screen.dart';
+import '../features/dlna/presentation/dlna_screen.dart';
+import '../features/filesource/presentation/file_sources_screen.dart';
+import '../features/library/data/database.dart';
+import '../features/library/domain/library_task_result.dart';
 import '../features/search/presentation/search_screen.dart';
 import '../features/settings/presentation/appearance_settings_screen.dart';
 import '../features/settings/presentation/license_screen.dart';
@@ -27,6 +37,7 @@ import '../features/settings/presentation/listening_stats_screen.dart';
 import '../features/settings/presentation/storage_settings_screen.dart';
 import '../features/playback/presentation/now_playing_bar.dart';
 import '../features/plugins/presentation/plugin_picker_button.dart';
+import '../shared/app_keys.dart';
 import '../shared/layout/adaptive_app_shell.dart';
 import 'detail_scaffold.dart';
 import '../shared/models/media_item.dart';
@@ -35,6 +46,8 @@ import '../shared/models/media_item.dart';
 /// 全局顶层构造的话，页面里的 ConsumerWidget 会找不到 scope。
 final appRouterProvider = Provider<GoRouter>((ref) {
   return GoRouter(
+    // 启动期提示（如检查更新）从非页面上下文弹弹层时需要拿到根 Navigator。
+    navigatorKey: globalNavigatorKey,
     initialLocation: '/',
     routes: [
       // 一级页面收进 IndexedStack 壳:切分支/换断点不丢状态。
@@ -106,6 +119,21 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             const ShellDetailScaffold(child: StorageSettingsScreen()),
       ),
       GoRoute(
+        path: '/settings/file-sources',
+        builder: (context, state) =>
+            const ShellDetailScaffold(child: FileSourcesScreen()),
+      ),
+      GoRoute(
+        path: '/settings/file-sources/edit',
+        builder: (context, state) => ShellDetailScaffold(
+          child: FileSourceEditScreen(
+            existing: state.extra is FileSourceRow
+                ? state.extra as FileSourceRow
+                : null,
+          ),
+        ),
+      ),
+      GoRoute(
         path: '/settings/backup',
         builder: (context, state) =>
             const ShellDetailScaffold(child: BackupSettingsScreen()),
@@ -114,6 +142,16 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/settings/stats',
         builder: (context, state) =>
             const ShellDetailScaffold(child: ListeningStatsScreen()),
+      ),
+      GoRoute(
+        path: '/downloads',
+        builder: (context, state) =>
+            const ShellDetailScaffold(child: DownloadsScreen()),
+      ),
+      GoRoute(
+        path: '/settings/dlna',
+        builder: (context, state) =>
+            const ShellDetailScaffold(child: DlnaScreen()),
       ),
       GoRoute(
         path: '/plugins',
@@ -235,6 +273,73 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => ShellDetailScaffold(
           child: ArtistScreen(
             item: state.extra is MediaItem ? state.extra as MediaItem : null,
+          ),
+        ),
+      ),
+      // 本地歌单：列表页与详情页（extra 传歌单 id）。
+      GoRoute(
+        path: '/playlists',
+        builder: (context, state) =>
+            const ShellDetailScaffold(child: PlaylistsScreen()),
+      ),
+      GoRoute(
+        path: '/playlist-detail',
+        builder: (context, state) => ShellDetailScaffold(
+          child: PlaylistDetailScreen(
+            playlistId: state.extra is int ? state.extra as int : null,
+          ),
+        ),
+      ),
+      // 智能歌单规则编辑：字段多于弹层承载量，用独立子页（extra 传入参）。
+      GoRoute(
+        path: '/smart-playlist-edit',
+        builder: (context, state) => ShellDetailScaffold(
+          child: SmartPlaylistEditorScreen(
+            args: state.extra is SmartPlaylistEditorArgs
+                ? state.extra as SmartPlaylistEditorArgs
+                : null,
+          ),
+        ),
+      ),
+      // 本地音乐库：专辑 / 歌手 / 流派详情（extra 传 LocalCollectionArgs）。
+      GoRoute(
+        path: '/local-album',
+        builder: (context, state) => ShellDetailScaffold(
+          child: LocalCollectionScreen(
+            args: state.extra is LocalCollectionArgs
+                ? state.extra as LocalCollectionArgs
+                : null,
+          ),
+        ),
+      ),
+      GoRoute(
+        path: '/local-artist',
+        builder: (context, state) => ShellDetailScaffold(
+          child: LocalCollectionScreen(
+            args: state.extra is LocalCollectionArgs
+                ? state.extra as LocalCollectionArgs
+                : null,
+          ),
+        ),
+      ),
+      GoRoute(
+        path: '/local-genre',
+        builder: (context, state) => ShellDetailScaffold(
+          child: LocalCollectionScreen(
+            args: state.extra is LocalCollectionArgs
+                ? state.extra as LocalCollectionArgs
+                : null,
+          ),
+        ),
+      ),
+      // 扫描 / 归档结果页：extra 传单条结果；不传时展示本次会话的全部结果。
+      GoRoute(
+        path: '/library-task-result',
+        builder: (context, state) => ShellDetailScaffold(
+          child: LibraryTaskResultScreen(
+            result: state.extra is LibraryTaskResult
+                ? state.extra as LibraryTaskResult
+                : null,
           ),
         ),
       ),

@@ -7,6 +7,7 @@ import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../../playback/application/player_actions.dart';
+import '../application/plugin_content_service.dart';
 import '../data/plugin_repository.dart';
 import '../domain/plugin_definition.dart';
 import '../domain/plugin_record.dart';
@@ -164,7 +165,6 @@ class PluginInstallFlow {
     final url = await showAppModal<String>(
       context: context,
       title: '导入分享链接',
-      isScrollControlled: true,
       body: (ctx) => SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -208,7 +208,9 @@ class PluginInstallFlow {
     onBusy(true);
     List<Track> tracks;
     try {
-      tracks = await ref.read(playerActionsProvider).importShared(url.trim());
+      tracks = await ref
+          .read(pluginContentServiceProvider)
+          .importShared(url.trim());
     } catch (e) {
       onBusy(false);
       _toast('导入失败: $e', isError: true);
@@ -224,43 +226,45 @@ class PluginInstallFlow {
   }
 
   Future<void> _showImportedTracks(List<Track> tracks) {
+    // 高度用框架的上限语义（`maxHeightFactor`）：导入少量歌曲时按内容收缩，
+    // 长列表才封顶到 AppLayout.mobileListSheetHeightFactor 并在列表内滚动，
+    // 不再写死 420。
     return showAppModal<void>(
       context: context,
       title: '已导入 ${tracks.length} 首',
-      isScrollControlled: true,
-      body: (_) => SizedBox(
-        height: 420,
-        child: Column(
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                TextButton.icon(
-                  onPressed: () async {
-                    final added = await ref
-                        .read(favoritesProvider.notifier)
-                        .addAll(tracks);
-                    TopToast.success(added > 0 ? '已收藏 $added 首' : '这些歌曲已在收藏中');
-                  },
-                  icon: const Icon(Icons.favorite_rounded, size: 18),
-                  label: const Text('全部收藏'),
-                ),
-              ],
-            ),
-            Expanded(
-              child: ListView.builder(
-                itemCount: tracks.length,
-                itemBuilder: (ctx, index) => TrackTile(
-                  item: tracks[index],
-                  onTap: () {
-                    ref.read(playerActionsProvider).playFromList(tracks, index);
-                    Navigator.pop(ctx);
-                  },
-                ),
+      maxHeightFactor: AppLayout.mobileListSheetHeightFactor,
+      body: (_) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TextButton.icon(
+                onPressed: () async {
+                  final added = await ref
+                      .read(favoritesProvider.notifier)
+                      .addAll(tracks);
+                  TopToast.success(added > 0 ? '已收藏 $added 首' : '这些歌曲已在收藏中');
+                },
+                icon: const Icon(Icons.favorite_rounded, size: 18),
+                label: const Text('全部收藏'),
+              ),
+            ],
+          ),
+          Flexible(
+            child: ListView.builder(
+              shrinkWrap: true,
+              itemCount: tracks.length,
+              itemBuilder: (ctx, index) => TrackTile(
+                item: tracks[index],
+                onTap: () {
+                  ref.read(playerActionsProvider).playFromList(tracks, index);
+                  Navigator.pop(ctx);
+                },
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

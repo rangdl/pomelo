@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/settings/settings_store.dart';
+import '../../../shared/ui/motion.dart';
 import '../../../shared/ui/tokens.dart';
 import '../data/audio_player_service.dart';
 
@@ -36,13 +37,24 @@ class _PopoverLayerState extends State<PopoverLayer>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 140),
-  )..forward();
+    duration: AppMotion.quick,
+  );
 
   late final CurvedAnimation _curve = CurvedAnimation(
     parent: _controller,
-    curve: Curves.easeOutCubic,
+    curve: AppMotion.standardCurve,
   );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 系统开启「减少动画」时停在静止终态，不播放淡入缩放。
+    if (AppMotion.reduced(context)) {
+      _controller.value = 1;
+    } else if (_controller.value == 0 && !_controller.isAnimating) {
+      _controller.forward();
+    }
+  }
 
   @override
   void dispose() {
@@ -148,8 +160,8 @@ class _VolumePopoverState extends ConsumerState<VolumePopover> {
       builder: (context, snap) {
         final volume = (_dragValue ?? (snap.data ?? 100.0)).clamp(0.0, 100.0);
         return Container(
-          // 窄一点：面板里只有一个三位以内的数字和一列滑块，84 显得空。
-          width: 68,
+          // 宽度要能放下「三位数数值 + 静音按钮」同一行：16 内边距 + 28 数值 + 44 按钮。
+          width: 88,
           padding: const EdgeInsets.symmetric(
             horizontal: AppSpacing.sm,
             vertical: AppSpacing.md,
@@ -163,10 +175,11 @@ class _VolumePopoverState extends ConsumerState<VolumePopover> {
             mainAxisSize: MainAxisSize.min,
             children: [
               SizedBox(
-                height: 140,
+                // 竖向滑块 140 → 96：面板总高约 160，不再显得又细又高。
+                height: 96,
                 child: RotatedBox(
                   // 竖直滑块：把横向 Slider 转 90°，比手搓手势更省事也更跟手。
-                  // 旋转后可用宽度来自外层高度（140），Slider 会撑满该轴。
+                  // 旋转后可用宽度来自外层高度（96），Slider 会撑满该轴。
                   quarterTurns: 3,
                   child: SliderTheme(
                     data: SliderTheme.of(context).copyWith(
@@ -188,7 +201,7 @@ class _VolumePopoverState extends ConsumerState<VolumePopover> {
                       value: volume,
                       max: 100,
                       // RotatedBox 旋转后，向子节点的约束在竖直方向上是
-                      // 140-2*12 的可用空间；横向宽度由父级收紧。
+                      // 96-2*12 的可用空间；横向宽度由父级收紧。
                       onChanged: (v) => setState(() => _dragValue = v),
                       onChangeEnd: (v) {
                         setState(() => _dragValue = null);
@@ -198,36 +211,48 @@ class _VolumePopoverState extends ConsumerState<VolumePopover> {
                   ),
                 ),
               ),
-              Text(
-                '${volume.round()}',
-                style: TextStyle(
-                  fontSize: AppText.rowTitle,
-                  fontWeight: FontWeight.w600,
-                  color: scheme.onSurface,
-                ),
-              ),
-              const SizedBox(height: AppSpacing.xs),
-              // 不要给这个按钮加 tooltip：面板挂在 [CompositedTransformFollower]
-              // 上，Tooltip 的 OverlayPortal 在布局期要算穿过 RenderFollowerLayer
-              // 的变换，算不出来会抛「paint transform cannot be reliably computed」
-              // 并连带撞上 `debugNeedsLayout` 断言。无障碍文案改由 Icon 的
-              // semanticLabel 提供。
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                color: scheme.primary,
-                onPressed: () async {
-                  await widget.source.onToggleMute();
-                  if (!mounted) return;
-                  ref.read(settingsStoreProvider).patch({'volume': volume});
-                },
-                icon: Icon(
-                  volume <= 0
-                      ? Icons.volume_off_rounded
-                      : volume < 50
-                      ? Icons.volume_down_rounded
-                      : Icons.volume_up_rounded,
-                  semanticLabel: volume <= 0 ? '取消静音' : '静音',
-                ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '${volume.round()}',
+                    style: TextStyle(
+                      fontSize: AppText.rowTitle,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onSurface,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  const Spacer(),
+                  // 不要给这个按钮加 tooltip：面板挂在 [CompositedTransformFollower]
+                  // 上，Tooltip 的 OverlayPortal 在布局期要算穿过 RenderFollowerLayer
+                  // 的变换，算不出来会抛「paint transform cannot be reliably computed」
+                  // 并连带撞上 `debugNeedsLayout` 断言。无障碍文案改由 Icon 的
+                  // semanticLabel 提供。
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 40,
+                      height: 40,
+                    ),
+                    color: scheme.primary,
+                    onPressed: () async {
+                      await widget.source.onToggleMute();
+                      if (!mounted) return;
+                      ref.read(settingsStoreProvider).patch({'volume': volume});
+                    },
+                    icon: Icon(
+                      volume <= 0
+                          ? Icons.volume_off_rounded
+                          : volume < 50
+                          ? Icons.volume_down_rounded
+                          : Icons.volume_up_rounded,
+                      size: 20,
+                      semanticLabel: volume <= 0 ? '取消静音' : '静音',
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

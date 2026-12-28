@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/models/track.dart';
 import '../../../shared/settings/listening_stats_range.dart';
+import '../../../shared/share/share_actions.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
@@ -42,10 +43,27 @@ class _ListeningStatsScreenState extends ConsumerState<ListeningStatsScreen> {
     final days = ref.watch(listeningStatsRangeProvider);
     final async = ref.watch(listeningStatsReportProvider(days));
     final scheme = Theme.of(context).colorScheme;
+    final report = async.value;
     return Scaffold(
       appBar: AppBar(
         title: const Text('听歌统计'),
-        actions: [TextButton(onPressed: _clear, child: const Text('清空'))],
+        actions: [
+          Builder(
+            builder: (shareContext) => IconButton(
+              tooltip: '分享摘要',
+              // 数据还没加载完（或加载失败）时没有可分享的内容。
+              onPressed: report == null
+                  ? null
+                  : () => sharePlainText(
+                      shareContext,
+                      buildListeningStatsShareText(report, days: days),
+                      subject: '听歌统计',
+                    ),
+              icon: const Icon(Icons.share_rounded),
+            ),
+          ),
+          TextButton(onPressed: _clear, child: const Text('清空')),
+        ],
       ),
       body: ContentFrame(
         child: async.when(
@@ -100,7 +118,7 @@ class _ListeningStatsScreenState extends ConsumerState<ListeningStatsScreen> {
                   SettingsItem(
                     icon: Icons.schedule_rounded,
                     title: '累计时长',
-                    subtitle: _formatDuration(report.totalSeconds),
+                    subtitle: formatStatsDuration(report.totalSeconds),
                     showChevron: false,
                   ),
                   SettingsItem(
@@ -144,7 +162,7 @@ class _ListeningStatsScreenState extends ConsumerState<ListeningStatsScreen> {
                         title: _trackLabel(item.track),
                         subtitle:
                             '${item.total.plays} 次 · '
-                            '${_formatDuration(item.total.playedMs ~/ 1000)}',
+                            '${formatStatsDuration(item.total.playedMs ~/ 1000)}',
                         showChevron: false,
                       ),
                   ],
@@ -159,15 +177,6 @@ class _ListeningStatsScreenState extends ConsumerState<ListeningStatsScreen> {
   static String _trackLabel(Track track) {
     final artist = track.artist;
     return artist.isEmpty ? track.title : '${track.title} - $artist';
-  }
-
-  static String _formatDuration(int seconds) {
-    final h = seconds ~/ 3600;
-    final m = (seconds % 3600) ~/ 60;
-    final s = seconds % 60;
-    if (h > 0) return '$h 小时 $m 分';
-    if (m > 0) return '$m 分 $s 秒';
-    return '$s 秒';
   }
 }
 

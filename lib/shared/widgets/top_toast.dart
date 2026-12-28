@@ -77,21 +77,32 @@ extension on TopToastLevel {
 /// ```
 ///
 /// 四个级别都显式提供，不要在调用点用字符串或布尔值拼级别。
+///
+/// [onTap] 可选：传入后提示变为可点击（尾部多一个「查看」），点一下先收起
+/// 提示再执行回调——用于「toast 展开为结果页」这类入口。
 abstract final class TopToast {
   const TopToast._();
 
-  static void info(String message) => _show(message, TopToastLevel.info);
+  static void info(String message, {VoidCallback? onTap}) =>
+      _show(message, TopToastLevel.info, onTap: onTap);
 
-  static void success(String message) => _show(message, TopToastLevel.success);
+  static void success(String message, {VoidCallback? onTap}) =>
+      _show(message, TopToastLevel.success, onTap: onTap);
 
-  static void warning(String message) => _show(message, TopToastLevel.warning);
+  static void warning(String message, {VoidCallback? onTap}) =>
+      _show(message, TopToastLevel.warning, onTap: onTap);
 
-  static void error(String message) => _show(message, TopToastLevel.error);
+  static void error(String message, {VoidCallback? onTap}) =>
+      _show(message, TopToastLevel.error, onTap: onTap);
 
   /// 立即收起当前提示（切页、退出登录等场景用）。
   static void dismiss() => toastification.dismissAll(delayForAnimation: false);
 
-  static void _show(String message, TopToastLevel level) {
+  static void _show(
+    String message,
+    TopToastLevel level, {
+    VoidCallback? onTap,
+  }) {
     // 先收起上一条，再显示新的：`maxToastLimit: 1` 不够用——包的
     // `_addItemToList` 在插入后按 `notifications.length > limit` 移除
     // `notifications.last`，而新条插在头部，两者只差一帧时会出现
@@ -101,8 +112,12 @@ abstract final class TopToast {
       alignment: Alignment.topRight,
       animationDuration: AppToast.animationDuration,
       autoCloseDuration: level.duration,
-      builder: (context, item) =>
-          _TopToastCard(item: item, message: message, level: level),
+      builder: (context, item) => _TopToastCard(
+        item: item,
+        message: message,
+        level: level,
+        onTap: onTap,
+      ),
     );
   }
 }
@@ -116,11 +131,15 @@ class _TopToastCard extends StatelessWidget {
     required this.item,
     required this.message,
     required this.level,
+    this.onTap,
   });
 
   final ToastificationItem item;
   final String message;
   final TopToastLevel level;
+
+  /// 非空时尾部显示「查看」，点一下收起提示并执行回调。
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -154,8 +173,11 @@ class _TopToastCard extends StatelessWidget {
             clipBehavior: Clip.antiAlias,
             child: InkWell(
               mouseCursor: AppInteraction.clickCursor,
-              // 点一下立即收起，不用等计时结束。
-              onTap: () => toastification.dismiss(item),
+              // 点一下立即收起，不用等计时结束；带回调时接着执行回调。
+              onTap: () {
+                toastification.dismiss(item);
+                onTap?.call();
+              },
               child: Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: AppSpacing.lg,
@@ -177,6 +199,17 @@ class _TopToastCard extends StatelessWidget {
                         ),
                       ),
                     ),
+                    if (onTap != null) ...[
+                      const SizedBox(width: AppSpacing.sm),
+                      Text(
+                        '查看',
+                        style: TextStyle(
+                          fontSize: AppText.compact,
+                          fontWeight: FontWeight.w600,
+                          color: foreground,
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),

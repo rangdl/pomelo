@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:pomelo/features/plugins/compat/track_matcher.dart';
+import 'package:pomelo/features/library/domain/matcher.dart';
 
 /// 曲目匹配纯函数的单测。
 ///

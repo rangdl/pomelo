@@ -19,6 +19,7 @@ class TrackTile extends StatelessWidget {
     this.onLongPress,
     this.onSecondaryTap,
     this.isPlaying = false,
+    this.sourceLabels = const <String>[],
   });
 
   final Track item;
@@ -34,6 +35,9 @@ class TrackTile extends StatelessWidget {
   /// 是否正在播放：标题高亮 + 封面角标，便于在一长串列表里找回当前曲。
   final bool isPlaying;
 
+  /// 来源标记（聚合搜索结果用）：拼在副标题末尾，用主题色区分。
+  final List<String> sourceLabels;
+
   /// 行高基准:封面边长。
   static const double coverSize = 40;
 
@@ -46,6 +50,31 @@ class TrackTile extends StatelessWidget {
       if (artist.isNotEmpty) artist,
       if (duration.isNotEmpty) duration,
     ].join(' · ');
+    final subtitleStyle = TextStyle(
+      fontSize: AppText.rowSubtitle,
+      color: scheme.onSurfaceVariant,
+    );
+    final subtitleWidget = sourceLabels.isEmpty
+        ? Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: subtitleStyle,
+          )
+        : Text.rich(
+            TextSpan(
+              children: [
+                if (subtitle.isNotEmpty) TextSpan(text: '$subtitle · '),
+                TextSpan(
+                  text: sourceLabels.join(' / '),
+                  style: TextStyle(color: scheme.primary),
+                ),
+              ],
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: subtitleStyle,
+          );
 
     final tile = ListTile(
       selected: isPlaying,
@@ -87,15 +116,7 @@ class TrackTile extends StatelessWidget {
           color: isPlaying ? scheme.primary : null,
         ),
       ),
-      subtitle: Text(
-        subtitle,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          fontSize: AppText.rowSubtitle,
-          color: scheme.onSurfaceVariant,
-        ),
-      ),
+      subtitle: subtitleWidget,
       trailing: trailing,
     );
     final highlighted = AppFocusHighlight(

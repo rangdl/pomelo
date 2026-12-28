@@ -21,14 +21,20 @@ class PlayQueue extends Notifier<List<Track>> {
   /// 用媒体库实体替换队列项（入队关联 / 播放入库后回写）。
   ///
   /// [matches] 判断队列里哪一项需要替换；匹配项保留原位置，当前索引不变。
-  void replaceWhere(bool Function(Track item) matches, Track Function(Track item) update) {
+  void replaceWhere(
+    bool Function(Track item) matches,
+    Track Function(Track item) update,
+  ) {
     var changed = false;
     final list = [
       for (final item in state)
-        if (matches(item)) () {
-          changed = true;
-          return update(item);
-        }() else item,
+        if (matches(item))
+          () {
+            changed = true;
+            return update(item);
+          }()
+        else
+          item,
     ];
     if (changed) state = List.unmodifiable(list);
   }

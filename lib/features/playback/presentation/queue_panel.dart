@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/widgets.dart';
+import '../../library/presentation/playlist_picker.dart';
 import '../application/player_actions.dart';
 import 'playback_providers.dart';
 
@@ -35,9 +35,14 @@ class QueuePanel extends ConsumerWidget {
             ),
             const Spacer(),
             TextButton.icon(
+              onPressed: () => showSaveQueueAsPlaylist(context, ref, items),
+              icon: const Icon(Icons.playlist_add_rounded, size: 18),
+              label: const Text('存为歌单'),
+            ),
+            TextButton.icon(
               onPressed: () {
                 ref.read(playQueueProvider.notifier).clear();
-                ref.read(audioPlayerProvider).stop();
+                ref.read(playbackOutputProvider).stop();
                 Navigator.pop(context);
               },
               icon: const Icon(Icons.delete_sweep_rounded, size: 18),
@@ -52,7 +57,7 @@ class QueuePanel extends ConsumerWidget {
             onReorderItem: (from, to) {
               final queue = ref.read(playQueueProvider.notifier);
               queue.move(from, to);
-              ref.read(audioPlayerProvider).updateQueueIndex(queue.index);
+              ref.read(playbackOutputProvider).updateQueueIndex(queue.index);
             },
             itemBuilder: (context, i) {
               final it = items[i];
@@ -98,7 +103,7 @@ class QueuePanel extends ConsumerWidget {
     final updated = ref.read(playQueueProvider);
     if (updated.isEmpty) {
       Navigator.pop(context);
-      ref.read(audioPlayerProvider).stop();
+      ref.read(playbackOutputProvider).stop();
       return;
     }
     if (wasCurrent) {
@@ -108,21 +113,16 @@ class QueuePanel extends ConsumerWidget {
   }
 }
 
-/// 打开播放队列：宽屏右侧面板，其余底部弹层。
+/// 打开播放队列：由 `showAppPanel` 按 `DeviceTier` 分流（桌面右侧面板、
+/// 移动端底部 sheet、tv 居中对话框），调用方不再自行判断。
+///
+/// 移动端用 `maxHeightFactor` 封顶（内容再长也不撑满整屏，内部滚动），
+/// 桌面右侧面板仍按规范铺满高度。
 void showPlayQueue(BuildContext context) {
-  if (context.tier != DeviceTier.mobile) {
-    showRightPanel<void>(
-      context: context,
-      title: '播放队列',
-      body: (_) => const QueuePanel(),
-    );
-    return;
-  }
-  showAppModal<void>(
+  showAppPanel<void>(
     context: context,
     title: '播放队列',
-    isScrollControlled: true,
-    // 高度由弹层约束驱动（不再写死 460）：移动端弹层可撑到屏幕上限并滚动。
+    maxHeightFactor: AppLayout.mobileListSheetHeightFactor,
     body: (_) => const QueuePanel(),
   );
 }

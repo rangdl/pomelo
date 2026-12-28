@@ -141,6 +141,13 @@ List<String> qualityFallbackOrder(String preferred) => switch (preferred) {
   _ => const [kQuality128k],
 };
 
+/// 来源类型（`track_sources.origin_kind`）。
+///
+/// 宿主只认两类来源：插件（在线音源 / 媒体服务器，统一走插件协议）
+/// 与文件源（本地目录 / SMB / WebDAV 等文件协议，宿主内置）。
+const String kOriginKindPlugin = 'plugin';
+const String kOriginKindFile = 'file';
+
 /// 一条播放来源。
 class TrackSource {
   const TrackSource({
@@ -149,6 +156,16 @@ class TrackSource {
     this.sourceKey,
     this.raw = const <String, Object?>{},
     this.variants = const <TrackVariant>[],
+    this.originKind = kOriginKindPlugin,
+    this.fileSourceId,
+    this.fileId,
+    this.filePath,
+    this.originKey = '',
+    this.startMs = 0,
+    this.endMs,
+    this.cuePath,
+    this.qualityScore = 0,
+    this.priority = 0,
   });
 
   /// 曲目在所属插件内的唯一 id。
@@ -170,14 +187,67 @@ class TrackSource {
   /// （大多数 MusicFree / LX 插件），此时按用户偏好直接调 `getMediaSource`。
   final List<TrackVariant> variants;
 
+  /// 来源类型：`plugin`（插件）或 `file`（文件源）。
+  final String originKind;
+
+  /// 文件来源的文件源 id（`file_sources.id`）。
+  final int? fileSourceId;
+
+  /// 文件来源的文件行 id（`files.id`）。
+  final int? fileId;
+
+  /// 文件来源相对根目录的路径（`files.path`）。
+  ///
+  /// 与 [id] 分开：本地归档/旧数据里 [id] 是文件绝对路径，而文件源扫描出来
+  /// 的路径是相对 `root_path` 的。`origin_key` 统一为 `file:<path>`。
+  final String? filePath;
+
+  /// 稳定标识（`track_sources.origin_key`）：plugin → identity；file → `file:<path>`。
+  ///
+  /// 空串表示未从库读回，此时 [identity] 按原有规则现算。
+  final String originKey;
+
+  /// CUE 分轨起始毫秒。
+  final int startMs;
+
+  /// CUE 分轨结束毫秒；非 CUE 为 null。
+  final int? endMs;
+
+  /// CUE 路径（分轨引用整轨文件时）；非 CUE 为 null。
+  final String? cuePath;
+
+  /// 选源评分（无损 / 码率 / 采样率 / 位深推导）。
+  final int qualityScore;
+
+  /// 来源优先级（0 最高）；播放时按此顺序选源。
+  final int priority;
+
+  /// 是否为文件源来源。
+  bool get isFileSource => originKind == kOriginKindFile;
+
   /// 宿主去重键：完全由本来源自己的字段拼出，不查插件、不落盘。
   ///
   /// 规则只有一条：**`sourceKey` 一致即视为同一份曲目 id**，与插件格式无关。
   ///
   /// - 有 `sourceKey`：`kg:123` —— 多个声明 `kg` 的插件视为同一首；
-  /// - 没有 `sourceKey`（MusicFree / LX）：`<pluginId>:123`，插件内隔离。
+  /// - 没有 `sourceKey`（MusicFree / LX）：`<pluginId>:123`，插件内隔离；
+  /// - 文件源 CUE 分轨：`file:<path>#<startMs>`，同一整轨文件的不同区间是
+  ///   不同曲目（[originKey] 仍保留 `file:<path>` 落库，见 `track_sources`）。
   String get identity {
-    if (id.isEmpty) return '';
+    final base = originKey.isNotEmpty
+        ? originKey
+        : id.isEmpty
+        ? ''
+        : _pluginIdentity;
+    if (base.isEmpty) return '';
+    // CUE 分轨（即使第一轨 startMs = 0）与整轨是不同曲目。
+    if (isFileSource && (startMs > 0 || (cuePath ?? '').isNotEmpty)) {
+      return '$base#$startMs';
+    }
+    return base;
+  }
+
+  String get _pluginIdentity {
     final key = sourceKey;
     if (key != null && key.isNotEmpty) return '$key:$id';
     final plugin = pluginId;
@@ -202,12 +272,32 @@ class TrackSource {
     String? sourceKey,
     Map<String, Object?>? raw,
     List<TrackVariant>? variants,
+    String? originKind,
+    int? fileSourceId,
+    int? fileId,
+    String? filePath,
+    String? originKey,
+    int? startMs,
+    int? endMs,
+    String? cuePath,
+    int? qualityScore,
+    int? priority,
   }) => TrackSource(
     id: id ?? this.id,
     pluginId: pluginId ?? this.pluginId,
     sourceKey: sourceKey ?? this.sourceKey,
     raw: raw ?? this.raw,
     variants: variants ?? this.variants,
+    originKind: originKind ?? this.originKind,
+    fileSourceId: fileSourceId ?? this.fileSourceId,
+    fileId: fileId ?? this.fileId,
+    filePath: filePath ?? this.filePath,
+    originKey: originKey ?? this.originKey,
+    startMs: startMs ?? this.startMs,
+    endMs: endMs ?? this.endMs,
+    cuePath: cuePath ?? this.cuePath,
+    qualityScore: qualityScore ?? this.qualityScore,
+    priority: priority ?? this.priority,
   );
 
   Map<String, dynamic> toJson() => {
@@ -216,6 +306,16 @@ class TrackSource {
     if (sourceKey != null) 'sourceKey': sourceKey,
     'raw': raw,
     if (variants.isNotEmpty) 'variants': [for (final v in variants) v.toJson()],
+    if (originKind != kOriginKindPlugin) 'originKind': originKind,
+    if (fileSourceId != null) 'fileSourceId': fileSourceId,
+    if (fileId != null) 'fileId': fileId,
+    if (filePath != null) 'filePath': filePath,
+    if (originKey.isNotEmpty) 'originKey': originKey,
+    if (startMs != 0) 'startMs': startMs,
+    if (endMs != null) 'endMs': endMs,
+    if (cuePath != null) 'cuePath': cuePath,
+    if (qualityScore != 0) 'qualityScore': qualityScore,
+    if (priority != 0) 'priority': priority,
   };
 
   static TrackSource? fromJson(Object? raw) {
@@ -239,6 +339,20 @@ class TrackSource {
       variants: rawVariants is List
           ? [for (final item in rawVariants) ?TrackVariant.fromJson(item)]
           : const <TrackVariant>[],
+      originKind: _textOf(raw['originKind']).isEmpty
+          ? kOriginKindPlugin
+          : _textOf(raw['originKind']),
+      fileSourceId: _intOf(raw['fileSourceId']),
+      fileId: _intOf(raw['fileId']),
+      filePath: _textOf(raw['filePath']).isEmpty
+          ? null
+          : _textOf(raw['filePath']),
+      originKey: _textOf(raw['originKey']),
+      startMs: _intOf(raw['startMs']) ?? 0,
+      endMs: _intOf(raw['endMs']),
+      cuePath: _textOf(raw['cuePath']).isEmpty ? null : _textOf(raw['cuePath']),
+      qualityScore: _intOf(raw['qualityScore']) ?? 0,
+      priority: _intOf(raw['priority']) ?? 0,
     );
   }
 

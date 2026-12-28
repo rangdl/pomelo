@@ -338,6 +338,20 @@ flutter run
 本包在主仓库里是 vendored 副本，下面的改动**不在上游**。升级上游时按清单
 逐条重新应用；代码里每处都带 `Pomelo:` 注释，`grep -rn "Pomelo:" lib/` 可定位。
 
+### 0. 原生大栈线程引擎宿主（`native/cxx/pomelo_engine_host.cpp`、`lib/quickjs/pomelo_engine.dart`）
+
+**改了什么**：新增 C++ 引擎宿主，把 QuickJS 搬到自建大栈线程（默认 16MB），
+提供统一 `pomelo_invoke` / `call` / `callAsync` / `push` 协议与
+`JS_SetInterruptHandler` 超时打断；Dart 侧通过 Native Ports 与单例回调服务
+isolate 通信。
+
+**为什么**：Windows worker isolate 线程栈 reserve 只有 1MB，插件深递归会打穿
+进程栈；新宿主让 JS 与 Dart 不再共用栈，同时用中断替代「杀 isolate」。
+
+**升级时**：保留该文件与 `native/CMakeLists.txt`、iOS/macOS 转发 `.cpp` 登记；
+详见 `docs/quickjs-engine-host.md`。
+
+
 ### 1. XHR 超时与网络错误分开回灌（`lib/extensions/xhr.dart`）
 
 **改了什么**：`_executeXhrRequest` 外层 catch 里识别 `TimeoutException`，
@@ -349,6 +363,34 @@ flutter run
 axios / fetch 只能靠自己的超时兜底，或者请求无声挂起。
 
 **升级时**：检查上游是否已修复该分支；若已修复，删除这段改动。
+
+### 2. Windows 栈限制钳制（`native/cxx/quickjs/quickjs.c`）
+
+> 状态：**保留，但新插件运行时已不再依赖**。新架构把 JS 搬到自建 16MB
+> 大栈线程（`pomelo_engine_host.cpp`），并显式 `JS_SetMaxStackSize`；此钳制
+> 仅给仍存在的旧 `QuickJsRuntime2` 兜底，待旧同步桥退役后一并删除。
+
+**改了什么**：`update_stack_limit()` 在 Windows 下把 `stack_limit` 抬到
+线程 OS 栈底之上 64KB（`GetCurrentThreadStackLimits`，函数原型手写声明以
+避免引入 `<windows.h>`）；`stack_limit = 锚点 − 预算` 低于该值时取该值。
+
+**为什么**：worker 是 `Isolate.spawn` 出的线程，Windows 上 OS 栈 reserve
+只有 1MB，与 `stackSize`（1MB）同量级。锚点之上 Dart 已用几百 KB 时，
+`stack_limit` 会落到 OS 栈底之下——QuickJS 的深度检查永远不触发，JS 深
+递归直接打穿进程栈：原生 `EXCEPTION_GUARD_PAGE`，崩在当时执行的任意
+代码上（真机表现为 quickjs / ucrt / 第三方 DLL 之间漂移的闪退，曾导致
+歌词搜索弹窗必现崩溃）。钳制后溢出以 JS `RangeError` 抛出，由调用方
+try/catch 兜住。
+
+**升级时**：检查上游是否已给 `update_stack_limit` 加线程栈下界；若已
+修复，删除该段 `#if defined(_WIN32)` 块及顶部的 API 声明。
+
+### 3. 栈预算按实际可用栈推导（已移除）
+
+原 `QuickJsRuntime2.stackSize < 0` 的自动预算（`_autoStackBudget()` /
+`getCurrentThreadStackLimits`）已随新插件运行时迁移删除：插件 JS 现在跑在
+原生大栈线程上，由宿主按线程栈大小显式设置 JS 上限。
+`windows/runner/CMakeLists.txt` 的 `/STACK:8388608` 也已移除。
 
 ## Acknowledgements
 

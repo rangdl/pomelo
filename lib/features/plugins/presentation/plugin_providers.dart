@@ -36,6 +36,21 @@ final searchablePluginsProvider = Provider<List<PluginRecord>>((ref) {
 // 选择状态
 // ---------------------------------------------------------------------------
 
+/// 「全部音源」聚合搜索在 [selectedSearchPluginProvider] 中的选中值。
+///
+/// 用哨兵值而不是 null：null 表示「用户还没选过，默认第一个插件」，
+/// 与「显式选择全部音源」是两种语义。
+const String kAllSearchSourcesId = '__all__';
+
+/// 当前选择是否为「全部音源」。
+bool isAllSearchSourcesSelected(String? id) => id == kAllSearchSourcesId;
+
+/// 把选中值归一成单个插件 id：「全部音源」视为未指定单个插件。
+///
+/// 首页推荐 / 榜单这类只能跟随单个插件的区域用它回退到第一个插件。
+String? singleSelectedSearchPluginId(String? id) =>
+    isAllSearchSourcesSelected(id) ? null : id;
+
 /// 启动时由 main() 注入上次选中的搜索插件 id。
 final selectedSearchPluginInitializerProvider = Provider<String?>(
   (ref) => null,

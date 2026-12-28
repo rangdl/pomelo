@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/platform/platform_capabilities.dart';
+import '../../../shared/responsive/app_responsive.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 
@@ -81,23 +82,25 @@ class _LicenseScreenState extends ConsumerState<LicenseScreen> {
             return const Center(child: Text('没有可显示的第三方许可'));
           }
           final packages = licenses.keys.toList();
-          return ListView.separated(
-            padding: EdgeInsets.fromLTRB(
-              AppSpacing.page,
-              AppSpacing.sm,
-              AppSpacing.page,
-              bottomInset,
+          return ContentFrame(
+            child: ListView.separated(
+              padding: EdgeInsets.fromLTRB(
+                AppSpacing.page,
+                AppSpacing.sm,
+                AppSpacing.page,
+                bottomInset,
+              ),
+              itemCount: packages.length,
+              separatorBuilder: (_, _) => Divider(
+                height: 1,
+                thickness: 0.5,
+                color: scheme.outlineVariant.withValues(alpha: 0.4),
+              ),
+              itemBuilder: (context, i) {
+                final name = packages[i];
+                return _LicenseTile(packageName: name, text: licenses[name]!);
+              },
             ),
-            itemCount: packages.length,
-            separatorBuilder: (_, _) => Divider(
-              height: 1,
-              thickness: 0.5,
-              color: scheme.outlineVariant.withValues(alpha: 0.4),
-            ),
-            itemBuilder: (context, i) {
-              final name = packages[i];
-              return _LicenseTile(packageName: name, text: licenses[name]!);
-            },
           );
         },
       ),

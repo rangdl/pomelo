@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pomelo/features/backup/data/library_backup_sections.dart';
 import 'package:pomelo/features/library/data/database.dart';
 import 'package:pomelo/features/library/data/track_library_repository.dart';
-import 'package:pomelo/features/plugins/compat/track_matcher.dart';
+import 'package:pomelo/features/library/domain/matcher.dart';
 import 'package:pomelo/shared/models/track.dart';
 import 'package:pomelo/shared/models/track_source.dart';
 
@@ -76,6 +76,73 @@ void main() {
     final loaded = await repo.loadTrack(first.track.id!);
     expect(loaded!.trackSources.length, 2);
     expect(loaded.trackSources.map((s) => s.identity).toSet(), {
+      'kg:abc',
+      'tx:xyz',
+    });
+  });
+
+  test('多来源曲目入库时全部来源都落库（聚合搜索结果场景）', () async {
+    final saved = await repo.save(
+      Track(
+        title: '晴天',
+        artists: const ['周杰伦'],
+        album: '叶惠美',
+        duration: const Duration(seconds: 269),
+        trackSources: [
+          TrackSource(
+            id: 'abc',
+            pluginId: 'pm.kugou',
+            sourceKey: 'kg',
+            raw: {'id': 'abc'},
+          ),
+          TrackSource(
+            id: 'xyz',
+            pluginId: 'pm.qq',
+            sourceKey: 'tx',
+            raw: {'id': 'xyz'},
+          ),
+        ],
+      ),
+    );
+
+    final loaded = await repo.loadTrack(saved.track.id!);
+    expect(loaded!.trackSources.map((s) => s.identity).toList(), [
+      'kg:abc',
+      'tx:xyz',
+    ]);
+  });
+
+  test('多来源曲目任一来源命中已有曲目时合并，不重复建曲', () async {
+    final first = await repo.save(
+      track(pluginId: 'pm.qq', sourceKey: 'tx', sourceId: 'xyz'),
+    );
+    final merged = await repo.save(
+      Track(
+        title: '晴天',
+        artists: const ['周杰伦'],
+        album: '叶惠美',
+        duration: const Duration(seconds: 269),
+        trackSources: [
+          TrackSource(
+            id: 'abc',
+            pluginId: 'pm.kugou',
+            sourceKey: 'kg',
+            raw: {'id': 'abc'},
+          ),
+          TrackSource(
+            id: 'xyz',
+            pluginId: 'pm.qq',
+            sourceKey: 'tx',
+            raw: {'id': 'xyz'},
+          ),
+        ],
+      ),
+    );
+
+    expect(merged.created, isFalse);
+    expect(merged.track.id, first.track.id);
+    final loaded = await repo.loadTrack(first.track.id!);
+    expect(loaded!.trackSources.map((s) => s.identity).toSet(), {
       'kg:abc',
       'tx:xyz',
     });
@@ -363,7 +430,7 @@ void main() {
           .into(db.trackVariants)
           .insert(
             TrackVariantsCompanion.insert(
-              sourcePk: sourceRow.id,
+              sourceId: sourceRow.id,
               qualityKey: kQuality320k,
             ),
           ),

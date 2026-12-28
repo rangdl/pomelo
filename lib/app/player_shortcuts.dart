@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../features/playback/application/player_actions.dart';
+import '../features/playback/application/player_fullscreen.dart';
 import '../features/playback/presentation/playback_providers.dart';
 import 'router.dart';
 
@@ -72,7 +73,7 @@ class PlayerShortcuts extends ConsumerWidget {
   }
 
   void _run(WidgetRef ref, PlayerIntent intent) {
-    final player = ref.read(audioPlayerProvider);
+    final player = ref.read(playbackOutputProvider);
     final actions = ref.read(playerActionsProvider);
     // 导航一律走 appRouterProvider：PlayerShortcuts 挂在 MaterialApp.builder
     // 里，位于 Navigator 上方，context.go/push 找不到 InheritedGoRouter。
@@ -99,7 +100,12 @@ class PlayerShortcuts extends ConsumerWidget {
       case PlayerCommand.search:
         router.push('/search');
       case PlayerCommand.escape:
-        if (router.canPop()) router.pop();
+        // 全屏时 ESC 先退全屏，不直接关播放页。
+        if (ref.read(playerFullscreenProvider)) {
+          ref.read(playerFullscreenProvider.notifier).exit();
+        } else if (router.canPop()) {
+          router.pop();
+        }
       case PlayerCommand.branch:
         final branch = intent.branch;
         if (branch == null) return;

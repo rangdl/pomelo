@@ -32,6 +32,10 @@ bool FlutterWindow::OnCreate() {
   window_features_ = std::make_unique<WindowFeatures>();
   window_features_->Attach(GetHandle(), flutter_controller_->engine());
 
+  // 桌面歌词独立窗口的桥：主引擎就绪后即可收到 Dart 的开关与歌词数据。
+  desktop_lyric_bridge_ = std::make_unique<DesktopLyricBridge>();
+  desktop_lyric_bridge_->Attach(GetHandle(), flutter_controller_->engine());
+
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
   });
@@ -45,6 +49,11 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  // 先关桌面歌词窗口：它持有第二个 Flutter 引擎，需在主窗口销毁前释放。
+  if (desktop_lyric_bridge_) {
+    desktop_lyric_bridge_->Detach();
+    desktop_lyric_bridge_.reset();
+  }
   if (window_features_) {
     window_features_->Detach();
     window_features_.reset();

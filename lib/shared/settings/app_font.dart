@@ -111,9 +111,11 @@ class AppFontNotifier extends Notifier<AppFontSelection> {
   /// 否则「还原」后自定义字体的路径仍留在磁盘上，[useCustom] 还能把它切回来。
   Future<void> resetToDefault() async {
     state = const AppFontSelection.system();
-    await ref
-        .read(settingsStoreProvider)
-        .removeKeys(['fontKind', 'customFontPath', 'customFontName']);
+    await ref.read(settingsStoreProvider).removeKeys([
+      'fontKind',
+      'customFontPath',
+      'customFontName',
+    ]);
   }
 
   /// 使用内置字体（与 loomy 同款）。

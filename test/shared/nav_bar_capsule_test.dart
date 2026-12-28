@@ -21,6 +21,45 @@ Widget _wrap(Widget child, {double width = 400}) => ProviderScope(
 );
 
 void main() {
+  group('导航胶囊交互', () {
+    testWidgets('按下导航项不会出现按压高亮框（不能回归成 InkWell）', (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          NavBarCapsule(
+            destinations: appNavDestinations,
+            currentIndex: 0,
+            onTap: (_) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 导航项不能包 InkWell，否则按下时会在目标格上闪出高亮方块。
+      expect(
+        find.descendant(
+          of: find.byType(NavBarCapsule),
+          matching: find.byType(InkWell),
+        ),
+        findsNothing,
+      );
+
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.text(appNavDestinations[1].$2)),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      // 按住期间不应出现 Material 水波纹（InkResponse）或额外高亮层。
+      expect(
+        find.descendant(
+          of: find.byType(NavBarCapsule),
+          matching: find.byType(InkResponse),
+        ),
+        findsNothing,
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+    });
+  });
+
   group('导航胶囊几何', () {
     testWidgets('单项宽度拉满时，胶囊宽度与迷你播放胶囊一致', (tester) async {
       await tester.pumpWidget(

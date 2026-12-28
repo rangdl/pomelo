@@ -84,7 +84,22 @@ void main() {
 
     final first = await fetch();
     expect(first, trialBytes.length);
-    await Future<void>.delayed(const Duration(milliseconds: 200));
+
+    // 等缓存任务收尾（试听片段不归档，`.part` 会被清理、任务从单飞表移除），
+    // 再发第二次请求；固定等待在并行测试负载高时会早于收尾完成，第二次请求
+    // 会复用未结束的任务读到 `.part`，看起来像「命中缓存」。
+    final audioDir = Directory('${tmp.path}/media_cache/audio');
+    bool hasPart() =>
+        audioDir.existsSync() &&
+        audioDir.listSync().whereType<File>().any(
+          (f) => f.path.endsWith('.part'),
+        );
+    final deadline = DateTime.now().add(const Duration(seconds: 2));
+    while (DateTime.now().isBefore(deadline) && hasPart()) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    // 任务在删除 `.part` 后紧接着从单飞表移除，让出一个事件循环周期。
+    await Future<void>.delayed(const Duration(milliseconds: 20));
 
     // 不应落盘为正式缓存：再次请求应重新向上游拉取。
     final before = requests;
@@ -127,15 +142,23 @@ void main() {
     }
 
     // 等归档落定，检查磁盘上确实有一份正式缓存文件。
-    await Future<void>.delayed(const Duration(milliseconds: 300));
+    // 客户端按 Content-Length 读满即结束响应，服务端 rename 在响应 EOF 后
+    // 几毫秒才落定；固定等待在并行负载高时会早于归档，因此轮询等待。
     final audioDir = Directory('${tmp.path}/media_cache/audio');
-    final files = audioDir.existsSync()
+    List<File> findCached() => audioDir.existsSync()
         ? audioDir
               .listSync()
               .whereType<File>()
               .where((f) => f.path.endsWith('.audio'))
               .toList()
         : <File>[];
+    var files = <File>[];
+    final deadline = DateTime.now().add(const Duration(seconds: 2));
+    while (DateTime.now().isBefore(deadline)) {
+      files = findCached();
+      if (files.isNotEmpty) break;
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
     expect(files, isNotEmpty, reason: '完整音频应归档为正式缓存');
     expect(files.single.lengthSync(), fullBytes.length);
   }, timeout: const Timeout(Duration(minutes: 2)));

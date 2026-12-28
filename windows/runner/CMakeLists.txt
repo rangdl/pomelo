@@ -12,6 +12,8 @@ add_executable(${BINARY_NAME} WIN32
   "utils.cpp"
   "win32_window.cpp"
   "window_features.cpp"
+  "desktop_lyric_window.cpp"
+  "desktop_lyric_bridge.cpp"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
   "Runner.rc"
   "runner.exe.manifest"
@@ -34,12 +36,17 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 # Add dependency libraries and include directories. Add any application-specific
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
+
+# 插件 JS 已跑在原生大栈线程（默认 16MB，见 docs/quickjs-engine-host.md），
+# 不再需要 /STACK 抬高 exe 栈 reserve 给 worker isolate 共用。
 target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
 # SetCurrentProcessExplicitAppUserModelID（AUMID，见 main.cpp）在 shell32 里。
 # 只加 <shobjidl.h> 头不够，不显式链接会报 LNK2019。
 target_link_libraries(${BINARY_NAME} PRIVATE "shell32.lib")
 # 任务栏进度条：ITaskbarList3 需要 ole32（CoCreateInstance）与 uuid（CLSID/IID）。
 target_link_libraries(${BINARY_NAME} PRIVATE "ole32.lib" "uuid.lib")
+# 桌面歌词窗口：MonitorFromWindow/GetMonitorInfo/SetWindowLongPtr 等窗口 API。
+target_link_libraries(${BINARY_NAME} PRIVATE "user32.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.

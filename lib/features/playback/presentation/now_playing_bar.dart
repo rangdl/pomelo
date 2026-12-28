@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
-import '../../../shared/settings/lyric_offset.dart';
+import '../../../shared/ui/motion.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/widgets.dart';
@@ -113,7 +113,7 @@ class NowPlayingBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final item = ref.watch(nowPlayingProvider);
     if (item == null) return const SizedBox.shrink();
-    final player = ref.watch(audioPlayerProvider);
+    final player = ref.watch(playbackOutputProvider);
     final scheme = Theme.of(context).colorScheme;
     final artwork = item.artwork;
     final title = item.title.isEmpty ? '未知歌曲' : item.title;
@@ -216,32 +216,48 @@ class NowPlayingBar extends ConsumerWidget {
                             return IconButton(
                               iconSize: 24,
                               visualDensity: VisualDensity.compact,
+                              color: scheme.onSurface,
                               tooltip: playing ? '暂停' : '播放',
                               onPressed: () =>
                                   ref.read(playerActionsProvider).togglePlay(),
-                              // 加载中显示环形进度，与播放页按钮保持一致。
-                              icon: loading
-                                  ? SizedBox(
-                                      width: 24,
-                                      height: 24,
-                                      child: Center(
-                                        child: SizedBox(
-                                          width: 16,
-                                          height: 16,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                            valueColor: AlwaysStoppedAnimation(
-                                              scheme.primary,
+                              // 加载中显示环形进度，与播放页按钮保持一致；
+                              // 颜色与普通图标同色，切换时不跳色。
+                              icon: AnimatedSwitcher(
+                                duration: AppMotion.of(
+                                  context,
+                                  AppMotion.quick,
+                                ),
+                                transitionBuilder: (child, animation) =>
+                                    ScaleTransition(
+                                      scale: animation,
+                                      child: child,
+                                    ),
+                                child: loading
+                                    ? SizedBox(
+                                        key: const ValueKey('loading'),
+                                        width: 24,
+                                        height: 24,
+                                        child: Center(
+                                          child: SizedBox(
+                                            width: 16,
+                                            height: 16,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              valueColor:
+                                                  AlwaysStoppedAnimation(
+                                                    scheme.onSurface,
+                                                  ),
                                             ),
                                           ),
                                         ),
+                                      )
+                                    : Icon(
+                                        playing
+                                            ? Icons.pause_rounded
+                                            : Icons.play_arrow_rounded,
+                                        key: ValueKey(playing),
                                       ),
-                                    )
-                                  : Icon(
-                                      playing
-                                          ? Icons.pause_rounded
-                                          : Icons.play_arrow_rounded,
-                                    ),
+                              ),
                             );
                           },
                         ),
@@ -335,7 +351,7 @@ class _MiniSubtitleLine extends ConsumerWidget {
     if (busy) return _plain(stage.label);
     final lines = ref.watch(lyricLinesProvider).value ?? const <LyricLine>[];
     if (lines.isEmpty) return _plain(stage.label);
-    final offsetMs = ref.watch(lyricOffsetProvider);
+    final offsetMs = ref.watch(effectiveLyricOffsetProvider);
     return StreamBuilder<Duration>(
       stream: positionStream,
       builder: (context, posSnap) {
@@ -392,7 +408,7 @@ class _RollingLyricLine extends StatefulWidget {
 
 class _RollingLyricLineState extends State<_RollingLyricLine>
     with SingleTickerProviderStateMixin {
-  static const Duration _duration = Duration(milliseconds: 300);
+  static const Duration _duration = AppMotion.standard;
 
   late final AnimationController _controller = AnimationController(
     vsync: this,
@@ -400,11 +416,12 @@ class _RollingLyricLineState extends State<_RollingLyricLine>
   );
   late final CurvedAnimation _curve = CurvedAnimation(
     parent: _controller,
-    curve: Curves.easeOutCubic,
+    curve: AppMotion.standardCurve,
   );
 
   String _previous = '';
   late String _current = widget.text;
+  bool _reduced = false;
 
   @override
   void initState() {
@@ -414,11 +431,23 @@ class _RollingLyricLineState extends State<_RollingLyricLine>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduced = AppMotion.reduced(context);
+    // 开启「减少动画」时停在静止终态（只显示当前文本）。
+    if (_reduced) _controller.value = 1;
+  }
+
+  @override
   void didUpdateWidget(_RollingLyricLine oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.text == _current) return;
     _previous = _current;
     _current = widget.text;
+    if (_reduced) {
+      _controller.value = 1;
+      return;
+    }
     _controller.forward(from: 0);
   }
 

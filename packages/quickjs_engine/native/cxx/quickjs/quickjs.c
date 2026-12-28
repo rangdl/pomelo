@@ -38,6 +38,9 @@
 #endif
 #if defined(_WIN32)
 #include <intrin.h>
+/* Pomelo: 不引入 <windows.h>（宏污染面太大），只声明 Win8+ kernel32 的
+ * 线程栈查询 API，供 update_stack_limit 把 JS 栈限制钳在 OS 栈之内。 */
+__declspec(dllimport) void __stdcall GetCurrentThreadStackLimits(uintptr_t *lowLimit, uintptr_t *highLimit);
 #endif
 #include <time.h>
 #include <math.h>
@@ -2742,6 +2745,20 @@ static void update_stack_limit(JSRuntime *rt)
         rt->stack_limit = 0; /* no limit */
     } else {
         rt->stack_limit = rt->stack_top - rt->stack_size;
+#if defined(_WIN32)
+        /* Pomelo: 保留给旧 QuickJsRuntime2 的 Windows 线程栈钳制。
+         * 新插件运行时（PomeloEngine）跑在自建 16MB 大栈线程并显式设置
+         * JS_SetMaxStackSize，不再依赖此钳制；待旧同步桥退役后一并移除。
+         * 升级 quickjs 上游时若旧桥仍在，按此逻辑重新应用。 */
+        {
+            uintptr_t os_low = 0, os_high = 0;
+            uintptr_t floor_limit;
+            GetCurrentThreadStackLimits(&os_low, &os_high);
+            floor_limit = os_low + 64 * 1024;
+            if (rt->stack_limit < floor_limit)
+                rt->stack_limit = floor_limit;
+        }
+#endif
     }
 #endif
 }
@@ -2757,6 +2774,7 @@ void JS_UpdateStackTop(JSRuntime *rt)
     rt->stack_top = js_get_stack_pointer();
     update_stack_limit(rt);
 }
+
 
 static inline bool is_strict_mode(JSContext *ctx)
 {

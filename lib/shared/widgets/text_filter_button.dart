@@ -27,7 +27,7 @@ class TextFilterButton extends StatelessWidget {
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 40),
         child: InkWell(
-      mouseCursor: AppInteraction.clickCursor,
+          mouseCursor: AppInteraction.clickCursor,
           borderRadius: BorderRadius.circular(AppRadius.badge),
           onTap: onTap,
           child: Padding(

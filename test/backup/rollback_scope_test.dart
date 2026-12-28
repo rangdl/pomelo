@@ -71,34 +71,30 @@ void main() {
       section: BackupSection.library.key,
       bytes: utf8.encode(
         jsonEncode({
-          'version': 1,
+          'version': 2,
           'tracks': [
             {
               'id': 99,
+              'uid': 'track-99',
               'title': '备份里的收藏',
-              'artists': ['歌手'],
-              'album': '',
-              'artwork': '',
-              'genre': '',
-              'releaseDate': '',
               'createdAt': 1,
               'updatedAt': 1,
             },
           ],
-          'sources': [
+          'track_sources': [
             {
               'id': 99,
               'trackId': 99,
+              'originKind': 'plugin',
               'pluginId': 'pm.demo',
               'sourceKey': 'kg',
-              'sourceId': 'new',
-              'raw': '{}',
-              'matchKind': 'exact',
+              'externalId': 'new',
+              'originKey': 'kg:new',
               'priority': 0,
-              'createdAt': 1,
+              'addedAt': 1,
             },
           ],
-          'variants': <Object>[],
+          'track_variants': <Object>[],
         }),
       ),
     );

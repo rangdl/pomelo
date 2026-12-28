@@ -13,7 +13,7 @@ typedef TvDetector = bool Function();
 ///
 /// 无覆盖时的计算规则：
 /// - `tier`：`MediaQuery.sizeOf` 的宽与短边 + `defaultTargetPlatform` + [tvDetector]；
-/// - `band`：`MediaQuery.sizeOf` 的宽度 + [config] 的断点。
+/// - `band`：`MediaQuery.sizeOf` 的宽高 + [config] 的断点（高度不足时降为 `xs`）。
 ///
 /// [tierOverride] / [bandOverride] 用于测试与预览强制指定分级/档位。
 class ResponsiveScope extends InheritedWidget {
@@ -59,11 +59,12 @@ class ResponsiveScope extends InheritedWidget {
     );
   }
 
-  /// 按当前宽度计算 band（已应用 [bandOverride]）。
+  /// 按当前宽高计算 band（已应用 [bandOverride]）。
   WidthBand resolveCurrentBand(BuildContext context) {
     final override = bandOverride;
     if (override != null) return override;
-    return resolveBand(MediaQuery.sizeOf(context).width, config.breakpoints);
+    final size = MediaQuery.sizeOf(context);
+    return resolveBand(size.width, config.breakpoints, height: size.height);
   }
 
   ResponsiveMetrics computeMetrics(BuildContext context) {
@@ -73,6 +74,7 @@ class ResponsiveScope extends InheritedWidget {
       tier: resolveCurrentTier(context),
       band: resolveCurrentBand(context),
       width: size.width,
+      height: size.height,
       shortestSide: size.shortestSide,
       orientation: mq.orientation,
       textScale: mq.textScaler.scale(14) / 14,

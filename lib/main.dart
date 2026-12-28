@@ -13,7 +13,14 @@ import 'package:window_manager/window_manager.dart';
 
 import 'app/app.dart';
 import 'features/backup/data/backup_config.dart';
+import 'features/dlna/application/dlna_renderer_target.dart';
+import 'features/dlna/application/dlna_discovery_controller.dart';
+import 'features/dlna/presentation/dlna_device_sheet.dart';
+import 'features/dlna/application/dlna_cast_controller.dart';
+import 'features/playback/application/source_plan.dart';
+import 'features/playback/application/source_resolver.dart';
 import 'features/playback/data/audio_player_service.dart';
+import 'features/playback/presentation/desktop_lyric_window.dart';
 import 'features/playback/data/media_kit_hot_restart_guard.dart';
 import 'features/playback/data/media_proxy_server.dart';
 import 'features/playback/data/playback_store.dart';
@@ -24,6 +31,8 @@ import 'features/plugins/domain/fallback_chain.dart';
 import 'features/plugins/presentation/plugin_providers.dart';
 import 'features/plugins/runtime/pomelo_plugin_runtime.dart';
 import 'features/library/data/database.dart';
+import 'features/filesource/data/file_source_repository.dart';
+import 'features/filesource/data/network_file_sources.dart';
 import 'features/library/data/local_archive_service.dart';
 import 'features/library/data/track_library_repository.dart';
 import 'features/plugins/presentation/library_providers.dart';
@@ -51,7 +60,13 @@ const _windowStateFileName = 'window_state.json';
 /// 单实例锁文件句柄：持有到进程退出，由系统释放。
 RandomAccessFile? _instanceLock;
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
+  // 桌面歌词独立窗口：同一份 bundle 的第二个 Flutter 引擎由原生以该参数启动，
+  // 不初始化数据库/音频/插件，只渲染原生转发的歌词。
+  if (args.contains('--desktop-lyric')) {
+    runDesktopLyricWindow();
+    return;
+  }
   // 全局兜底：未捕获的异步异常也写入日志，桌面端不至于无痕退出。
   runZonedGuarded(
     () async {
@@ -144,8 +159,10 @@ Future<void> main() async {
       unawaited(_bootstrapPlugins());
 
       // 本地媒体服务：播放器与封面统一走 127.0.0.1，由服务端取流/取图并落盘缓存。
-      MediaLinkCache.instance = await MediaLinkCache.open();
+      final linkCache = await MediaLinkCache.open();
+      MediaLinkCache.instance = linkCache;
       MediaProxyServer.instance = await MediaProxyServer.start();
+      MediaProxyServer.instance?.linkCache = linkCache;
       MediaProxyServer.instance?.maxCacheBytes = initialCacheLimit.bytes;
       // 用户选择放宽证书校验时，启动即按该策略新建连接。
       MediaProxyServer.instance?.allowInvalidCertificate =
@@ -163,9 +180,29 @@ Future<void> main() async {
         ),
       );
       MediaProxyServer.instance?.onAudioCached = archiveService.claim;
+      // 界面侧（app/ 装配层）订阅归档结果，汇总到任务结果页。
+      LocalArchiveService.instance = archiveService;
+      // 注册网络文件源（WebDAV / SFTP / SMB / NFS）的构建工厂；
+      // 文件源读取器在请求时按配置行构建实例，未注册会抛 UnsupportedError。
+      registerNetworkFileSources();
+      // 文件源读取器：代理不依赖 Riverpod，由这里注入「按文件源 id + 相对
+      // 路径取缓存实例并按 Range 读取」的实现。实例由仓库缓存复用，配置行
+      // 每次请求现查，设置页改了根路径/凭据后自动驱逐旧连接。
+      final fileSourceRepo = FileSourceRepository(libraryDb);
+      MediaProxyServer.instance?.fileSourceStat = (fileSourceId, path) async {
+        final source = await fileSourceRepo.openSourceById(fileSourceId);
+        if (source == null) return null;
+        return source.stat(path);
+      };
+      MediaProxyServer.instance?.fileSourceReader =
+          (fileSourceId, path, {range}) async {
+            final source = await fileSourceRepo.openSourceById(fileSourceId);
+            if (source == null) return null;
+            return source.openRead(path, range: range);
+          };
       // 把具体实现注入 shared 层的约定钩子：shared 不认识代理类，
       // 但设置项变更要能立刻作用到代理上。
-      artworkUrlRewriter = rewriteArtworkUrl;
+      artworkUrlRewriter = (url) => MediaProxyServer.instance?.coverUrl(url);
       mediaRuntimeHooks = MediaRuntimeHooks(
         applyCacheLimit: (bytes) {
           final server = MediaProxyServer.instance;
@@ -248,6 +285,49 @@ Future<void> main() async {
             trackLibraryRepositoryProvider.overrideWith((ref) => libraryRepo),
             libraryDatabaseProvider.overrideWithValue(libraryDb),
             audioPlayerProvider.overrideWithValue(audioHandler),
+            // 媒体服务与链接缓存端口：业务代码通过 provider 获取，不再直接读全局单例。
+            mediaProxyServerProvider.overrideWithValue(
+              MediaProxyServer.instance,
+            ),
+            mediaLinkStoreProvider.overrideWithValue(linkCache),
+            // 远端投送（DLNA）目标工厂与局域网媒体规划器：由装配层注入，
+            // 避免 features/playback 反向依赖 features/dlna。
+            remoteTargetFactoryProvider.overrideWith((ref) {
+              return (targetKey) async {
+                final devices = ref.read(dlnaDiscoveryProvider).devices;
+                for (final device in devices) {
+                  if (device.udn != targetKey) continue;
+                  if (!device.available) return null;
+                  return DlnaRendererTarget(device: device);
+                }
+                return null;
+              };
+            }),
+            remoteMediaPlannerProvider.overrideWith(
+              (ref) => (item, proxy) async {
+                if (proxy == null) return null;
+                final planner = SourcePlanner(
+                  SourceResolver(
+                    ref,
+                    linkCache: ref.read(mediaLinkStoreProvider),
+                  ),
+                );
+                return planner.buildLanMedia(
+                  item,
+                  proxy: proxy,
+                  quality: ref.read(audioQualityProvider).musicFreeValue,
+                );
+              },
+            ),
+            remoteCastPickerProvider.overrideWith(
+              (ref) => (context) async {
+                final device = await showDlnaDevicePicker(context);
+                if (device == null) return;
+                final item = ref.read(nowPlayingProvider);
+                if (item == null) return;
+                await ref.read(dlnaCastProvider.notifier).cast(item, device);
+              },
+            ),
             // 页面底部留白要知道迷你胶囊是否显示（没有在播的曲目时不留空）。
             // shared/ 不能 import features/playback/，所以在这里接。
             miniPlayerVisibleProvider.overrideWith(

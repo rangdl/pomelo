@@ -11,6 +11,7 @@ import 'track_source.dart';
 class Track {
   const Track({
     this.id,
+    this.uid,
     required this.title,
     this.artists = const <String>[],
     this.album = '',
@@ -19,6 +20,12 @@ class Track {
     this.genre = '',
     this.releaseDate = '',
     this.trackSources = const <TrackSource>[],
+    this.albumId,
+    this.trackNo,
+    this.discNo,
+    this.year,
+    this.composer,
+    this.lyricist,
   });
 
   /// 本地媒体库主键（`tracks.id`）。
@@ -26,6 +33,9 @@ class Track {
   /// 插件返回的曲目尚未入库，为 null；入库后由媒体库实体填充。
   /// 插件自己的曲目 id 在 [TrackSource.id] 上，不在 Track 上。
   final int? id;
+
+  /// 跨设备稳定标识（UUIDv4，`tracks.uid`）。
+  final String? uid;
 
   /// 歌名。
   final String title;
@@ -51,6 +61,24 @@ class Track {
 
   /// 播放来源，按优先级排序。至少一条；为空表示该曲目只有元信息、无法播放。
   final List<TrackSource> trackSources;
+
+  /// 专辑实体 id（`tracks.album_id`）。
+  final int? albumId;
+
+  /// 专辑内曲目序号。
+  final int? trackNo;
+
+  /// 碟号。
+  final int? discNo;
+
+  /// 发行年份（`tracks.year`）；[releaseDate] 有值时由它派生展示。
+  final int? year;
+
+  /// 作曲。
+  final String? composer;
+
+  /// 作词。
+  final String? lyricist;
 
   /// 多歌手连接符：宿主展示配置，全局只改这一处。
   static const String artistSeparator = '、';
@@ -110,6 +138,7 @@ class Track {
     }
     return Track(
       id: id,
+      uid: uid,
       title: title.trim().isNotEmpty ? title : next.title,
       artists: artists.isNotEmpty ? artists : next.artists,
       album: album.trim().isNotEmpty ? album : next.album,
@@ -120,12 +149,19 @@ class Track {
           ? releaseDate
           : next.releaseDate,
       trackSources: List.unmodifiable(merged),
+      albumId: albumId ?? next.albumId,
+      trackNo: trackNo ?? next.trackNo,
+      discNo: discNo ?? next.discNo,
+      year: year ?? next.year,
+      composer: (composer ?? '').trim().isNotEmpty ? composer : next.composer,
+      lyricist: (lyricist ?? '').trim().isNotEmpty ? lyricist : next.lyricist,
     );
   }
 
   /// 覆盖指定字段，用于补全详情等场景。
   Track copyWith({
     int? id,
+    String? uid,
     String? title,
     List<String>? artists,
     String? album,
@@ -134,9 +170,16 @@ class Track {
     String? genre,
     String? releaseDate,
     List<TrackSource>? trackSources,
+    int? albumId,
+    int? trackNo,
+    int? discNo,
+    int? year,
+    String? composer,
+    String? lyricist,
   }) {
     return Track(
       id: id ?? this.id,
+      uid: uid ?? this.uid,
       title: title ?? this.title,
       artists: artists ?? this.artists,
       album: album ?? this.album,
@@ -145,11 +188,18 @@ class Track {
       genre: genre ?? this.genre,
       releaseDate: releaseDate ?? this.releaseDate,
       trackSources: trackSources ?? this.trackSources,
+      albumId: albumId ?? this.albumId,
+      trackNo: trackNo ?? this.trackNo,
+      discNo: discNo ?? this.discNo,
+      year: year ?? this.year,
+      composer: composer ?? this.composer,
+      lyricist: lyricist ?? this.lyricist,
     );
   }
 
   Map<String, dynamic> toJson() => {
     'id': id,
+    if (uid != null) 'uid': uid,
     'title': title,
     'artists': artists,
     'album': album,
@@ -158,6 +208,12 @@ class Track {
     'genre': genre,
     'releaseDate': releaseDate,
     'trackSources': [for (final s in trackSources) s.toJson()],
+    if (albumId != null) 'albumId': albumId,
+    if (trackNo != null) 'trackNo': trackNo,
+    if (discNo != null) 'discNo': discNo,
+    if (year != null) 'year': year,
+    if (composer != null) 'composer': composer,
+    if (lyricist != null) 'lyricist': lyricist,
   };
 
   static Track fromJson(Map<String, dynamic> json) {
@@ -165,6 +221,7 @@ class Track {
     final rawId = json['id'];
     return Track(
       id: rawId is int ? rawId : int.tryParse('${rawId ?? ''}'),
+      uid: _textOf(json['uid']).isEmpty ? null : _textOf(json['uid']),
       title: _textOf(json['title']),
       artists:
           (json['artists'] as List?)?.map((e) => '$e').toList() ??
@@ -177,8 +234,25 @@ class Track {
       trackSources: rawSources is List
           ? [for (final item in rawSources) ?TrackSource.fromJson(item)]
           : const <TrackSource>[],
+      albumId: _intOrNull(json['albumId']),
+      trackNo: _intOrNull(json['trackNo']),
+      discNo: _intOrNull(json['discNo']),
+      year: _intOrNull(json['year']),
+      composer: _textOf(json['composer']).isEmpty
+          ? null
+          : _textOf(json['composer']),
+      lyricist: _textOf(json['lyricist']).isEmpty
+          ? null
+          : _textOf(json['lyricist']),
     );
   }
+}
+
+int? _intOrNull(Object? value) {
+  if (value == null) return null;
+  if (value is int) return value;
+  if (value is num) return value.round();
+  return int.tryParse('$value'.trim());
 }
 
 String _textOf(Object? value) {

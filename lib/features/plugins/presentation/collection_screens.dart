@@ -9,7 +9,8 @@ import '../../../shared/paging/paged_controller.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/widgets.dart';
-import '../../playback/application/player_actions.dart';
+import '../../library/domain/collection_favorite.dart';
+import '../../library/presentation/collection_favorite_button.dart';
 import '../application/plugin_content_service.dart';
 import '../compat/media_adapter.dart';
 import '../domain/plugin_record.dart';
@@ -38,7 +39,17 @@ class SheetScreen extends ConsumerWidget {
     if (plugin == null) return _Unavailable(title: item.title);
     final actions = ref.read(pluginContentServiceProvider);
     return Scaffold(
-      appBar: AppBar(title: Text(item.title.isEmpty ? '歌单' : item.title)),
+      appBar: AppBar(
+        title: Text(item.title.isEmpty ? '歌单' : item.title),
+        actions: [
+          CollectionFavoriteButton(
+            favorite: CollectionFavorite.fromMediaItem(
+              kind: CollectionFavoriteKind.playlist,
+              item: item,
+            ),
+          ),
+        ],
+      ),
       body: TrackListView(
         header: CollectionHeader(
           title: item.title.isEmpty ? '歌单' : item.title,
@@ -68,7 +79,17 @@ class AlbumScreen extends ConsumerWidget {
     final album = item is AlbumItem ? item : null;
     final artistItem = album == null ? null : artistFromAlbum(album);
     return Scaffold(
-      appBar: AppBar(title: Text(item.title.isEmpty ? '专辑' : item.title)),
+      appBar: AppBar(
+        title: Text(item.title.isEmpty ? '专辑' : item.title),
+        actions: [
+          CollectionFavoriteButton(
+            favorite: CollectionFavorite.fromMediaItem(
+              kind: CollectionFavoriteKind.album,
+              item: item,
+            ),
+          ),
+        ],
+      ),
       body: TrackListView(
         header: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -116,7 +137,17 @@ class ArtistScreen extends ConsumerWidget {
       length: 2,
       child: Builder(
         builder: (context) => Scaffold(
-          appBar: AppBar(title: Text(name)),
+          appBar: AppBar(
+            title: Text(name),
+            actions: [
+              CollectionFavoriteButton(
+                favorite: CollectionFavorite.fromMediaItem(
+                  kind: CollectionFavoriteKind.artist,
+                  item: item,
+                ),
+              ),
+            ],
+          ),
           body: Column(
             children: [
               Padding(
@@ -247,7 +278,7 @@ class _ArtistAlbumsState extends ConsumerState<_ArtistAlbums> {
 
   Future<({List<MediaItem> data, bool isEnd})> _loadPage(int page) async {
     final res = await ref
-        .read(playerActionsProvider)
+        .read(pluginContentServiceProvider)
         .fetchArtistWorks(
           widget.plugin,
           widget.artist,

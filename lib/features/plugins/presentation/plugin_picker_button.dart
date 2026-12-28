@@ -6,10 +6,11 @@ import '../../../shared/widgets/widgets.dart';
 import '../domain/plugin_record.dart';
 import 'plugin_providers.dart';
 
-/// 标题栏左侧的插件切换入口。
+/// 标题栏左侧的音源切换入口。
 ///
 /// 全应用单选统一走 [showSelectionSheet];按插件 **id** 匹配,
-/// 避免两个插件 platform 同名时选错。
+/// 避免两个插件 platform 同名时选错。装了多个插件时首项提供
+/// 「全部音源」，供搜索页做跨音源聚合搜索。
 class PluginPickerButton extends ConsumerWidget {
   const PluginPickerButton({super.key});
 
@@ -18,10 +19,14 @@ class PluginPickerButton extends ConsumerWidget {
     final plugins = ref.watch(searchablePluginsProvider);
     if (plugins.isEmpty) return const SizedBox.shrink();
     final selectedId = ref.watch(selectedSearchPluginProvider);
-    final current = plugins.firstWhere(
-      (p) => p.id == selectedId,
-      orElse: () => plugins.first,
-    );
+    final allSelected =
+        isAllSearchSourcesSelected(selectedId) && plugins.length > 1;
+    final current = allSelected
+        ? null
+        : plugins.firstWhere(
+            (p) => p.id == selectedId,
+            orElse: () => plugins.first,
+          );
     final scheme = Theme.of(context).colorScheme;
     // 按钮的 textStyle 会整体替换主题样式，必须显式带上主题字体，
     // 否则中文回退到系统字体，和界面其它文字字形不一致。
@@ -33,10 +38,18 @@ class PluginPickerButton extends ConsumerWidget {
     return Align(
       alignment: Alignment.centerLeft,
       child: TextButton.icon(
-        onPressed: () => _pick(context, ref, plugins, current),
-        icon: const Icon(Icons.extension_rounded, size: 16),
+        onPressed: () => _pick(
+          context,
+          ref,
+          plugins,
+          allSelected ? kAllSearchSourcesId : current!.id,
+        ),
+        icon: Icon(
+          allSelected ? Icons.all_inclusive_rounded : Icons.extension_rounded,
+          size: 16,
+        ),
         label: Text(
-          current.displayName,
+          allSelected ? '全部音源' : current!.displayName,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
@@ -54,13 +67,19 @@ class PluginPickerButton extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     List<PluginRecord> plugins,
-    PluginRecord current,
+    String currentId,
   ) async {
     final picked = await showSelectionSheet<String>(
       context: context,
-      title: '选择插件',
-      current: current.id,
+      title: '选择音源',
+      current: currentId,
       options: [
+        if (plugins.length > 1)
+          const SelectionOption(
+            value: kAllSearchSourcesId,
+            label: '全部音源',
+            icon: Icons.all_inclusive_rounded,
+          ),
         for (final plugin in plugins)
           SelectionOption(
             value: plugin.id,

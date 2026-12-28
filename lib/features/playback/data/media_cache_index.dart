@@ -21,6 +21,7 @@ class MediaCacheEntry {
     required this.sizeBytes,
     required this.lastAccessedMs,
     required this.kind,
+    this.durationMs,
   });
 
   final int sizeBytes;
@@ -29,10 +30,14 @@ class MediaCacheEntry {
   /// `audio` / `cover`。
   final String kind;
 
+  /// 音频容器解析出的时长（毫秒）；未探测到或旧索引缺失时为 null。
+  final int? durationMs;
+
   Map<String, dynamic> toJson() => {
     'sizeBytes': sizeBytes,
     'lastAccessedMs': lastAccessedMs,
     'kind': kind,
+    if (durationMs != null) 'durationMs': durationMs,
   };
 
   static MediaCacheEntry? fromJson(Object? raw) {
@@ -41,10 +46,12 @@ class MediaCacheEntry {
     final at = raw['lastAccessedMs'];
     final kind = raw['kind'];
     if (size is! num || at is! num) return null;
+    final duration = raw['durationMs'];
     return MediaCacheEntry(
       sizeBytes: size.round(),
       lastAccessedMs: at.round(),
       kind: kind is String && kind.isNotEmpty ? kind : 'audio',
+      durationMs: duration is num && duration > 0 ? duration.round() : null,
     );
   }
 }
@@ -92,6 +99,13 @@ class MediaCacheIndex {
 
   MediaCacheEntry? entry(String cacheId) => _entries[cacheId];
 
+  /// 取某条缓存解析出的音频时长；未记录或旧索引缺失时返回 null。
+  Duration? durationOf(String cacheId) {
+    final ms = _entries[cacheId]?.durationMs;
+    if (ms == null || ms <= 0) return null;
+    return Duration(milliseconds: ms);
+  }
+
   Iterable<MapEntry<String, MediaCacheEntry>> get entries => _entries.entries;
 
   int totalBytes({String? kind}) {
@@ -103,17 +117,33 @@ class MediaCacheIndex {
   }
 
   /// 记录一次访问（命中或写入归档），更新大小与最近访问时间。
+  ///
+  /// [durationMs] 非空且为正时写入音频时长；不传（或非法）时保留已有条目的
+  /// 时长，避免读盘命中把归档时解析出的时长覆盖丢。确实需要清空时长时显式
+  /// 传 `clearDuration: true`（例如缓存文件被替换成另一份内容）。
   void touch(
     String cacheId, {
     required int sizeBytes,
     required String kind,
     DateTime? now,
+    int? durationMs,
+    bool clearDuration = false,
   }) {
     final at = (now ?? DateTime.now()).millisecondsSinceEpoch;
+    final previous = _entries[cacheId];
+    final int? nextDuration;
+    if (clearDuration) {
+      nextDuration = null;
+    } else if (durationMs != null && durationMs > 0) {
+      nextDuration = durationMs;
+    } else {
+      nextDuration = previous?.durationMs;
+    }
     _entries[cacheId] = MediaCacheEntry(
       sizeBytes: sizeBytes,
       lastAccessedMs: at,
       kind: kind,
+      durationMs: nextDuration,
     );
     _dirty = true;
     scheduleFlush();

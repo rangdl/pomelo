@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 ///
 /// 与 UI_DESIGN.md §2–§4 一一对应。新增 UI 只允许使用这里的值;
 /// 需要新数值时先改这里,再改文档,不允许在页面里发明新令牌。
+/// 动效时长与曲线不在这里,统一见 `shared/ui/motion.dart` 的 `AppMotion`。
 abstract final class AppSpacing {
   static const double xs = 4;
   static const double sm = 8;
@@ -240,6 +241,54 @@ abstract final class AppLayout {
 
   /// 平板内容最大宽度。
   static const double contentMaxWidthTablet = 720;
+
+  /// 移动端列表型弹层（评论、导入结果、队列等）占可用高度的上限比例。
+  ///
+  /// 按**上限语义**使用（`maxHeightFactor`）：内容短时按内容高度收缩，超出
+  /// 该比例才封顶并在内部滚动；桌面面板铺满高度。
+  static const double mobileListSheetHeightFactor = 0.72;
+
+  /// 移动端弹层的最大高度比例（上限语义：内容短时按内容高度收缩）。
+  ///
+  /// 用于选项列表、设备选择等长度不定的弹层，避免撑满整屏。
+  static const double mobileSheetMaxHeightFactor = 0.8;
+
+  /// 数值步进器左右按钮的最小热区（移动端规范 ≥ 44）。
+  static const double stepperButtonSize = 44;
+
+  /// 数值步进器中间数值的最小宽度（等宽数字，避免位数变化时跳动）。
+  static const double stepperValueMinWidth = 64;
+
+  /// 搜索框右侧操作区宽度：固定预留两个图标的位置，加载/清空时不左右跳动。
+  static const double searchSuffixWidth = 96;
+}
+
+/// 桌面歌词独立窗口（Windows）的尺寸与呈现令牌。
+///
+/// 数值是**逻辑像素**：原生侧按窗口所在显示器的 DPI 换算成物理像素。
+abstract final class AppDesktopLyricWindow {
+  /// 默认窗口宽。
+  static const double width = 960;
+
+  /// 默认窗口高（一行大字号歌词 + 边距，折行两行也放得下）。
+  static const double height = 150;
+
+  /// 窗口尺寸与默认边距是**逻辑像素**，原生侧按窗口所在显示器的 DPI 换算。
+
+  /// 歌词行高倍率。
+  static const double lineHeight = 1.22;
+
+  /// 未唱字相对已唱字的透明度（扫光后半段）。
+  static const double unsungAlpha = 0.55;
+
+  /// 载荷缺失时的兜底字号。
+  static const double defaultFontSize = 30;
+
+  /// 不透明深色底板：不依赖平台透明窗口支持，任何壁纸上都清晰可读。
+  static const Color background = Color(0xFF121318);
+
+  /// 没有歌词时的占位文案。
+  static const String emptyText = '暂无歌词';
 }
 
 /// 顶部提示浮层(`TopToast`)的结构尺寸与节奏。

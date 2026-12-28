@@ -102,6 +102,12 @@ Map<String, dynamic> mediaItemToPlugin(MediaItem item) {
     ..remove('lxSource');
 }
 
+/// 条目原始引用的只读快照（供收藏等宿主层原样保存，不解读内容）。
+///
+/// `MediaItem.raw` 只在 compat 层访问，宿主层通过本函数取得可序列化副本。
+Map<String, Object?> mediaItemRawSnapshot(MediaItem item) =>
+    Map<String, Object?>.from(item.raw);
+
 /// 由专辑条目构造可进入详情的歌手条目（「查看歌手」跳转用）。
 ///
 /// 专辑自带 `artistId` 才有意义；原始字段从专辑条目派生，避免 UI 拼插件字段。
@@ -212,6 +218,23 @@ ArtistItem? artistFromTrack(Track track) {
     pluginId: track.pluginId,
     raw: {'id': id, 'name': name, 'platform': ?platform},
   );
+}
+
+/// 曲目自带的分享链接（原始条目里的 `link` / `shareLink` / `shareUrl`）。
+///
+/// 只认 http(s) 的分享页链接，不拿 `url`：那是带签名与时效的音频直链，
+/// 分享出去很快失效，也会泄露请求参数。没有就返回空串，分享文本只带
+/// 标题与歌手。
+String shareLinkOfTrack(Track track) {
+  final raw = track.primarySource?.raw;
+  if (raw == null) return '';
+  final link = firstText(raw, const ['shareLink', 'link', 'shareUrl']);
+  if (link.isEmpty) return '';
+  final uri = Uri.tryParse(link);
+  if (uri == null || !(uri.scheme == 'http' || uri.scheme == 'https')) {
+    return '';
+  }
+  return link;
 }
 
 String? _firstRawId(

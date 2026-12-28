@@ -82,18 +82,12 @@ void main() {
     test('主题 scrollbarTheme 按悬停状态切换粗细与颜色', () {
       final theme = pomeloTheme(Brightness.dark, const Color(0xFF3B82F6));
       final sb = theme.scrollbarTheme;
-      expect(
-        sb.thickness?.resolve({}),
-        AppScrollbar.thickness,
-      );
+      expect(sb.thickness?.resolve({}), AppScrollbar.thickness);
       expect(
         sb.thickness?.resolve({WidgetState.hovered}),
         AppScrollbar.thicknessHover,
       );
-      expect(
-        sb.thumbColor?.resolve({}),
-        AppScrollbar.thumb(theme.colorScheme),
-      );
+      expect(sb.thumbColor?.resolve({}), AppScrollbar.thumb(theme.colorScheme));
       expect(
         sb.thumbColor?.resolve({WidgetState.hovered}),
         AppScrollbar.thumbHover(theme.colorScheme),
@@ -101,7 +95,6 @@ void main() {
       expect(sb.interactive, isTrue);
     });
   });
-
 
   group('列表行桌面悬停', () {
     Future<void> pumpRow(WidgetTester tester, Widget child) async {
@@ -157,11 +150,7 @@ void main() {
     testWidgets('SettingsItem 同样使用 click 指针', (tester) async {
       await pumpRow(
         tester,
-        SettingsItem(
-          icon: Icons.settings_rounded,
-          title: '设置项',
-          onTap: () {},
-        ),
+        SettingsItem(icon: Icons.settings_rounded, title: '设置项', onTap: () {}),
       );
       final context = tester.element(find.byType(SettingsItem));
       expect(
@@ -191,9 +180,7 @@ void main() {
           ),
         ),
       );
-      final gesture = await tester.createGesture(
-        kind: PointerDeviceKind.mouse,
-      );
+      final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await gesture.addPointer(location: Offset.zero);
       addTearDown(gesture.removePointer);
       await gesture.moveTo(tester.getCenter(find.text('音乐')));

@@ -1,14 +1,19 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/settings/lyric_alignment.dart';
 import '../../../shared/settings/lyric_display_intent.dart';
-import '../../../shared/settings/lyric_offset.dart';
+import '../../../shared/ui/motion.dart';
 import '../../../shared/ui/tokens.dart';
+import '../../../shared/widgets/context_menu.dart';
+import '../../../shared/widgets/top_toast.dart';
 import '../data/lrc_parser.dart';
 import '../domain/lyric_wrap_plan.dart';
+import 'lyric_copy.dart';
 import 'lyric_sweep_line.dart';
 import 'playback_providers.dart';
 
@@ -92,6 +97,9 @@ class LyricScrollViewState extends ConsumerState<LyricScrollView> {
     // 首次定位无条件执行：之前在 hasClients 之前调用时被丢弃的定位要补上。
     if (!first && _autoPaused) return;
     _lastActive = active;
+    // 在 build 阶段读取系统「减少动画」设置；开启时时长归零，
+    // 直接在回调里跳到目标行（零时长滚动会触发 DrivenScrollActivity 断言）。
+    final duration = AppMotion.of(context, AppMotion.emphasized);
     // 等本次布局完成后再滚动，否则拿不到正确的滚动范围。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -108,15 +116,15 @@ class LyricScrollViewState extends ConsumerState<LyricScrollView> {
             paddingTop: _paddingFor(viewportHeight),
           )
           .clamp(0.0, _controller.position.maxScrollExtent);
-      if (first) {
+      if (first || duration == Duration.zero) {
         // 进入页面直接落位到当前行，不要从头滚一遍。
         _controller.jumpTo(target);
         return;
       }
       _controller.animateTo(
         target,
-        duration: const Duration(milliseconds: 360),
-        curve: Curves.easeOutCubic,
+        duration: duration,
+        curve: AppMotion.standardCurve,
       );
     });
   }
@@ -128,10 +136,53 @@ class LyricScrollViewState extends ConsumerState<LyricScrollView> {
   static double _paddingFor(double viewportHeight) =>
       math.max(0.0, (viewportHeight - _lineHeight) / 2);
 
+  /// 歌词行长按 / 右键菜单：复制这一行或复制整段。
+  Future<void> _showCopyMenu({
+    required int index,
+    required Offset position,
+    required List<LyricLine> lines,
+    required bool showTranslation,
+    required bool showRomanization,
+  }) async {
+    if (index < 0 || index >= lines.length) return;
+    final lineText = lyricLineCopyText(
+      lines[index],
+      includeTranslation: showTranslation,
+      includeRomanization: showRomanization,
+    );
+    final allText = lyricAllCopyText(
+      lines,
+      includeTranslation: showTranslation,
+      includeRomanization: showRomanization,
+    );
+    final picked = await showAppContextMenu<_LyricCopyTarget>(
+      context: context,
+      position: position,
+      title: '复制歌词',
+      items: [
+        const AppMenuItem<_LyricCopyTarget>(
+          label: '复制这一行',
+          icon: Icons.content_copy_rounded,
+          value: _LyricCopyTarget.line,
+        ),
+        const AppMenuItem<_LyricCopyTarget>(
+          label: '复制全部歌词',
+          icon: Icons.copy_all_rounded,
+          value: _LyricCopyTarget.all,
+        ),
+      ],
+    );
+    if (picked == null || !mounted) return;
+    final isAll = picked == _LyricCopyTarget.all;
+    await Clipboard.setData(ClipboardData(text: isAll ? allText : lineText));
+    if (!mounted) return;
+    TopToast.success(isAll ? '已复制全部歌词' : '已复制这一行歌词');
+  }
+
   @override
   Widget build(BuildContext context) {
     final asyncLyrics = ref.watch(lyricLinesProvider);
-    final offsetMs = ref.watch(lyricOffsetProvider);
+    final offsetMs = ref.watch(effectiveLyricOffsetProvider);
     final align = ref.watch(lyricAlignmentProvider);
     final availability = ref.watch(lyricSecondaryAvailabilityProvider);
     final mode = ref
@@ -213,6 +264,13 @@ class LyricScrollViewState extends ConsumerState<LyricScrollView> {
                         index: i,
                         showTranslation: showTranslation,
                         showRomanization: showRomanization,
+                        onShowMenu: (position) => _showCopyMenu(
+                          index: i,
+                          position: position,
+                          lines: lines,
+                          showTranslation: showTranslation,
+                          showRomanization: showRomanization,
+                        ),
                       );
                     },
                   ),
@@ -293,6 +351,9 @@ class LyricScrollViewState extends ConsumerState<LyricScrollView> {
   }
 }
 
+/// 长按歌词菜单的两个复制目标。
+enum _LyricCopyTarget { line, all }
+
 /// 单行歌词（可能折成多个视觉行）。
 class _LyricRow extends StatelessWidget {
   const _LyricRow({
@@ -303,6 +364,7 @@ class _LyricRow extends StatelessWidget {
     required this.index,
     required this.showTranslation,
     required this.showRomanization,
+    required this.onShowMenu,
     this.position,
   });
 
@@ -321,6 +383,9 @@ class _LyricRow extends StatelessWidget {
   /// 逐字高亮需要它判断「唱到哪个字了」。为 null 时不启用逐字着色——
   /// 非当前行整行都是暗的，逐字进度没有意义。
   final Duration? position;
+
+  /// 长按（移动端）或右键（桌面端）弹出复制菜单；位置是全局坐标。
+  final ValueChanged<Offset> onShowMenu;
 
   @override
   Widget build(BuildContext context) {
@@ -359,30 +424,36 @@ class _LyricRow extends StatelessWidget {
     // 与 _LyricScrollViewState 里算行数时保持一致：原文用当前行字号对应的
     // 单位数，副标题用小字号放宽后的单位数。这里不重算宽度，直接用几何里
     // 记录的行高来分配空间，保证「预算」与「实际」不会错位。
-    return SizedBox(
-      height: geometry.heightAt(index),
-      child: Align(
-        alignment: alignment,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: crossAxis,
-          children: [
-            AnimatedDefaultTextStyle(
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOutCubic,
-              style: style,
-              child: _LyricText(
-                line: line,
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onLongPressStart: (details) => onShowMenu(details.globalPosition),
+      onSecondaryTapDown: (details) => onShowMenu(details.globalPosition),
+      child: SizedBox(
+        height: geometry.heightAt(index),
+        child: Align(
+          alignment: alignment,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: crossAxis,
+            children: [
+              AnimatedDefaultTextStyle(
+                duration: AppMotion.of(context, AppMotion.quick),
+                curve: AppMotion.standardCurve,
                 style: style,
-                active: active,
-                position: position,
-                textAlign: align.textAlign,
+                child: _LyricText(
+                  line: line,
+                  style: style,
+                  active: active,
+                  position: position,
+                  textAlign: align.textAlign,
+                ),
               ),
-            ),
-            if (trans != null)
-              _secondary(trans, active, align, romanized: false),
-            if (roma != null) _secondary(roma, active, align, romanized: true),
-          ],
+              if (trans != null)
+                _secondary(trans, active, align, romanized: false),
+              if (roma != null)
+                _secondary(roma, active, align, romanized: true),
+            ],
+          ),
         ),
       ),
     );

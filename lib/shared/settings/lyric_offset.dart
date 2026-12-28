@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'settings_store.dart';
@@ -46,12 +48,26 @@ final lyricOffsetProvider = NotifierProvider<LyricOffsetNotifier, int>(
 class LyricOffsetNotifier extends Notifier<int> {
   static const String _key = 'lyricOffsetMs';
 
+  /// 连续步进时的落盘防抖：长按一次可能产生几十档，不要每档都写盘。
+  static const Duration _saveDebounce = Duration(milliseconds: 300);
+
+  Timer? _saveTimer;
+
   @override
-  int build() =>
-      LyricOffset.clamp(ref.watch(settingsStoreProvider).read<int>(_key) ?? 0);
+  int build() {
+    ref.onDispose(() {
+      _saveTimer?.cancel();
+      _saveTimer = null;
+    });
+    return LyricOffset.clamp(
+      ref.watch(settingsStoreProvider).read<int>(_key) ?? 0,
+    );
+  }
 
   /// 恢复默认值并清掉持久化键（一键还原用）。
   Future<void> resetToDefault() async {
+    _saveTimer?.cancel();
+    _saveTimer = null;
     state = LyricOffset.defaults;
     await ref.read(settingsStoreProvider).removeKeys([_key]);
   }
@@ -60,6 +76,10 @@ class LyricOffsetNotifier extends Notifier<int> {
     final value = LyricOffset.clamp(ms);
     if (value == state) return;
     state = value;
-    await ref.read(settingsStoreProvider).patch({_key: value});
+    _saveTimer?.cancel();
+    _saveTimer = Timer(_saveDebounce, () {
+      _saveTimer = null;
+      unawaited(ref.read(settingsStoreProvider).patch({_key: state}));
+    });
   }
 }

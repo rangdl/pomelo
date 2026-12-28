@@ -29,6 +29,10 @@ class QuickJsRuntime2 extends JavascriptRuntime {
   Pointer<JSContext>? _ctx;
 
   /// Max stack size for quickjs.
+  ///
+  /// 正数是显式预算（字节）；<=0 表示不设上限（上游语义）。
+  /// 插件运行时已改用原生大栈线程（`PomeloEngine`），不再依赖本字段的
+  /// 自动预算语义。
   int stackSize;
 
   /// Max stack size for quickjs.
@@ -126,7 +130,9 @@ class QuickJsRuntime2 extends JavascriptRuntime {
       }
     }, timeout ?? 0, port);
     final stackSize = this.stackSize;
-    if (stackSize > 0) jsSetMaxStackSize(rt, stackSize);
+    if (stackSize > 0) {
+      jsSetMaxStackSize(rt, stackSize);
+    }
     final memoryLimit = this.memoryLimit ?? 0;
     if (memoryLimit > 0) jsSetMemoryLimit(rt, memoryLimit);
     _rt = rt;

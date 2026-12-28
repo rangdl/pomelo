@@ -410,7 +410,8 @@ await _openAndVerify(item, url);       // ② 打开后等 2.5 秒确认时长
   等下去。**失败被伪装成成功，比直接失败更糟**：不会重试、不给提示。
 
 判断依据的强度要分清：`open()` 返回 < `playing == true` < **位置推进**。
-只有最后一个是「音频数据真的被读到并解码出来了」。
+只有最后一个是「音频数据真的被读到并解码出来了」——它可用于 UI 阶段与
+播放统计，但**不再用于取链失败计数**。
 
 **正确做法**：播放流程只有三步——
 
@@ -422,10 +423,12 @@ await _openAndVerify(item, url);       // ② 打开后等 2.5 秒确认时长
 `prefetchAudio` 只做 `unawaited` 的预热（提前告诉代理「这首可能要播」），
 绝不允许 `await`。
 
-失败计数需要一个「真的出声了」的判据，用引擎位置从 0 推进到非零
-（`AudioPlayerService.onPlaybackAdvanced`），不要用 `open()` 返回值或
-`playing`。这条由 `test/architecture/layer_rules_test.dart` 守着：
-`notePlaybackSucceeded` 在播放层只允许出现一处，且必须在位置推进回调里。
+取链成败完全在代理层判定：代理拿到播放链接并把数据流返回给播放器
+（写入 `.part` 成功或透传首字节已返回）即算取链成功，不等「真的出声」；
+取链失败计数也只在代理层。播放器只管播放，不再提供
+`notePlaybackFailed` / `notePlaybackSucceeded` 这类 API。这条由
+`test/architecture/layer_rules_test.dart` 守着：播放层与代理对外 API
+均不得出现取链成败计数方法，代理源码必须保留自身的取链成功标记。
 
 **推广**：任何「打开一个外部资源，再问一句你好了吗」的模式都要先问——
 这个「好了吗」的信号，是真的来自资源内部，还是来自我们自己刚发出去的

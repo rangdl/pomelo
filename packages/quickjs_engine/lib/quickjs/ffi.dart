@@ -174,6 +174,9 @@ final DynamicLibrary _qjsLib = Platform.environment['FLUTTER_TEST'] == 'true'
                 ? DynamicLibrary.open('libquickjs_c_bridge_plugin.so')
                 : DynamicLibrary.process())));
 
+/// Pomelo 原生引擎宿主共用同一个桥接动态库。
+DynamicLibrary get quickjsBridgeLibrary => _qjsLib;
+
 /// DLLEXPORT JSValue *jsThrow(JSContext *ctx, JSValue *obj)
 final Pointer<JSValue> Function(
   Pointer<JSContext> ctx,

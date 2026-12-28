@@ -255,6 +255,69 @@ XMLHttpRequest.prototype.getResponseHeader = function(name) {
 // };
 this.XMLHttpRequest = XMLHttpRequest;""";
 
+/// 新引擎（原生大栈线程 + 统一 call/callAsync）使用的 XHR 桥 JS。
+///
+/// 与旧 [xhrJsCode] 配合：它提供 `XMLHttpRequestExtension_send_native` /
+/// `__xhrAbortNative` / `__b64ToArrayBuffer`，XHR 请求走 `callAsync({target:'xhr'})`，
+/// 不再依赖 Dart 侧 40ms 轮询与 `evaluate` 回灌。
+const String xhrBridgeJsCode = r'''
+var __pomeloXhrSeq = -1;
+globalThis.__b64ToArrayBuffer = function (b64) {
+  var chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  var lookup = {};
+  for (var i = 0; i < chars.length; i++) lookup[chars.charAt(i)] = i;
+  var clean = String(b64).replace(/[^A-Za-z0-9+/]/g, '');
+  var len = clean.length;
+  var buffer = new ArrayBuffer((len * 3) >> 2);
+  var bytes = new Uint8Array(buffer);
+  var p = 0, bits = 0, val = 0;
+  for (var j = 0; j < len; j++) {
+    val = (val << 6) | lookup[clean.charAt(j)];
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes[p++] = (val >> bits) & 0xff;
+      val &= (1 << bits) - 1;
+    }
+  }
+  return buffer;
+};
+globalThis.__xhrAbortNative = function (id) {
+  try { call({ target: 'xhr', op: 'abort', args: { id: id } }); } catch (e) {}
+};
+function XMLHttpRequestExtension_send_native(method, url, headers, body, cb, context, timeoutMs, redirect) {
+  __pomeloXhrSeq += 1;
+  var id = __pomeloXhrSeq;
+  if (context) { try { context._idRequest = id; } catch (e) {} }
+  var args = {
+    id: id,
+    method: method,
+    url: url,
+    headers: headers,
+    body: body,
+    timeoutMs: timeoutMs || 0,
+    redirect: redirect || 'follow'
+  };
+  callAsync({ target: 'xhr', op: 'send', args: args }).then(function (res) {
+    if (!res || res.ok !== true) {
+      var err = (res && res.error) || {};
+      var msg = err.code === 'TIMEOUT' ? 'timeout' : (err.message || 'request failed');
+      cb({ statusCode: 0, statusText: '', responseHeaders: [] }, null, msg);
+      return;
+    }
+    var data = res.data || {};
+    cb(
+      data.responseInfo || { statusCode: 0, statusText: '', responseHeaders: [] },
+      data.responseText,
+      data.error || null
+    );
+  }, function (e) {
+    cb({ statusCode: 0, statusText: '', responseHeaders: [] }, null,
+      String(e && e.message ? e.message : e));
+  });
+}
+''';
+
 RegExp regexpHeader = RegExp("^([\\w-])+:(?!\\s*\$).+\$");
 
 class XhrPendingCall {
@@ -304,6 +367,9 @@ void xhrSetHttpClient(http.Client client) {
 }
 
 /// 按响应 Content-Type 的 charset 解码文本；未声明按 UTF-8，失败再试 GBK。
+String decodeXhrText(List<int> bytes, String? contentType) =>
+    _decodeXhrText(bytes, contentType);
+
 String _decodeXhrText(List<int> bytes, String? contentType) {
   String? name;
   if (contentType != null && contentType.isNotEmpty) {
@@ -362,6 +428,9 @@ io.HttpClient? _ioHttpClient;
 
 /// 执行一次 XHR 请求（含 multipart/form-data 支持）。
 /// 普通请求走 dart:io，才能保留多值响应头；multipart 仍用 package:http。
+Future<XhrResponsePayload> executeXhrRequest(XhrPendingCall call) =>
+    _executeXhrRequest(call);
+
 Future<XhrResponsePayload> _executeXhrRequest(XhrPendingCall call) async {
   final uri = Uri.parse(call.url!);
   final method = (call.method ?? 'get').toUpperCase();
@@ -398,7 +467,8 @@ Future<XhrResponsePayload> _executeXhrRequest(XhrPendingCall call) async {
         req.fields[name] = '${item['value'] ?? ''}';
       }
     }
-    final streamed = await httpClient!.send(req);
+    final client = httpClient ??= http.Client();
+    final streamed = await client.send(req);
     final response = await http.Response.fromStream(streamed);
     return XhrResponsePayload(
       statusCode: response.statusCode,

@@ -2,12 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/models/track.dart';
+import '../../../shared/share/share_actions.dart';
+import '../../../shared/ui/motion.dart';
 import '../../../shared/ui/tokens.dart';
 import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
+import '../../plugins/compat/media_adapter.dart';
 import '../../plugins/presentation/track_more.dart';
 import '../application/player_actions.dart';
-import '../data/audio_player_service.dart';
+import '../application/player_fullscreen.dart';
+import '../domain/playback_output.dart';
 import '../domain/play_mode.dart';
 import 'lyric_controls.dart';
 import 'lyric_scroll_view.dart';
@@ -38,7 +42,7 @@ class DesktopPlayerLayout extends ConsumerStatefulWidget {
   });
 
   final Track item;
-  final AudioPlayerService player;
+  final PlaybackOutput player;
   final PlayMode mode;
   final String artwork;
   final String title;
@@ -133,6 +137,7 @@ class _DesktopPlayerLayoutState extends ConsumerState<DesktopPlayerLayout> {
   @override
   Widget build(BuildContext context) {
     final sleepAt = ref.watch(sleepTimerProvider);
+    final fullscreen = ref.watch(playerFullscreenProvider);
 
     // 浮层画在本页 Stack 的最上层：位置由按钮上的 LayerLink 决定，
     // 不依赖 Navigator 的 Overlay（见字段注释）。
@@ -163,14 +168,49 @@ class _DesktopPlayerLayoutState extends ConsumerState<DesktopPlayerLayout> {
                   ),
                   const Spacer(),
                   // 刷新链接原先在右上角「更多」里；那个弹层已拆掉，入口收到这里。
+                  // 忙碌时用转圈代替变灰，让用户知道真的在取链。
                   IconButton(
                     tooltip: widget.stage.isBusy ? '正在获取播放链接…' : '刷新播放链接',
                     onPressed: widget.stage.isBusy ? null : _confirmRefreshLink,
+                    icon: widget.stage.isBusy
+                        ? const SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              valueColor: AlwaysStoppedAnimation(
+                                AppOverlay.onMediaMedium,
+                              ),
+                            ),
+                          )
+                        : const Icon(
+                            Icons.refresh_rounded,
+                            color: AppOverlay.onMediaHigh,
+                            size: 26,
+                          ),
+                  ),
+                  IconButton(
+                    tooltip: '分享',
+                    onPressed: () => shareTrack(
+                      context,
+                      widget.item,
+                      link: shareLinkOfTrack(widget.item),
+                    ),
+                    icon: const Icon(
+                      Icons.share_rounded,
+                      color: AppOverlay.onMediaHigh,
+                      size: 24,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: fullscreen ? '退出全屏' : '全屏',
+                    onPressed: () =>
+                        ref.read(playerFullscreenProvider.notifier).toggle(),
                     icon: Icon(
-                      Icons.refresh_rounded,
-                      color: widget.stage.isBusy
-                          ? AppOverlay.onMediaDisabled
-                          : AppOverlay.onMediaHigh,
+                      fullscreen
+                          ? Icons.fullscreen_exit_rounded
+                          : Icons.fullscreen_rounded,
+                      color: AppOverlay.onMediaHigh,
                       size: 26,
                     ),
                   ),
@@ -208,8 +248,9 @@ class _DesktopPlayerLayoutState extends ConsumerState<DesktopPlayerLayout> {
                                   child: Hero(
                                     tag: playerCoverHeroTag,
                                     child: AnimatedSwitcher(
-                                      duration: const Duration(
-                                        milliseconds: 300,
+                                      duration: AppMotion.of(
+                                        context,
+                                        AppMotion.emphasized,
                                       ),
                                       child: CoverArt(
                                         key: ValueKey(widget.artwork),
@@ -227,7 +268,10 @@ class _DesktopPlayerLayoutState extends ConsumerState<DesktopPlayerLayout> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   AnimatedSwitcher(
-                                    duration: const Duration(milliseconds: 250),
+                                    duration: AppMotion.of(
+                                      context,
+                                      AppMotion.standard,
+                                    ),
                                     layoutBuilder:
                                         (currentChild, previousChildren) =>
                                             Stack(

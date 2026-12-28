@@ -101,7 +101,7 @@
 
 ### he
 
-- `decode` / `unescape` / `decodeStrict`：通过 Dart 同步桥 `mfHeDecode` 调用 `package:html` 的 HTML5 tokenizer，覆盖全部命名实体与数字实体。
+- `decode` / `unescape` / `decodeStrict`：通过宿主桥 `call({target:'crypto', op:'heDecode'})` 调用回调服务 isolate 的 `package:html` HTML5 tokenizer，覆盖全部命名实体与数字实体。
   - 无 `&` 的文本直接返回，不进入解析。
   - 真实 `<` / `>` 先转义，避免被当作标签解析掉；未知实体原样保留。
 - `encode` / `escape` / `encodeStrict`：本地实现，仅转 `& < > " '`，非 ASCII 字符保持原样（与 `he` 默认行为一致）。
@@ -110,13 +110,13 @@
 ### env 与 console
 
 - `env`：`appVersion`、`os`、`userVariables`、`getUserVariables()`。
-- `console.log/info/warn/error` 实际走 `sendMessage('lxLog', ...)`（prelude 把 console 换成了 `__lx_console`），不占用插件调用返回值；`pluginLog` 通道也注册着，但 console 不走它。
+- `console.log/info/warn/error` 实际走 `push('log', ...)`（prelude 把 console 换成了 `__lx_console`，`tag: 'lx'`），不占用插件调用返回值。
 
 ## 新增模块
 
 1. 纯 JS 模块：在 `MusicfreeCompat.bootstrap` 内给 `__pluginModules[name]` 赋值。
-2. 需要宿主能力的模块：在 `MusicfreeCompat.installBridges` 中用 `js.onMessage(name, handler)` 注册同步桥，JS 侧通过 `sendMessage(name, JSON.stringify(...))` 调用。
-3. 同步桥只能返回可 JSON 序列化的值；耗时操作不要放在同步桥里，避免阻塞插件调用。
+2. 需要宿主能力的模块：JS 侧通过 `call({target, op, args})`（同步）或 `callAsync(...)`（异步）调用，Dart 侧在 `lib/features/plugins/runtime/engine/bridge_isolate.dart` 的 `_BridgeRouter` 中按 `target/op` 分发。
+3. 同步桥只能返回可 JSON 序列化的值；耗时操作不要放在同步桥里，避免阻塞引擎线程与回调服务 isolate。
 
 ## 测试与排查
 

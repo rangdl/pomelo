@@ -64,9 +64,15 @@ class BackupManifest {
   ///   **全量替换 + id 原样写回**，跨设备恢复后曲库与备份完全一致。
   /// - `4`：新增 `library` 范围（媒体库全量，含数字 id）；收藏与播放记录
   ///   分表；播放记录替代听歌统计；恢复改为全量替换 + 未勾选范围清空。
+  /// - `5`：媒体库备份改为 schema v7 规范实体全量导出（artists / albums /
+  ///   genres / artworks / file_sources / track_sources / track_variants /
+  ///   lyrics / track_user_state / play_history / playlists /
+  ///   playlist_items / playback_queue_items / playback_cursors / meta）。
+  ///   扫描缓存 `files` 不进备份，恢复后重扫并按 path 重连文件来源；
+  ///   `file_sources.credential_ref` 不导出（凭据留在本机钥匙串）。
   ///
-  /// 旧版本格式（< 4）不再兼容，解码时直接拒绝。
-  static const int currentFormat = 4;
+  /// 旧版本格式（< 5）不再兼容，解码时直接拒绝。
+  static const int currentFormat = 5;
 
   /// 生成时间（UTC）。
   final DateTime createdAt;

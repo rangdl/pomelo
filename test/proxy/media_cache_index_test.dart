@@ -83,4 +83,41 @@ void main() {
     expect(loaded.count, 0);
     loaded.dispose();
   });
+
+  test('durationMs 持久化往返与旧索引兼容', () async {
+    final index = MediaCacheIndex(file);
+    index.touch('a', sizeBytes: 10, kind: 'audio', durationMs: 123456);
+    index.touch('b', sizeBytes: 20, kind: 'audio');
+    expect(index.durationOf('a'), const Duration(milliseconds: 123456));
+    expect(index.durationOf('b'), isNull);
+    await index.flushNow();
+    index.dispose();
+
+    final loaded = await MediaCacheIndex.open(file);
+    expect(loaded.durationOf('a'), const Duration(milliseconds: 123456));
+    expect(loaded.durationOf('b'), isNull);
+    expect(loaded.entry('a')!.durationMs, 123456);
+    loaded.dispose();
+
+    // 旧格式（没有 durationMs 字段）仍能读出条目，时长为 null。
+    await file.writeAsString(
+      '{"old":{"sizeBytes":99,"lastAccessedMs":1700000000000,"kind":"audio"}}',
+    );
+    final legacy = await MediaCacheIndex.open(file);
+    expect(legacy.entry('old')?.sizeBytes, 99);
+    expect(legacy.entry('old')?.durationMs, isNull);
+    expect(legacy.durationOf('old'), isNull);
+    legacy.dispose();
+  });
+
+  test('touch 不传 durationMs 时保留旧时长；可显式清空', () {
+    final index = MediaCacheIndex(file);
+    index.touch('a', sizeBytes: 10, kind: 'audio', durationMs: 5000);
+    index.touch('a', sizeBytes: 12, kind: 'audio');
+    expect(index.entry('a')!.sizeBytes, 12);
+    expect(index.durationOf('a'), const Duration(milliseconds: 5000));
+    index.touch('a', sizeBytes: 12, kind: 'audio', clearDuration: true);
+    expect(index.durationOf('a'), isNull);
+    index.dispose();
+  });
 }

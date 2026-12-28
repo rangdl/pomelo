@@ -22,6 +22,10 @@ class _FakeBackend implements EqualizerBackend {
       : const EqualizerProbeResult.unsupported('测试不支持');
 
   @override
+  Future<EqualizerProbeResult> probeLoudness() async =>
+      const EqualizerProbeResult.supported();
+
+  @override
   Future<bool> apply(
     List<double> gains, {
     bool normalizeLoudness = false,

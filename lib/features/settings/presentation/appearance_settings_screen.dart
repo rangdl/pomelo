@@ -6,7 +6,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../shared/responsive/app_responsive.dart';
+import '../../../shared/platform/platform_capabilities.dart';
 import '../../../shared/settings/app_font.dart';
+import '../../../shared/settings/desktop_lyric.dart';
 import '../../../shared/settings/home_section_order.dart';
 import '../../../shared/settings/theme_color.dart';
 import '../../../shared/settings/theme_mode.dart';
@@ -25,6 +27,10 @@ class AppearanceSettingsScreen extends ConsumerWidget {
     final themeColor = ref.watch(themeColorProvider);
     final font = ref.watch(appFontProvider);
     final homeOrder = ref.watch(homeSectionOrderProvider);
+    final desktopLyric = ref.watch(desktopLyricSettingsProvider);
+    final hasDesktopLyric = ref
+        .watch(platformCapabilitiesProvider)
+        .hasDesktopLyricWindow;
     final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
@@ -104,6 +110,95 @@ class AppearanceSettingsScreen extends ConsumerWidget {
                 ),
               ],
             ),
+            if (hasDesktopLyric) ...[
+              const SizedBox(height: AppSpacing.xl),
+              const SectionHeader('桌面歌词'),
+              GroupCard(
+                children: [
+                  SettingsItem(
+                    icon: Icons.lyrics_rounded,
+                    title: '桌面歌词窗口',
+                    subtitle: desktopLyric.enabled
+                        ? '独立置顶窗口，拖动可移动，可锁定/穿透'
+                        : '在 Windows 桌面显示独立歌词窗口',
+                    showChevron: false,
+                    trailing: Switch(
+                      value: desktopLyric.enabled,
+                      onChanged: (v) => ref
+                          .read(desktopLyricSettingsProvider.notifier)
+                          .setEnabled(v),
+                    ),
+                    onTap: () => ref
+                        .read(desktopLyricSettingsProvider.notifier)
+                        .setEnabled(!desktopLyric.enabled),
+                  ),
+                  if (desktopLyric.enabled) ...[
+                    CycleSettingItem<DesktopLyricFontSize>(
+                      icon: Icons.format_size_rounded,
+                      title: '字号',
+                      values: DesktopLyricFontSize.values,
+                      current: desktopLyric.fontSize,
+                      labelOf: (v) => v.label,
+                      onChanged: (v) => ref
+                          .read(desktopLyricSettingsProvider.notifier)
+                          .setFontSize(v),
+                    ),
+                    CycleSettingItem<DesktopLyricColor>(
+                      icon: Icons.palette_rounded,
+                      title: '文字颜色',
+                      values: DesktopLyricColor.values,
+                      current: desktopLyric.textColor,
+                      labelOf: (v) => v.label,
+                      onChanged: (v) => ref
+                          .read(desktopLyricSettingsProvider.notifier)
+                          .setTextColor(v),
+                    ),
+                    CycleSettingItem<DesktopLyricColor>(
+                      icon: Icons.border_color_rounded,
+                      title: '描边颜色',
+                      values: DesktopLyricColor.values,
+                      current: desktopLyric.strokeColor,
+                      labelOf: (v) => v.label,
+                      onChanged: (v) => ref
+                          .read(desktopLyricSettingsProvider.notifier)
+                          .setStrokeColor(v),
+                    ),
+                    SettingsItem(
+                      icon: Icons.lock_rounded,
+                      title: '锁定位置',
+                      subtitle: desktopLyric.locked ? '已锁定，拖动不生效' : '允许拖动窗口',
+                      showChevron: false,
+                      trailing: Switch(
+                        value: desktopLyric.locked,
+                        onChanged: (v) => ref
+                            .read(desktopLyricSettingsProvider.notifier)
+                            .setLocked(v),
+                      ),
+                      onTap: () => ref
+                          .read(desktopLyricSettingsProvider.notifier)
+                          .setLocked(!desktopLyric.locked),
+                    ),
+                    SettingsItem(
+                      icon: Icons.touch_app_rounded,
+                      title: '鼠标穿透',
+                      subtitle: desktopLyric.clickThrough
+                          ? '已开启：点击落到下方窗口'
+                          : '关闭：可拖动歌词窗口',
+                      showChevron: false,
+                      trailing: Switch(
+                        value: desktopLyric.clickThrough,
+                        onChanged: (v) => ref
+                            .read(desktopLyricSettingsProvider.notifier)
+                            .setClickThrough(v),
+                      ),
+                      onTap: () => ref
+                          .read(desktopLyricSettingsProvider.notifier)
+                          .setClickThrough(!desktopLyric.clickThrough),
+                    ),
+                  ],
+                ],
+              ),
+            ],
           ],
         ),
       ),
@@ -147,7 +242,6 @@ class AppearanceSettingsScreen extends ConsumerWidget {
     final action = await showAppModal<String>(
       context: context,
       title: '字体',
-      isScrollControlled: true,
       body: (ctx) => SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,

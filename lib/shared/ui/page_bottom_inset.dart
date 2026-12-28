@@ -17,8 +17,9 @@ final miniPlayerVisibleProvider = Provider<bool>((ref) => true);
 /// 足够的底部空间。各字段由壳层 / 迷你播放条在渲染后上报（见
 /// [FloatingHeightReporter]），不再用 `AppSpacing.miniPlayerHeight` 估算。
 ///
-/// 这个数据类的形态与 `responsive_kit` 的 `AdaptiveInsets` 对齐，后续框架
-/// 包完成后可平滑替换为 `AdaptiveInsets.bottom(context)`。
+/// 这个数据类保存应用层**实测上报**的高度；底部留白的计算公式收敛在
+/// `responsive_kit` 的 `computeBottomInset`（经 [bottomInsetFromMeasured]
+/// 调用），[pageBottomPadding] 是宿主薄封装（规范 §10 / §12）。
 class FloatingInsets {
   const FloatingInsets({
     this.miniPlayerHeight = 0,
@@ -38,8 +39,8 @@ class FloatingInsets {
   final double stackGap;
 
   /// 上报时的底部安全区。`pageBottomPadding` 仍以实时
-  /// `MediaQuery.paddingOf(context).bottom` 为准，这里保留字段方便后续替换
-  /// 为框架层的 `AdaptiveInsets`。
+  /// `MediaQuery.paddingOf(context).bottom` 为准，这里保留字段供上报快照
+  /// 与测试断言使用。
   final double safeBottom;
 
   /// 末行缓冲：保证最后一行与浮层之间还有一点呼吸空间。

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -14,13 +16,20 @@ import '../../../shared/settings/playback_resilience.dart';
 import '../../../shared/settings/theme_mode.dart';
 import '../../../shared/settings/tls_policy.dart';
 import '../../../shared/settings/settings_store.dart';
+import '../../../shared/models/track.dart';
 import '../../../shared/ui/page_bottom_inset.dart';
 import '../../../shared/ui/tokens.dart';
+import '../../../shared/widgets/top_toast.dart';
 import '../../../shared/widgets/widgets.dart';
 import '../../playback/application/equalizer_controller.dart';
+import '../../playback/data/audio_player_service.dart';
+import '../../playback/presentation/lyric_offset_actions.dart';
 import '../../playback/presentation/playback_providers.dart';
 
 /// 播放设置：音质、音量、速度、睡眠定时器、播放行为。
+///
+/// 数值类设置（音量 / 播放速度 / 歌词偏移 / 连续失败停止）统一用行内步进器
+/// [StepperSettingItem]，不再点开弹层拖滑杆或选档位。
 class PlaybackSettingsScreen extends ConsumerStatefulWidget {
   const PlaybackSettingsScreen({super.key});
 
@@ -31,20 +40,60 @@ class PlaybackSettingsScreen extends ConsumerStatefulWidget {
 
 class _PlaybackSettingsScreenState
     extends ConsumerState<PlaybackSettingsScreen> {
-  /// 当前音量/速度（本地镜像，改完立刻反映到副标题）。
-  double _volume = 100;
-  double _speed = 1.0;
+  /// 音量 / 播放速度落盘的防抖：长按连续调整时不要每一档都写一次磁盘。
+  static const Duration _saveDebounce = Duration(milliseconds: 300);
+
+  late final SettingsStore _store;
+  final Map<String, dynamic> _pendingSave = {};
+  Timer? _saveTimer;
 
   @override
   void initState() {
     super.initState();
-    final player = ref.read(audioPlayerProvider);
-    _volume = player.volume;
-    _speed = player.speed;
+    _store = ref.read(settingsStoreProvider);
+    // 响度归一的滤镜可用性需要探测后才能决定开关是否可点：
+    // 只探 dynaudnorm，不动均衡器（均衡器页自己会探）。
+    //
+    // 探测要取播放器后端：某些只渲染本页 UI 的场景（如单测）没有真实
+    // 播放器，拿不到后端时忽略即可，开关保持可用。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(
+        ref
+            .read(equalizerControllerProvider.notifier)
+            .ensureLoudnessProbed()
+            .catchError((Object _) {}),
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    _saveTimer?.cancel();
+    if (_pendingSave.isNotEmpty) {
+      // 离开页面时把还没落盘的最后一档写掉，避免用户调完立刻返回丢设置。
+      unawaited(_store.patch(Map<String, dynamic>.from(_pendingSave)));
+      _pendingSave.clear();
+    }
+    super.dispose();
+  }
+
+  void _scheduleSave(String key, Object value) {
+    _pendingSave[key] = value;
+    _saveTimer?.cancel();
+    _saveTimer = Timer(_saveDebounce, _flushSave);
+  }
+
+  void _flushSave() {
+    if (_pendingSave.isEmpty) return;
+    final values = Map<String, dynamic>.from(_pendingSave);
+    _pendingSave.clear();
+    unawaited(_store.patch(values));
   }
 
   @override
   Widget build(BuildContext context) {
+    final player = ref.read(audioPlayerProvider);
     final quality = ref.watch(audioQualityProvider);
     final sleepAt = ref.watch(sleepTimerProvider);
     final openPlayerOnPlay = ref.watch(openPlayerOnPlayProvider);
@@ -52,6 +101,8 @@ class _PlaybackSettingsScreenState
     final lockLyricMode = ref.watch(lockScreenLyricModeProvider);
     final lyricAlign = ref.watch(lyricAlignmentProvider);
     final lyricOffset = ref.watch(lyricOffsetProvider);
+    final nowPlaying = ref.watch(nowPlayingProvider);
+    final trackOffset = ref.watch(currentTrackLyricOffsetProvider);
     final failureLimit = ref.watch(consecutiveFailureLimitProvider);
     final tlsPolicy = ref.watch(tlsPolicyProvider);
     final equalizer = ref.watch(equalizerControllerProvider);
@@ -82,17 +133,55 @@ class _PlaybackSettingsScreenState
                   onChanged: (v) =>
                       ref.read(audioQualityProvider.notifier).set(v),
                 ),
-                SettingsItem(
-                  icon: Icons.volume_up_rounded,
-                  title: '音量',
-                  subtitle: '${_volume.round()}%',
-                  onTap: _pickVolume,
+                // 音量读播放器实时流：通知栏/系统音量键改过之后这里也会同步。
+                StreamBuilder<double>(
+                  stream: player.volumeStream,
+                  initialData: player.volume,
+                  builder: (context, snap) {
+                    final volume = (snap.data ?? player.volume)
+                        .clamp(0.0, 100.0)
+                        .toDouble();
+                    return StepperSettingItem(
+                      icon: Icons.volume_up_rounded,
+                      title: '音量',
+                      value: volume,
+                      min: 0,
+                      max: 100,
+                      step: 5,
+                      labelOf: (v) => '${v.round()}%',
+                      onChanged: (v) {
+                        unawaited(player.setVolume(v));
+                        _scheduleSave('volume', v);
+                      },
+                    );
+                  },
                 ),
-                SettingsItem(
-                  icon: Icons.speed_rounded,
-                  title: '播放速度',
-                  subtitle: '${_speed.toStringAsFixed(2)}x',
-                  onTap: _pickSpeed,
+                // 速度步进 0.05；范围与桌面倍速面板/引擎对齐（0.1–5.0），
+                // 避免 3.0x 等档位在设置页被夹成 2.00x 导致显示与实际不一致。
+                StreamBuilder<double>(
+                  stream: player.speedStream,
+                  initialData: player.speed,
+                  builder: (context, snap) {
+                    final speed = (snap.data ?? player.speed)
+                        .clamp(
+                          AudioPlayerService.minSpeed,
+                          AudioPlayerService.maxSpeed,
+                        )
+                        .toDouble();
+                    return StepperSettingItem(
+                      icon: Icons.speed_rounded,
+                      title: '播放速度',
+                      value: speed,
+                      min: AudioPlayerService.minSpeed,
+                      max: AudioPlayerService.maxSpeed,
+                      step: 0.05,
+                      labelOf: (v) => '${v.toStringAsFixed(2)}x',
+                      onChanged: (v) {
+                        unawaited(player.setSpeed(v));
+                        _scheduleSave('speed', v);
+                      },
+                    );
+                  },
                 ),
                 SettingsItem(
                   icon: Icons.graphic_eq_rounded,
@@ -135,29 +224,31 @@ class _PlaybackSettingsScreenState
                 SettingsItem(
                   icon: Icons.graphic_eq_rounded,
                   title: LoudnessNormalization.title,
-                  subtitle: LoudnessNormalization.subtitle,
+                  subtitle: _loudnessSubtitle(equalizer),
                   showChevron: false,
                   trailing: Switch(
                     value: loudnessOn,
-                    onChanged: (v) => _setLoudness(ref, v),
+                    onChanged: loudnessDisabled(equalizer)
+                        ? null
+                        : (v) => _setLoudness(ref, v),
                   ),
-                  onTap: () => _setLoudness(ref, !loudnessOn),
+                  onTap: loudnessDisabled(equalizer)
+                      ? null
+                      : () => _setLoudness(ref, !loudnessOn),
                 ),
-                // 11 档 → 移动端底部 sheet / 桌面端下拉。
-                SettingsSelect<int>(
+                // 0–10 档 → 行内步进器（0 = 失败即暂停）。
+                StepperSettingItem(
                   icon: Icons.skip_next_rounded,
                   title: '连续失败停止',
-                  current: failureLimit.value,
-                  description: '只在顺序播放自动切歌时计数，手动点播不受影响。',
-                  options: [
-                    for (var i = 0; i <= 10; i++)
-                      SelectionOption(
-                        value: i,
-                        label: i == 0 ? '失败即暂停' : '连续 $i 首后停止',
-                      ),
-                  ],
-                  onChanged: (v) =>
-                      ref.read(consecutiveFailureLimitProvider.notifier).set(v),
+                  subtitle: '顺序播放自动切歌时计数',
+                  value: failureLimit.value.toDouble(),
+                  min: 0,
+                  max: 10,
+                  step: 1,
+                  labelOf: (v) => v.round() == 0 ? '失败即暂停' : '${v.round()} 首',
+                  onChanged: (v) => ref
+                      .read(consecutiveFailureLimitProvider.notifier)
+                      .set(v.round()),
                 ),
                 // 播放页歌词的对齐方式；3 个选项 → 点击轮询。
                 CycleSettingItem<LyricAlignment>(
@@ -169,12 +260,30 @@ class _PlaybackSettingsScreenState
                   onChanged: (v) =>
                       ref.read(lyricAlignmentProvider.notifier).set(v),
                 ),
-                // 201 档 → 滑杆弹层，不能做成选项列表。
-                SettingsItem(
+                // ±10 秒、0.1 秒步进 → 行内步进器（长按可连续调整）。
+                StepperSettingItem(
                   icon: Icons.av_timer_rounded,
                   title: '歌词时间偏移',
-                  subtitle: LyricOffset.label(lyricOffset),
-                  onTap: _pickLyricOffset,
+                  subtitle: nowPlaying == null
+                      ? '全局偏移；在播曲目叠加「仅本曲」偏移'
+                      : '全局偏移 · 当前实际生效 '
+                            '${LyricOffset.label(lyricOffset + trackOffset)}',
+                  value: lyricOffset.toDouble(),
+                  min: LyricOffset.minMs.toDouble(),
+                  max: LyricOffset.maxMs.toDouble(),
+                  step: LyricOffset.stepMs.toDouble(),
+                  labelOf: (v) => LyricOffset.label(v.round()),
+                  onChanged: (v) =>
+                      ref.read(lyricOffsetProvider.notifier).set(v.round()),
+                ),
+                // 按曲偏移：只作用于当前曲目，保存到 DB 的 lyrics.offset_ms，
+                // 播放时与上面的全局偏移叠加生效。
+                _TrackLyricOffsetRow(
+                  key: ValueKey(
+                    'track-lyric-offset-${nowPlaying?.id ?? ''}-'
+                    '${nowPlaying?.identity ?? ''}-${nowPlaying?.title ?? ''}',
+                  ),
+                  item: nowPlaying,
                 ),
                 // 仅 iOS：控制中心 / 锁屏媒体卡是否显示歌词及所在位置。
                 // 3 个选项 → 点击轮询，不再弹层。
@@ -220,123 +329,17 @@ class _PlaybackSettingsScreenState
     return '自定义';
   }
 
-  Future<void> _pickVolume() async {
-    final player = ref.read(audioPlayerProvider);
-    var value = _volume;
-    await showAppModal<void>(
-      context: context,
-      title: '音量',
-      body: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => Row(
-          children: [
-            const Icon(Icons.volume_down_rounded),
-            Expanded(
-              child: Slider(
-                value: value,
-                max: 100,
-                onChanged: (v) {
-                  setLocal(() => value = v);
-                  player.setVolume(v);
-                },
-              ),
-            ),
-            SizedBox(
-              width: 42,
-              child: Text('${value.round()}%', textAlign: TextAlign.end),
-            ),
-          ],
-        ),
-      ),
-      actions: (ctx) => [
-        TextButton(
-          onPressed: () => Navigator.pop(ctx),
-          child: const Text('完成'),
-        ),
-      ],
-    );
-    if (!mounted) return;
-    setState(() => _volume = player.volume);
-    await ref.read(settingsStoreProvider).patch({'volume': player.volume});
-  }
+  /// 响度归一开关是否禁用：探测完成且内核缺 dynaudnorm 时。
+  bool loudnessDisabled(EqualizerUiState state) =>
+      state.loudnessProbed && !state.loudnessSupported;
 
-  /// 歌词时间偏移：±10 秒、0.1 秒步进，用滑杆而非选项列表（共 201 档）。
-  ///
-  /// 与音量一样在弹层里实时生效：用户在播放页就能听到/看到歌词跟着动，
-  /// 关掉弹层即完成。不在这里做「预览」，因为歌词本来就在播放页上跑着。
-  Future<void> _pickLyricOffset() async {
-    await showAppModal<void>(
-      context: context,
-      title: '歌词时间偏移',
-      body: (ctx) => Consumer(
-        builder: (ctx, innerRef, _) {
-          final value = innerRef.watch(lyricOffsetProvider);
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                LyricOffset.label(value),
-                style: Theme.of(ctx).textTheme.headlineSmall,
-              ),
-              const SizedBox(height: AppSpacing.sm),
-              Slider(
-                value: value.toDouble(),
-                min: LyricOffset.minMs.toDouble(),
-                max: LyricOffset.maxMs.toDouble(),
-                divisions:
-                    (LyricOffset.maxMs - LyricOffset.minMs) ~/
-                    LyricOffset.stepMs,
-                label: LyricOffset.label(value),
-                onChanged: (v) {
-                  // 滑杆是连续值，量化到 0.1 秒再落库，避免存下 137ms
-                  // 这种用户根本没有意图的值。
-                  final ms =
-                      (v / LyricOffset.stepMs).round() * LyricOffset.stepMs;
-                  innerRef.read(lyricOffsetProvider.notifier).set(ms);
-                },
-              ),
-              Text(
-                '正值让歌词延后出现，负值让它提前。',
-                style: TextStyle(
-                  fontSize: AppText.rowSubtitle,
-                  color: Theme.of(ctx).colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          );
-        },
-      ),
-      actions: (ctx) => [
-        TextButton(
-          // 走 provider 而非局部变量：弹层 body 是 Consumer，改完立即重建，
-          // 滑杆和文案一起回到中间。
-          onPressed: () =>
-              ref.read(lyricOffsetProvider.notifier).set(LyricOffset.defaults),
-          child: const Text('归零'),
-        ),
-        TextButton(
-          onPressed: () => Navigator.pop(ctx),
-          child: const Text('完成'),
-        ),
-      ],
-    );
-  }
-
-  Future<void> _pickSpeed() async {
-    final player = ref.read(audioPlayerProvider);
-    const options = [0.75, 1.0, 1.25, 1.5, 2.0];
-    final picked = await showSelectionSheet<double>(
-      context: context,
-      title: '播放速度',
-      current: _speed,
-      options: [
-        for (final v in options)
-          SelectionOption(value: v, label: '${v.toStringAsFixed(2)}x'),
-      ],
-    );
-    if (picked == null || !mounted) return;
-    await player.setSpeed(picked);
-    setState(() => _speed = picked);
-    await ref.read(settingsStoreProvider).patch({'speed': picked});
+  /// 响度归一副标题：不可用时把原因写清楚，而不是只置灰。
+  String _loudnessSubtitle(EqualizerUiState state) {
+    if (!loudnessDisabled(state)) return LoudnessNormalization.subtitle;
+    final reason = state.loudnessProbeReason;
+    return reason == null || reason.isEmpty
+        ? '当前设备不支持响度归一'
+        : '当前设备不支持响度归一（$reason）';
   }
 
   /// 切换响度归一，并立即把新的 af 链下发到播放器。
@@ -344,8 +347,23 @@ class _PlaybackSettingsScreenState
   /// 落盘与下发是两件事：只改设置不下发的话，用户要等下一次切歌才听到效果，
   /// 会以为开关没生效。
   Future<void> _setLoudness(WidgetRef ref, bool value) async {
+    final ctrl = ref.read(equalizerControllerProvider.notifier);
+    if (value) {
+      // 打开前先确保探测过：内核缺滤镜时直接拒绝并提示，
+      // 不让用户看到一个「开着但没用」的开关。
+      try {
+        await ctrl.ensureLoudnessProbed();
+      } catch (_) {
+        // 拿不到播放器后端时不做判断，保持开关可点。
+      }
+      final state = ref.read(equalizerControllerProvider);
+      if (state.loudnessProbed && !state.loudnessSupported) {
+        TopToast.warning('当前设备不支持响度归一');
+        return;
+      }
+    }
     await ref.read(loudnessNormalizationProvider.notifier).set(value);
-    await ref.read(equalizerControllerProvider.notifier).onLoudnessChanged();
+    await ctrl.onLoudnessChanged();
   }
 
   Future<void> _pickSleep() async {
@@ -396,6 +414,112 @@ class _PlaybackSettingsScreenState
     // 看秒数跳动，但最后 1 分钟需要知道还剩多久。
     if (minutes <= 1) return '约 $seconds 秒后暂停';
     return '约 $minutes 分钟后暂停';
+  }
+}
+
+/// 「仅本曲」歌词偏移行：只在当前正在播放的曲目上生效。
+///
+/// 写入 DB `lyrics.offset_ms`，连续点按按 300ms 防抖合并，离开页面时把
+/// 最后一档写掉，避免调完立刻返回丢失。
+class _TrackLyricOffsetRow extends ConsumerStatefulWidget {
+  const _TrackLyricOffsetRow({super.key, required this.item});
+
+  final Track? item;
+
+  @override
+  ConsumerState<_TrackLyricOffsetRow> createState() =>
+      _TrackLyricOffsetRowState();
+}
+
+class _TrackLyricOffsetRowState extends ConsumerState<_TrackLyricOffsetRow> {
+  static const Duration _saveDebounce = Duration(milliseconds: 300);
+
+  late final TrackLyricOffsetActions _actions;
+  double? _local;
+  Timer? _timer;
+  Track? _pendingItem;
+  int? _pendingValue;
+  int _writeSerial = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _actions = ref.read(trackLyricOffsetActionsProvider);
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    final item = _pendingItem;
+    final value = _pendingValue;
+    if (item != null && value != null) {
+      unawaited(_actions.set(item, value).catchError((Object _) {}));
+    }
+    super.dispose();
+  }
+
+  void _onChanged(Track item, double value) {
+    setState(() => _local = value);
+    _pendingItem = item;
+    _pendingValue = value.round();
+    _timer?.cancel();
+    _timer = Timer(_saveDebounce, _flush);
+  }
+
+  void _flush() {
+    _timer?.cancel();
+    _timer = null;
+    final item = _pendingItem;
+    final value = _pendingValue;
+    _pendingItem = null;
+    _pendingValue = null;
+    if (item == null || value == null) return;
+    final serial = ++_writeSerial;
+    unawaited(
+      _actions.set(item, value).catchError((Object error) {
+        if (!mounted || serial != _writeSerial) return;
+        setState(() => _local = null);
+        TopToast.error('保存本曲偏移失败：$error');
+      }),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final item = widget.item;
+    final trackId = item?.id;
+    if (trackId != null) {
+      ref.listen(trackLyricOffsetProvider(trackId), (_, next) {
+        final persisted = next.value;
+        if (!mounted || persisted == null) return;
+        if (_local != null && _local!.round() == persisted) {
+          setState(() => _local = null);
+        }
+      });
+    }
+    final persisted = trackId == null
+        ? 0
+        : (ref.watch(trackLyricOffsetProvider(trackId)).value ?? 0);
+    final current = _local ?? persisted.toDouble();
+    final title = item?.title.trim() ?? '';
+    return StepperSettingItem(
+      icon: Icons.music_note_rounded,
+      title: '仅本曲',
+      subtitle: item == null
+          ? '当前没有播放中的曲目'
+          : '仅对「${title.isEmpty ? '未知曲目' : title}」生效，与全局偏移叠加',
+      value: current,
+      min: LyricOffset.minMs.toDouble(),
+      max: LyricOffset.maxMs.toDouble(),
+      step: LyricOffset.stepMs.toDouble(),
+      enabled: item != null,
+      labelOf: (v) => LyricOffset.label(v.round()),
+      onChanged: (v) {
+        final playing = item;
+        if (playing == null) return;
+        _onChanged(playing, v);
+      },
+    );
   }
 }
 
