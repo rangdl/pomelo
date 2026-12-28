@@ -142,6 +142,18 @@ abstract final class AppOverlay {
   static const Color onMediaDisabled = Color(0x3DFFFFFF);
 }
 
+/// 开关(`Switch`)配色:选中态固定系统绿,不跟随主题色。
+///
+/// 开关承载的是「开 / 关」状态,颜色恒定才不会被误读成别的强调色;
+/// 未选中态仍走主题的中性色(见 `app/theme.dart` 的 `switchTheme`)。
+abstract final class AppSwitch {
+  /// 选中态轨道色:iOS 系统绿。
+  static const Color on = Color(0xFF34C759);
+
+  /// 选中态滑块色。
+  static const Color thumb = Color(0xFFFFFFFF);
+}
+
 /// release 下不依赖 Theme 的错误占位配色（§7.5 登记例外）。
 ///
 /// `error_placeholder.dart` 在 `MaterialApp` 之上也可能运行，因此直接使用

@@ -37,7 +37,7 @@ class LyricSweepLine extends StatefulWidget {
     required this.style,
     this.textAlign = TextAlign.center,
     this.sungColor = AppOverlay.onMediaHigh,
-    this.unsungColor = AppOverlay.onMediaDisabled,
+    this.unsungColor = AppOverlay.onMediaLow,
     this.playing = false,
   });
 
@@ -51,6 +51,10 @@ class LyricSweepLine extends StatefulWidget {
   final TextAlign textAlign;
 
   /// 已唱字与未唱字的颜色。
+  ///
+  /// 默认值只给不关心配色的调用方（单测）兜底；播放页会按「歌词颜色」设置
+  /// 显式传入（见 `lyric_scroll_view.dart`）。未唱默认用 `onMediaLow`，
+  /// 与相邻行同亮度——用 `onMediaDisabled` 会让当前行没唱到的字比上下行还暗。
   final Color sungColor;
   final Color unsungColor;
 

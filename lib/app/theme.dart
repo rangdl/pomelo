@@ -31,6 +31,15 @@ ThemeData pomeloTheme(
       ? const Color(0xFF333336)
       : const Color(0xFFEFEFF4);
   final scheme = base.copyWith(
+    // 主题色直接用设置里选中的原色,不再让 M3 把 seed 压到 tone 40:
+    // 否则「选色时看到的」与「实际用的」不是一个颜色,整体偏暗一档。
+    primary: seedColor,
+    // 原色是中等亮度,M3 派生的 onPrimary(深色模式下是暗色)在它上面读不清,
+    // 按亮度在黑白之间取对比度更高的那个。
+    onPrimary:
+        ThemeData.estimateBrightnessForColor(seedColor) == Brightness.dark
+        ? Colors.white
+        : Colors.black,
     surface: neutralSurface,
     surfaceContainerLowest: isDark ? const Color(0xFF141416) : Colors.white,
     surfaceContainerLow: neutralSurfaceLow,
@@ -198,15 +207,17 @@ ThemeData pomeloTheme(
       overlayColor: scheme.primary.withValues(alpha: 0.12),
     ),
 
+    // 开关:选中态固定系统绿,不跟主题色。开关是「开/关」状态语义,
+    // 颜色恒定才好认(绿 = 开);未选中态仍走中性色。
     switchTheme: SwitchThemeData(
       thumbColor: WidgetStateProperty.resolveWith(
         (states) => states.contains(WidgetState.selected)
-            ? scheme.onPrimary
+            ? AppSwitch.thumb
             : scheme.outline,
       ),
       trackColor: WidgetStateProperty.resolveWith(
         (states) => states.contains(WidgetState.selected)
-            ? scheme.primary
+            ? AppSwitch.on
             : scheme.surfaceContainerHighest,
       ),
     ),

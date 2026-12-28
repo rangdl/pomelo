@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/settings/lyric_alignment.dart';
+import '../../../shared/settings/lyric_color.dart';
 import '../../../shared/settings/lyric_display_intent.dart';
 import '../../../shared/ui/motion.dart';
 import '../../../shared/ui/tokens.dart';
@@ -206,6 +207,11 @@ class LyricScrollViewState extends ConsumerState<LyricScrollView> {
     final asyncLyrics = ref.watch(lyricLinesProvider);
     final offsetMs = ref.watch(effectiveLyricOffsetProvider);
     final align = ref.watch(lyricAlignmentProvider);
+    // 歌词配色：默认跟随主题色，也可在设置里固定成某一色。
+    final palette = LyricPalette.resolve(
+      ref.watch(lyricColorModeProvider),
+      Theme.of(context).colorScheme,
+    );
     final availability = ref.watch(lyricSecondaryAvailabilityProvider);
     final mode = ref
         .watch(lyricDisplayIntentProvider)
@@ -288,6 +294,7 @@ class LyricScrollViewState extends ConsumerState<LyricScrollView> {
                               return _LyricRow(
                                 line: lines[i],
                                 active: i == active,
+                                palette: palette,
                                 // 逐字高亮只在当前行做：其它行的字级进度没有意义，
                                 // 而且每帧重建整屏的 Text.rich 会拖慢滚动。
                                 position: i == active
@@ -430,6 +437,7 @@ class _LyricRow extends StatelessWidget {
   const _LyricRow({
     required this.line,
     required this.active,
+    required this.palette,
     required this.align,
     required this.geometry,
     required this.index,
@@ -442,6 +450,9 @@ class _LyricRow extends StatelessWidget {
 
   final LyricLine line;
   final bool active;
+
+  /// 当前歌词颜色设置算出的各层级色值。
+  final LyricPalette palette;
   final LyricAlignment align;
   final LyricRowGeometry geometry;
   final int index;
@@ -492,7 +503,7 @@ class _LyricRow extends StatelessWidget {
               ? LyricScrollViewState._activeFontSize
               : LyricScrollViewState._idleFontSize,
           fontWeight: active ? FontWeight.w700 : FontWeight.w400,
-          color: active ? AppOverlay.onMediaHigh : AppOverlay.onMediaLow,
+          color: active ? palette.active : palette.idle,
           height: 1.3,
         );
 
@@ -518,6 +529,7 @@ class _LyricRow extends StatelessWidget {
                 child: _LyricText(
                   line: line,
                   style: style,
+                  palette: palette,
                   active: active,
                   position: position,
                   playing: playing,
@@ -557,10 +569,8 @@ class _LyricRow extends StatelessWidget {
           fontWeight: FontWeight.w400,
           height: 1.3,
           color: romanized
-              ? (active ? AppOverlay.onMediaLow : AppOverlay.onMediaDisabled)
-              : (active
-                    ? AppOverlay.onMediaMedium
-                    : AppOverlay.onMediaDisabled),
+              ? (active ? palette.idle : palette.muted)
+              : (active ? palette.translation : palette.muted),
         ),
       ),
     );
@@ -579,6 +589,7 @@ class _LyricText extends StatelessWidget {
   const _LyricText({
     required this.line,
     required this.style,
+    required this.palette,
     required this.active,
     required this.position,
     required this.playing,
@@ -587,20 +598,13 @@ class _LyricText extends StatelessWidget {
 
   final LyricLine line;
   final TextStyle style;
+
+  /// 当前歌词颜色设置算出的各层级色值。
+  final LyricPalette palette;
   final bool active;
   final Duration? position;
   final bool playing;
   final TextAlign textAlign;
-
-  /// 已唱字的高亮色。
-  static const Color _sungColor = AppOverlay.onMediaHigh;
-
-  /// 未唱字的颜色。
-  ///
-  /// 必须显式指定，不能靠继承外层样式：外层给当前行的是 [AppOverlay.onMediaHigh]，
-  /// 与 [_sungColor] 一模一样，逐字高亮会在视觉上完全看不出来——表现为
-  /// 「明明有逐字数据，看起来还是整行一起亮」。
-  static const Color _unsungColor = AppOverlay.onMediaDisabled;
 
   @override
   Widget build(BuildContext context) {
@@ -621,8 +625,11 @@ class _LyricText extends StatelessWidget {
       position: pos,
       style: style,
       textAlign: textAlign,
-      sungColor: _sungColor,
-      unsungColor: _unsungColor,
+      // 已唱 = 当前行主色；未唱必须显式指定，不能靠继承外层样式——
+      // 外层给当前行的就是主色，与已唱一模一样，逐字高亮会在视觉上完全
+      // 看不出来（表现为「有逐字数据却像整行一起亮」）。
+      sungColor: palette.active,
+      unsungColor: palette.idle,
       playing: playing,
     );
   }

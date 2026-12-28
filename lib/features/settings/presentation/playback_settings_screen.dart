@@ -10,6 +10,7 @@ import '../../../shared/settings/audio_quality.dart';
 import '../../../shared/settings/lock_screen_lyric.dart';
 import '../../../shared/settings/loudness_normalization.dart';
 import '../../../shared/settings/lyric_alignment.dart';
+import '../../../shared/settings/lyric_color.dart';
 import '../../../shared/settings/lyric_offset.dart';
 import '../../../shared/settings/open_player_on_play.dart';
 import '../../../shared/settings/playback_resilience.dart';
@@ -100,6 +101,7 @@ class _PlaybackSettingsScreenState
     final loudnessOn = ref.watch(loudnessNormalizationProvider);
     final lockLyricMode = ref.watch(lockScreenLyricModeProvider);
     final lyricAlign = ref.watch(lyricAlignmentProvider);
+    final lyricColor = ref.watch(lyricColorModeProvider);
     final lyricOffset = ref.watch(lyricOffsetProvider);
     final nowPlaying = ref.watch(nowPlayingProvider);
     final trackOffset = ref.watch(currentTrackLyricOffsetProvider);
@@ -259,6 +261,16 @@ class _PlaybackSettingsScreenState
                   labelOf: (v) => v.label,
                   onChanged: (v) =>
                       ref.read(lyricAlignmentProvider.notifier).set(v),
+                ),
+                // 歌词颜色：默认跟随主题色，6 个选项 → 点击轮询。
+                CycleSettingItem<LyricColorMode>(
+                  icon: Icons.palette_rounded,
+                  title: '歌词颜色',
+                  values: LyricColorMode.values,
+                  current: lyricColor,
+                  labelOf: (v) => v.label,
+                  onChanged: (v) =>
+                      ref.read(lyricColorModeProvider.notifier).set(v),
                 ),
                 // ±10 秒、0.1 秒步进 → 行内步进器（长按可连续调整）。
                 StepperSettingItem(

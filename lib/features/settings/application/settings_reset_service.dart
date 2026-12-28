@@ -11,6 +11,7 @@ import '../../../shared/settings/equalizer.dart';
 import '../../../shared/settings/home_section_order.dart';
 import '../../../shared/settings/lock_screen_lyric.dart';
 import '../../../shared/settings/lyric_alignment.dart';
+import '../../../shared/settings/lyric_color.dart';
 import '../../../shared/settings/lyric_offset.dart';
 import '../../../shared/settings/lyric_display_intent.dart';
 import '../../../shared/settings/loudness_normalization.dart';
@@ -62,6 +63,7 @@ class SettingsResetService {
     _ref.read(lockScreenLyricModeProvider.notifier).resetToDefault();
     await _ref.read(desktopLyricSettingsProvider.notifier).resetToDefault();
     _ref.read(lyricAlignmentProvider.notifier).resetToDefault();
+    _ref.read(lyricColorModeProvider.notifier).resetToDefault();
     _ref.read(lyricOffsetProvider.notifier).resetToDefault();
     _ref.read(loudnessNormalizationProvider.notifier).resetToDefault();
     _ref.read(lyricDisplayIntentProvider.notifier).resetToDefault();

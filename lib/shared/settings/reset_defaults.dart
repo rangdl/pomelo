@@ -51,6 +51,7 @@ const List<String> resettableSettingsKeys = [
   'autoCheckUpdate',
   'lockScreenLyricMode',
   'lyricAlignment',
+  'lyricColor',
   'lyricOffsetMs',
   'loudnessNormalization',
   'lyricDisplayIntent',

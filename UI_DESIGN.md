@@ -31,7 +31,7 @@
 
 | 令牌 | 取值 / 来源 | 用途 |
 |---|---|---|
-| 主题色 | `AppThemeColor`(默认蓝 `#3B82F6`,设置页可换,持久化) | 选中态、主按钮、进度 |
+| 主题色 | `AppThemeColor`(默认蓝 `#3B82F6`,设置页可换,持久化) | 强调色;`colorScheme.primary` 直接用该原色(不再被 M3 压暗) |
 | 页面背景 | 浅色 `#F2F2F7` / 深色 `#1C1C1E` | 仅 theme.dart 的 scaffoldBackgroundColor |
 | 卡片/分组底色 | `colorScheme.surfaceContainerHigh` | GroupCard、浮动卡、输入框填充 |
 | 次要文字 | `colorScheme.onSurfaceVariant` | 副标题、组标题、未选中图标 |
@@ -42,6 +42,8 @@
 | 瞬态浮层阴影 | `AppElevation.floating` | 弹出菜单、音量/倍速浮层、拖拽代理等(静态卡片 `elevation: 0`) |
 | 桌面悬停/按压 | `AppInteraction.hoverOverlay` / `pressedOverlay` | `ThemeData.hoverColor` / `highlightColor` / `splashColor`，桌面端悬停反馈统一来源 |
 | 桌面鼠标指针 | `AppInteraction.clickCursor` | 可点击行/卡片/按钮统一 `SystemMouseCursors.click`（桌面端） |
+| 开关选中态 | `AppSwitch.on` `#34C759` / `AppSwitch.thumb` 白 | `switchTheme`，固定系统绿不跟主题色（未选中态仍走中性色） |
+| 播放页歌词 | `LyricPalette.resolve(歌词颜色设置, scheme)` | 歌词当前行/已唱、未唱、译文/音译；默认跟随主题色，可在播放设置里固定成色板色 |
 | 桌面滚动条 | `AppScrollbar.thickness` 6 / `thicknessHover` 8 / `thumb` / `thumbHover` | `scrollbarTheme`；仅 `DeviceTier.desktop` 由 `PomeloScrollBehavior` 挂载 |
 
 规则:
